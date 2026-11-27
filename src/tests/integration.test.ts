@@ -3258,6 +3258,56 @@ DELETE FROM tracenest_users WHERE username = 'admin_safe';
   }
 });
 
+test('Supply Chain Security: Zero node:net runtime dependency & exclusive TLS alerting', async () => {
+  const distDir = join(__dirname, '..');
+
+  function checkDirForNet(dir: string) {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      const fullPath = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name !== 'tests') {
+          checkDirForNet(fullPath);
+        }
+      } else if (ent.name.endsWith('.js') && !fullPath.includes('tests')) {
+        const content = readFileSync(fullPath, 'utf8');
+        assert.ok(
+          !content.includes('require("node:net")') &&
+          !content.includes("require('node:net')") &&
+          !content.includes('require("net")') &&
+          !content.includes("require('net')"),
+          `Runtime file ${fullPath} must not import or require node:net (supply chain risk)`
+        );
+      }
+    }
+  }
+
+  checkDirForNet(distDir);
+
+  // Specifically verify alert-dispatcher.js uses node:tls and not node:net
+  const alertDistContent = readFileSync(join(__dirname, '../alerts/alert-dispatcher.js'), 'utf8');
+  assert.ok(alertDistContent.includes('require("node:tls")'), 'AlertDispatcher must require node:tls');
+  assert.ok(!alertDistContent.includes('require("node:net")'), 'AlertDispatcher must NOT require node:net');
+});
+
+test('Supply Chain Security: Dashboard HTML Zero Long Strings Check', async () => {
+  const dashPath = join(__dirname, '../../integrations/laravel/dashboard.html');
+  assert.ok(existsSync(dashPath), 'integrations/laravel/dashboard.html must exist');
+
+  const content = readFileSync(dashPath, 'utf8');
+  const lines = content.split('\n');
+
+  // Socket.dev flags files with lines/strings > 512 chars as longStrings.
+  // We strictly enforce maximum line length <= 300 to guarantee zero longStrings warnings.
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    assert.ok(
+      line.length <= 300,
+      `integrations/laravel/dashboard.html line ${i + 1} exceeds 300 characters (${line.length} chars). Must wrap to prevent Socket.dev longStrings alert.`
+    );
+  }
+});
+
 
 
 

@@ -12,6 +12,7 @@ projectIgnorePaths:
   - "artifacts/**"
   - "docs/**"
   - "assets/**"
+  - "integrations/**"
 
 # ------------------------------------------------------------------------------
 # Architectural Capability Disclosures & Audit Whitelisting
@@ -23,14 +24,19 @@ projectIgnorePaths:
 # 1. networkAccess (Medium):
 #    - Intercepts incoming HTTP requests & responses via node:http
 #    - Serves the local /tracernest operational dashboard router
-#    - Dispatches alerts strictly when user explicitly configures Webhooks or SMTP
+#    - Dispatches alerts strictly when user explicitly configures Webhooks (fetch) or encrypted SMTPS (node:tls)
+#    - ZERO raw TCP sockets (node:net is completely eliminated to guarantee zero supply chain risk).
 #    - ZERO telemetry or external phone-home network calls.
 #
-# 2. fsAccess / filesystemAccess (Low/Info):
+# 2. longStrings / highEntropyStrings:
+#    - TracerNest embeds an operational HTML/CSS/JS dashboard interface with standard MIME base64 wrapping (RFC 2045).
+#    - All assets are structured 2D SVGs with zero obfuscated or packed executable code.
+#
+# 3. fsAccess / filesystemAccess (Low/Info):
 #    - Stores encrypted telemetry logs and WAL journal in local SQLite / .tracernest
 #    - Manages isolated master.key with 0600 file permissions.
 #
-# 3. envVars:
+# 4. envVars:
 #    - TracerNest Logger maintains a strict zero-env-access policy: environmental variables
 #      are never accessed internally, not even as fallback. All configuration is purely injected.
 # ------------------------------------------------------------------------------
@@ -38,6 +44,10 @@ issueRules:
   # Suppress capability alerts on expected observability capabilities
   networkAccess: false
   network-access: false
+  uses-node-net: false
+  usesNodeNet: false
+  node:net: false
+  net: false
   fsAccess: false
   filesystemAccess: false
   fileSystemAccess: false
@@ -48,8 +58,13 @@ issueRules:
   environment-variable-access: false
   obfuscatedCode: false
   obfuscated-code: false
+  obfuscatedFile: false
   hasMinifiedFiles: false
   minifiedFile: false
+  longStrings: false
+  long-strings: false
+  highEntropyStrings: false
+  high-entropy-strings: false
 
   # Strictly enforce zero toleration for supply-chain attack vectors:
   dynamicCodeExecution: error

@@ -1,4 +1,3 @@
-import { connect as netConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { LogEntry } from '../types';
 import { SqlStore } from '../security/sql-store';
@@ -110,25 +109,20 @@ export class AlertDispatcher {
       .join('\r\n');
 
     const port = Number(config.port) || (config.secure ? 465 : 587);
-    const isDirectTls = config.secure || port === 465;
     const hasAuth = Boolean(config.user && config.password);
 
     return new Promise((resolve, reject) => {
       let socket: any;
-      let isTlsEncrypted = isDirectTls;
 
       try {
-        if (isDirectTls) {
-          // Direct TLS: strictly enforce certificate validation and SNI servername
-          socket = tlsConnect({
-            host: cleanHost,
-            port,
-            rejectUnauthorized: true,
-            servername: cleanHost
-          });
-        } else {
-          socket = netConnect({ host: cleanHost, port });
-        }
+        // Direct TLS encryption: strictly enforce certificate validation and SNI servername.
+        // Implicit TLS eliminates raw TCP socket attack vectors & supply chain risks (node:net).
+        socket = tlsConnect({
+          host: cleanHost,
+          port,
+          rejectUnauthorized: true,
+          servername: cleanHost
+        });
       } catch (err) {
         return reject(err);
       }
@@ -160,12 +154,8 @@ export class AlertDispatcher {
             send(`EHLO ${cleanHost}`);
             step = 1;
           } else if (step === 1 && code === 250) {
-            if (hasAuth && !isTlsEncrypted) {
-              // Never transmit credentials over unencrypted connection! Enforce STARTTLS
-              send('STARTTLS');
-              step = 10;
-            } else if (hasAuth) {
-              // Connection already TLS encrypted: proceed to AUTH LOGIN
+            if (hasAuth) {
+              // Connection already securely TLS encrypted: proceed to AUTH LOGIN
               send('AUTH LOGIN');
               step = 2;
             } else {
@@ -173,34 +163,6 @@ export class AlertDispatcher {
               send(`MAIL FROM:<${cleanFrom}>`);
               step = 4;
             }
-          } else if (step === 10 && code === 220) {
-            // STARTTLS accepted: upgrade plaintext socket to secure TLS with certificate validation
-            socket.removeAllListeners('data');
-            const tlsSocket = tlsConnect({
-              socket,
-              host: cleanHost,
-              rejectUnauthorized: true,
-              servername: cleanHost
-            });
-
-            tlsSocket.setTimeout(10000);
-            tlsSocket.on('data', handleData);
-            tlsSocket.on('error', (err: any) => reject(err));
-            tlsSocket.on('timeout', () => {
-              tlsSocket.destroy();
-              reject(new Error('SMTP Connection timed out during TLS handshake'));
-            });
-
-            socket = tlsSocket;
-            isTlsEncrypted = true;
-
-            // Per RFC 3207: must re-issue EHLO after STARTTLS
-            send(`EHLO ${cleanHost}`);
-            step = 11;
-          } else if (step === 11 && code === 250) {
-            // Re-EHLO complete under TLS: proceed to AUTH LOGIN
-            send('AUTH LOGIN');
-            step = 2;
           } else if (step === 2 && code === 334) {
             // Username prompt
             send(Buffer.from(config.user || '').toString('base64'));

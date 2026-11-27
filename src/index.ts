@@ -30,6 +30,6 @@ export { Sanitizer } from './security/sanitizer';
 export { AlertDispatcher } from './alerts/alert-dispatcher';
 export { HttpLogger } from './middleware/http-logger';
 export { HttpHandler } from './middleware/handler';
-export { getDashboardHtml } from './ui/dashboard-html';
+export { getDashboardHtml, wrapDashboardHtml } from './ui/dashboard-html';
 
 export * from './types';
