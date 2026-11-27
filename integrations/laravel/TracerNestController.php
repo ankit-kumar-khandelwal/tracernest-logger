@@ -922,7 +922,6 @@ class TracerNestController
         $remMinutes = $minutes % 60;
         return "{$hours}h {$remMinutes}m";
     }
-    }
 
     public function metrics(Request $request): JsonResponse
     {

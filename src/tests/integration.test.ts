@@ -3026,6 +3026,93 @@ test('Integration: Laravel Dashboard Full Admin RBAC, LogStream Live Sync Handsh
   assert.ok(dashHtml.includes("openLogModal(this)"), 'Dashboard buttons must invoke openLogModal(this) with data-id');
 });
 
+test('Integration: Laravel PHP Integrations Structural Integrity & Zero Extra Braces Check', async () => {
+  const laravelDir = join(__dirname, '../../integrations/laravel');
+  const phpFiles = readdirSync(laravelDir).filter(f => f.endsWith('.php'));
+  assert.ok(phpFiles.length >= 7, 'Must find all Laravel integration PHP files');
+
+  for (const file of phpFiles) {
+    const content = readFileSync(join(laravelDir, file), 'utf8');
+
+    let inSingle = false, inDouble = false, inBlockComment = false, inLineComment = false;
+    let braceCount = 0;
+    let parenCount = 0;
+    let bracketCount = 0;
+    const stack: { line: number; text: string }[] = [];
+
+    const lines = content.split('\n');
+    lines.forEach((line, lineIdx) => {
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        const next = line[i + 1];
+
+        if (inLineComment) continue;
+        if (inBlockComment) {
+          if (ch === '*' && next === '/') {
+            inBlockComment = false;
+            i++;
+          }
+          continue;
+        }
+        if (inSingle) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === "'") inSingle = false;
+          continue;
+        }
+        if (inDouble) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === '"') inDouble = false;
+          continue;
+        }
+
+        if (ch === '/' && next === '/') {
+          inLineComment = true;
+          break;
+        }
+        if (ch === '#' && lineIdx > 0) {
+          inLineComment = true;
+          break;
+        }
+        if (ch === '/' && next === '*') {
+          inBlockComment = true;
+          i++;
+          continue;
+        }
+        if (ch === "'") { inSingle = true; continue; }
+        if (ch === '"') { inDouble = true; continue; }
+
+        if (ch === '{') {
+          braceCount++;
+          stack.push({ line: lineIdx + 1, text: line.trim() });
+        } else if (ch === '}') {
+          braceCount--;
+          assert.ok(stack.length > 0, `File ${file} has an extra unexpected closing brace '}' at line ${lineIdx + 1}: ${line.trim()}`);
+          stack.pop();
+        } else if (ch === '(') parenCount++;
+        else if (ch === ')') parenCount--;
+        else if (ch === '[') bracketCount++;
+        else if (ch === ']') bracketCount--;
+      }
+      inLineComment = false;
+    });
+
+    assert.strictEqual(braceCount, 0, `File ${file} must have 0 unclosed/extra braces, found balance: ${braceCount}`);
+    assert.strictEqual(parenCount, 0, `File ${file} must have 0 unclosed/extra parentheses, found balance: ${parenCount}`);
+    assert.strictEqual(bracketCount, 0, `File ${file} must have 0 unclosed/extra brackets, found balance: ${bracketCount}`);
+    assert.strictEqual(stack.length, 0, `File ${file} has unclosed opening braces`);
+  }
+
+  // Specifically verify TracerNestController class structure:
+  const controllerContent = readFileSync(join(laravelDir, 'TracerNestController.php'), 'utf8');
+  assert.ok(controllerContent.includes('class TracerNestController'), 'TracerNestController must define class');
+  const classOpenIdx = controllerContent.indexOf('class TracerNestController');
+  const metricsIdx = controllerContent.indexOf('function metrics(');
+  const authenticateIdx = controllerContent.indexOf('function authenticate(');
+  const lastBraceIdx = controllerContent.lastIndexOf('}');
+  assert.ok(metricsIdx > classOpenIdx && metricsIdx < lastBraceIdx, 'metrics() must be defined inside TracerNestController class');
+  assert.ok(authenticateIdx > classOpenIdx && authenticateIdx < lastBraceIdx, 'authenticate() must be defined inside TracerNestController class');
+});
+
 test('Security: Database persistence & migration hardening', async () => {
   const testDir = join(__dirname, '../../test-sql-security-' + Date.now());
   mkdirSync(testDir, { recursive: true });
