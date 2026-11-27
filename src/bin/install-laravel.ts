@@ -88,12 +88,14 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   const dashRes = copyFile('dashboard.html', 'app/Http/Controllers/dashboard.html', 'dashboard');
   const midRes = copyFile('TracerNestMiddleware.php', 'app/Http/Middleware/TracerNestMiddleware.php', 'middleware');
   const monoRes = copyFile('TracerNestMonologHandler.php', 'app/Logging/TracerNestMonologHandler.php', 'monolog');
+  const routesRes = copyFile('routes.php', 'routes/tracernest.php', 'routes');
 
   console.log(`  • Config File        : ${configRes}`);
   console.log(`  • Controller File    : ${ctrlRes}`);
   console.log(`  • Dashboard HTML     : ${dashRes}`);
   console.log(`  • Middleware File    : ${midRes}`);
   console.log(`  • Monolog Handler    : ${monoRes}`);
+  console.log(`  • Routes File        : ${routesRes}`);
 
   // Register in Kernel: app/Http/Kernel.php or bootstrap/app.php
   let kernelRes = '\x1b[90mnot required (runtime dynamic push)\x1b[0m';
@@ -150,8 +152,8 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   if (existsSync(webRoutesFile)) {
     try {
       const content = readFileSync(webRoutesFile, 'utf8');
-      if (!content.includes('tracernest-logger/integrations/laravel/routes.php')) {
-        const snippet = `\n// TracerNest Operations Dashboard & Telemetry Routes\nrequire base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');\n`;
+      if (!content.includes('routes/tracernest.php') && !content.includes('tracernest-logger/integrations/laravel/routes.php')) {
+        const snippet = `\n// TracerNest Operations Dashboard & Telemetry Routes\nif (file_exists(base_path('routes/tracernest.php'))) {\n    require base_path('routes/tracernest.php');\n} elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {\n    require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');\n}\n`;
         writeFileSync(webRoutesFile, content + snippet, 'utf8');
         console.log(`  • Web Routes File    : \x1b[32mmounted in routes/web.php\x1b[0m`);
       } else {

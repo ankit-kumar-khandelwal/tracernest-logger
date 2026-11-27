@@ -2962,6 +2962,7 @@ Route::get('/', function () {
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'dashboard.html')), 'dashboard.html must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Middleware', 'TracerNestMiddleware.php')), 'TracerNestMiddleware.php must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Logging', 'TracerNestMonologHandler.php')), 'TracerNestMonologHandler.php must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'routes', 'tracernest.php')), 'routes/tracernest.php must be created');
 
     // 4. Verify Kernel file registrations
     const updatedKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
@@ -3011,12 +3012,18 @@ test('Integration: Laravel Dashboard Full Admin RBAC, LogStream Live Sync Handsh
   assert.ok(routesPhp.includes("Route::match(['get', 'post'], '/api/orders'"), 'Laravel routes must mount /api/orders');
   assert.ok(routesPhp.includes("Route::get('/api/status'"), 'Laravel routes must mount /api/status');
 
-  // 5. Verify TracerNestController.php implements getPermissions, simulateOrderApi, and ready SSE event
+  // 5. Verify TracerNestController.php implements getPermissions, simulateOrderApi, ready SSE event, and ID query filter
   const controllerPhp = readFileSync(join(__dirname, '../../integrations/laravel/TracerNestController.php'), 'utf8');
   assert.ok(controllerPhp.includes('function getPermissions('), 'Controller must implement getPermissions helper');
   assert.ok(controllerPhp.includes('function simulateOrderApi('), 'Controller must implement simulateOrderApi endpoint');
   assert.ok(controllerPhp.includes('event: ready'), 'Controller streamLogs must emit ready handshake event');
   assert.ok(controllerPhp.includes('ticket'), 'Controller authenticate must support stream tickets');
+  assert.ok(controllerPhp.includes("$request->input('id')"), 'Controller queryLogs must support ID filtering');
+
+  // 6. Verify Full Inspector dialog modal robustness
+  assert.ok(dashHtml.includes('async function openLogModal('), 'Dashboard must implement async openLogModal');
+  assert.ok(dashHtml.includes("modal.classList.add('active');"), 'Dashboard openLogModal must guarantee modal opening');
+  assert.ok(dashHtml.includes("openLogModal(this)"), 'Dashboard buttons must invoke openLogModal(this) with data-id');
 });
 
 test('Security: Database persistence & migration hardening', async () => {

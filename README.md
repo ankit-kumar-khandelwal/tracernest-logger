@@ -101,6 +101,7 @@ npx tracernest-install-laravel
   - [5. Docker Container Deployment](#5-docker-container-deployment)
   - [6. MySQL Database & Connection Pool Integration](#6-mysql-database--connection-pool-integration)
   - [7. Laravel 13 Telemetry & Observability Integration](#7-laravel-13-telemetry--observability-integration-no-extra-ports-required)
+  - [8. PHP & Laravel Production Deployment (Zero node_modules Architecture)](#8-php--laravel-production-deployment-zero-nodemodules-architecture)
 - [Configuration Reference](#configuration-reference)
 - [Security & Privacy](#security--privacy)
   - [Production Security Checklist](#production-security-checklist)
@@ -866,6 +867,70 @@ Navigate in your browser to: **`http://localhost:8000/tracernest`**
 - Mounts all 25+ endpoints on your port (Authentication, RBAC User Management, Live SSE Log Streaming, Payload Decryption, NDJSON Export, System Health, Metrics, Retention Policies, Alert Integrations, and Excluded Routes).
 
 *For the complete routing table, Monolog 3 integration, and Docker examples, see the [Laravel 13 Documentation & Route Catalog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md).*
+
+---
+
+### 8. PHP & Laravel Production Deployment (Zero node_modules Architecture)
+
+A common operational question when deploying TracerNest with PHP and Laravel to production environments (Docker, Laravel Forge, Vapor, Ploi, AWS ECS/EKS, Apache, or Nginx) is:
+
+> **Q: Will `node_modules` be accessible or required on the production PHP server?**  
+> **A: NO.** In production PHP deployments, **`node_modules` is NEVER required, NEVER accessed by web clients, and does NOT need to be deployed.**
+
+#### Why `node_modules` is Not Needed in Production
+1. **Self-Contained Standalone PHP Code**: When installed via `npx tracernest-install-laravel` or Composer auto-discovery, all required components are scaffolded directly into your application repository:
+   - `config/tracernest.php` &mdash; Application configuration
+   - `app/Http/Controllers/TracerNestController.php` &mdash; Telemetry & Auth controller
+   - `app/Http/Controllers/dashboard.html` &mdash; Standalone single-file UI asset
+   - `app/Http/Middleware/TracerNestMiddleware.php` &mdash; Non-blocking telemetry capture
+   - `app/Logging/TracerNestMonologHandler.php` &mdash; Laravel Monolog 3 logger
+   - `routes/tracernest.php` &mdash; Complete operations route definitions
+2. **Web Server Security Boundary**: Standard Nginx and Apache configurations point the document root strictly to `public/` and block access to parent directories and `node_modules/`. TracerNest does **not** rely on Nginx serving static files from disk; it renders the dashboard directly via `TracerNestController@dashboard` through Laravel's standard index pipeline (`index.php?$query_string`).
+3. **Automated Standalone Routes Mount**: In your `routes/web.php`, TracerNest mounts with native fallback:
+   ```php
+   // TracerNest Operations Dashboard & Telemetry Routes
+   if (file_exists(base_path('routes/tracernest.php'))) {
+       require base_path('routes/tracernest.php');
+   } elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {
+       require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
+   }
+   ```
+   Because `routes/tracernest.php` lives directly inside your project's `routes/` directory, Laravel loads it natively without touching `node_modules`.
+
+#### Step-by-Step Production Deployment Workflow
+
+1. **Commit Scaffolded Files to Git**:
+   ```bash
+   git add config/tracernest.php app/Http/Controllers/TracerNestController.php \
+           app/Http/Controllers/dashboard.html app/Http/Middleware/TracerNestMiddleware.php \
+           app/Logging/TracerNestMonologHandler.php routes/tracernest.php routes/web.php
+   git commit -m "feat(telemetry): add TracerNest standalone telemetry flight recorder"
+   ```
+2. **Exclude `node_modules` from Production Deployments**:
+   Ensure `node_modules/` is listed in your `.gitignore` and `.dockerignore`. Your production container or server does not need Node.js or npm installed at runtime.
+3. **Standard PHP Production Deploy Commands**:
+   In your CI/CD pipeline, Laravel Forge deployment script, or Dockerfile:
+   ```bash
+   # Install PHP dependencies without dev packages
+   composer install --no-dev --optimize-autoloader
+
+   # Cache configurations and routes for maximum performance
+   php artisan config:cache
+   php artisan route:cache
+
+   # Start server (FrankenPHP, PHP-FPM, Octane, or Nginx)
+   ```
+4. **Environment Configuration (`.env`)**:
+   ```dotenv
+   TRACERNEST_ENABLED=true
+   TRACERNEST_MODE=database
+   TRACERNEST_DB_CONNECTION=mysql
+   TRACERNEST_PATH=/tracernest
+   TRACERNEST_RETENTION_DAYS=30
+   TRACERNEST_BODY_LIMIT=65536
+   ```
+
+*TracerNest is 100% operational in production with zero npm runtime dependencies and zero external background daemons.*
 
 ---
 

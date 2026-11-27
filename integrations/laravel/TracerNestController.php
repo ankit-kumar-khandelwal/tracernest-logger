@@ -241,14 +241,16 @@ class TracerNestController
     {
         $possiblePaths = [
             __DIR__ . '/dashboard.html',
-            base_path('node_modules/tracernest-logger/integrations/laravel/dashboard.html'),
-            base_path('node_modules/tracernest-logger/dist/ui/dashboard.html'),
-            public_path('vendor/tracernest/dashboard.html'),
+            function_exists('app_path') ? app_path('Http/Controllers/dashboard.html') : null,
+            function_exists('public_path') ? public_path('vendor/tracernest/dashboard.html') : null,
+            function_exists('resource_path') ? resource_path('views/vendor/tracernest/dashboard.html') : null,
+            function_exists('base_path') ? base_path('node_modules/tracernest-logger/integrations/laravel/dashboard.html') : null,
+            function_exists('base_path') ? base_path('node_modules/tracernest-logger/dist/ui/dashboard.html') : null,
         ];
 
         $html = null;
         foreach ($possiblePaths as $path) {
-            if (file_exists($path)) {
+            if ($path && file_exists($path)) {
                 $html = file_get_contents($path);
                 break;
             }
@@ -256,7 +258,9 @@ class TracerNestController
 
         if (!$html) {
             return response(
-                '<h1>TracerNest Dashboard HTML asset not found</h1><p>Run <code>npm install tracernest-logger</code> to bundle assets.</p>',
+                '<h1>TracerNest Dashboard Asset Not Found</h1>' .
+                '<p>The dashboard HTML asset was not located. In production PHP environments without <code>node_modules</code>, ensure <code>app/Http/Controllers/dashboard.html</code> or <code>public/vendor/tracernest/dashboard.html</code> exists.</p>' .
+                '<p>Run <code>npx tracernest-logger install:laravel</code> or <code>php artisan vendor:publish --tag=tracernest</code> to scaffold assets.</p>',
                 500,
                 ['Content-Type' => 'text/html']
             );
@@ -536,6 +540,11 @@ class TracerNestController
         $query = $this->db()->table($this->tableLogs)->where(function ($q) use ($now) {
             $q->whereNull('expires_at')->orWhere('expires_at', '>', $now);
         });
+
+        $id = $request->input('id');
+        if ($id) {
+            $query->where('id', $id);
+        }
 
         $level = $request->input('level');
         if ($level && $level !== 'all') {

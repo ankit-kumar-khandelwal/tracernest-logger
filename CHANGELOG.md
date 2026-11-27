@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.5] - 2026-11-27
+
+### Fixed & Enhanced (Full Inspector Modal & Standalone PHP Deployment)
+- **Full Inspector Dialog Restoration & Hardening:**
+  - Fixed "Open in Full Inspector" button not opening the inspection modal. Updated button click handlers across API explorer cards and log detail drawers to pass `openLogModal(this)` directly, eliminating quote escaping syntax errors.
+  - Upgraded `openLogModal(target)` to accept DOM element targets, numeric IDs, and string IDs with normalized string coercion (`String(e.id).trim() === strId`), resolving type mismatches when SQLite/MySQL returns numeric primary keys.
+  - Implemented async backend fetch fallback (`GET /api/logs?id=<id>`) so individual log records not present in the local in-memory ring buffer cache are retrieved seamlessly from the persistent database.
+  - Wrapped modal populating logic in robust defensive parsing (`try...catch` around timestamps, headers, metadata, and IP extraction) and placed `modal.classList.add('active')` inside a `finally` block, guaranteeing the dialog modal always opens.
+  - Supported ID filtering in `TracerNestController::queryLogs()` via `$request->input('id')`.
+- **Standalone PHP & Laravel Production Deployment (Zero `node_modules` Architecture):**
+  - Eliminated any requirement for `node_modules` on production PHP servers (Docker, Laravel Forge, Vapor, Ploi, shared hosting, Apache, Nginx).
+  - Added automated scaffolding and publishing of `routes/tracernest.php` via `TracerNestInstaller`, `npx tracernest-install-laravel`, and `php artisan vendor:publish`.
+  - Updated `routes/web.php` route mounting with native fallback check: prefers standalone `routes/tracernest.php` when present.
+  - Enhanced `TracerNestController::dashboard()` asset resolution to search `app/Http/Controllers/dashboard.html`, `public/vendor/tracernest/dashboard.html`, and `resources/views/vendor/tracernest/dashboard.html` ahead of any node_modules path.
+  - Added publishing tags `tracernest-routes`, `tracernest-dashboard`, and `tracernest-assets` in `TracerNestServiceProvider`.
+  - Expanded `README.md` and `docs/laravel.md` with comprehensive step-by-step guides on PHP production deployment, Docker multi-stage builds (`.dockerignore`), web server security boundaries, and route/config caching.
+
+---
+
 ## [1.9.4] - 2026-11-27
 
 ### Fixed & Enhanced (Laravel 13 & Operations Dashboard)
