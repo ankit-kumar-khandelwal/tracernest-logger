@@ -7,9 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.4] - 2026-11-27
+
+### Fixed & Enhanced (Laravel 13 & Operations Dashboard)
+- **LogStream Live Sync Handshake & Self-Healing Reconnect:** Fixed LogStream remaining in "Disconnected" status in Laravel. `TracerNestController::streamLogs()` now immediately dispatches an initial `event: ready` SSE handshake upon connection, verifies single-use stream tickets in `authenticate()`, and emits periodic `event: ping` keepalives every 10 seconds. In `dashboard-html.ts`, added `onopen` and `ready` event bindings and automated self-healing reconnection with fresh ticket acquisition when connections close.
+- **Admin RBAC Full Feature Visibility:** Fixed missing dashboard tabs for administrators in Laravel (`Manage Users`, `Alert Integrations`, `TTL & Retention`, `Security Audit`, `Skip Sensitive APIs`, buffer clear, and export telemetry). Enhanced `applyRBAC()` in `dashboard-html.ts` to grant full administrative feature access to users with `admin` role, `root` role, or `'*'` wildcard permission. In `TracerNestController.php`, implemented `getPermissions()` to return explicit granular permission arrays on `setup()`, `login()`, and `me()`.
+- **API Prefix Harmonization & Subroute Registration:**
+  - Registered missing SPA views (`/apis`, `/exclusions`, `/ttl`) in `integrations/laravel/routes.php` and included them in client-side `BASE_PATH` detection, preventing 404s when refreshing or navigating to these pages.
+  - Normalized root base path from `'/'` to `''` in client JavaScript, eliminating protocol-relative `//api/...` URL formatting bugs.
+  - Added simulated API endpoint (`POST /api/orders`) in Laravel controller and routes, ensuring "Simulate API Call" in the dashboard executes with 200 OK and generates captured telemetry.
+  - Upgraded `health()` endpoint in Laravel to return full subsystem diagnostics (database dialect, process PID, PHP version, memory percentage, log buffer metrics, uptime), fully hydrating the Server Health & Telemetry Diagnostic modal.
+  - Dynamically excluded TracerNest's own internal controller in `TracerNestMiddleware` via route controller inspection, preventing self-telemetry capture loops under custom or nested route group prefixes.
+  - Automatically scaffolds `app/Http/Controllers/dashboard.html` in `TracerNestInstaller` and `npx tracernest-install-laravel` CLI to guarantee local asset availability.
+
+---
+
+## [1.9.3] - 2026-11-27
+
+### Security & Hardening
+- **SQL Identifier Validation:** Enforced strict regex validation (`/^[a-zA-Z0-9_]{1,32}$/`) for `tablePrefix` to prevent SQL identifier tampering and injection into internal DDL/DML queries.
+- **Safe Parameterized SQL Export Restoration:** Replaced raw `db.exec(sqlContent)` on SQL file restoration with a secure, linear parser and prepared statements (`safeRestoreFromSqlFile`). Only valid row values for authorized tables (`users`, `alert_configs`, `system_meta`) are extracted and bound as parameterized values (`?`); all dangerous/executable statements (`DROP`, `ALTER`, `ATTACH`, `PRAGMA`, `DELETE`) are strictly discarded.
+- **Sanitized SQL Export Values:** Implemented strict SQL string and numeric escaping helpers (`escapeSqlString`, `escapeSqlNumber`, `escapeSqlNullableNumber`) across user accounts, alert integrations, and metadata during `.sql` export generation in `syncSqlFile()`, preventing SQL syntax corruption or injection when storing or exporting records.
+- **Targeted Migration Cleanup (Restricted Filesystem Scope):** Completely removed broad directory traversal (`readdirSync`) during MySQL migration cleanup. Deletion is strictly restricted to TracerNest's configured file paths (`.sqlite`, `-wal`, `-shm`, `.sql`), protecting `.master.key` and ensuring adjacent host application or third-party database files (`.db`, `.sqlite`, `.sql`) are never touched.
+
+---
+
 ## [1.9.2] - 2026-11-27
 
 ### Added
+- **Automated Runtime File Scaffolding & Kernel Registration:** The PHP package now automatically scaffolds `config/tracernest.php`, `app/Http/Controllers/TracerNestController.php`, `app/Http/Middleware/TracerNestMiddleware.php`, and `app/Logging/TracerNestMonologHandler.php` on runtime if missing. Automatically registers `TracerNestMiddleware` in `app/Http/Kernel.php` (Laravel 9/10) or `bootstrap/app.php` (Laravel 11/12/13), and binds it in-memory via `$kernel->pushMiddleware(...)`. Also provides `TracerNestServiceProvider` with Laravel package auto-discovery, `php artisan tracernest:install` Artisan command, and `npx tracernest-install-laravel` CLI.
 - **Dynamic Route Prefix Synchronization for Laravel 13:** `integrations/laravel/routes.php` and `TracerNestController` now automatically synchronize the routing prefix from `config('tracernest.endpoint')` when `TRACERNEST_ENDPOINT` is configured with a custom subpath (e.g., `http://localhost:8000/telemetry`), preventing 404 routing errors.
 - **SPA Runtime Base Path Injection (`window.__TRACERNEST_BASE_PATH__`):** `TracerNestController::dashboard()` injects the runtime base path directly into the dashboard HTML head, ensuring that the Single-Page Application (SPA) dashboard consistently issues AJAX requests (`/api/auth/status`, `/api/logs`, `/api/health`) to the correct prefix even when mounted under nested Laravel route groups (`Route::prefix('admin')->group(...)`).
 - **Trailing Slash & SPA Subroute Resilience:** Added support for both `Route::get('')` and `Route::get('/')` to resolve trailing-slash mismatches, along with direct route registrations for all SPA views (`/login`, `/setup`, `/decryption`, `/logs`, `/settings`, `/alerts`, `/audit`, `/users`).

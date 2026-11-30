@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, unlinkSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, unlinkSync, rmSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { Socket } from 'node:net';
+import { join } from 'node:path';
 import vm from 'node:vm';
-import { TracerNestLogger, TraceNest, LogVault, DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACERNEST_BANNER, DEFAULT_TRACENEST_LOGO, DEFAULT_TRACENEST_BANNER, extractRealIp } from '../index';
+import { TracerNestLogger, TraceNest, LogVault, DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACERNEST_BANNER, DEFAULT_TRACENEST_LOGO, DEFAULT_TRACENEST_BANNER, extractRealIp, SqlStore } from '../index';
 import { getDashboardHtml } from '../ui/dashboard-html';
+import { runLaravelInstaller } from '../bin/install-laravel';
 
 interface MockResponseResult {
   statusCode: number;
@@ -2888,6 +2890,280 @@ test('Integration: Client IP & Real IP Extraction and Dialog Box Display', async
     if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
   }
 });
+
+test('Integration: Laravel Automated Installation & Kernel Scaffolding', async () => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const mockLaravelDir = './test_laravel_scaffold_' + Date.now();
+  if (existsSync(mockLaravelDir)) rmSync(mockLaravelDir, { recursive: true, force: true });
+
+  try {
+    // 1. Create a simulated Laravel project structure
+    mkdirSync(join(mockLaravelDir, 'app', 'Http'), { recursive: true });
+    mkdirSync(join(mockLaravelDir, 'bootstrap'), { recursive: true });
+    mkdirSync(join(mockLaravelDir, 'routes'), { recursive: true });
+    mkdirSync(join(mockLaravelDir, 'config'), { recursive: true });
+
+    // Mock artisan
+    writeFileSync(join(mockLaravelDir, 'artisan'), '#!/usr/bin/env php\n<?php\n');
+
+    // Mock app/Http/Kernel.php
+    writeFileSync(
+      join(mockLaravelDir, 'app', 'Http', 'Kernel.php'),
+      `<?php
+namespace App\\Http;
+use Illuminate\\Foundation\\Http\\Kernel as HttpKernel;
+
+class Kernel extends HttpKernel
+{
+    protected $middleware = [
+        \\App\\Http\\Middleware\\TrustProxies::class,
+        \\Illuminate\\Http\\Middleware\\HandleCors::class,
+    ];
+}
+`
+    );
+
+    // Mock bootstrap/app.php
+    writeFileSync(
+      join(mockLaravelDir, 'bootstrap', 'app.php'),
+      `<?php
+use Illuminate\\Foundation\\Application;
+use Illuminate\\Foundation\\Configuration\\Middleware;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+    )
+    ->withMiddleware(function (Middleware $middleware) {
+        //
+    })
+    ->create();
+`
+    );
+
+    // Mock routes/web.php
+    writeFileSync(
+      join(mockLaravelDir, 'routes', 'web.php'),
+      `<?php
+use Illuminate\\Support\\Facades\\Route;
+
+Route::get('/', function () {
+    return view('welcome');
+});
+`
+    );
+
+    // 2. Run the automated installer
+    runLaravelInstaller(['--path=' + mockLaravelDir]);
+
+    // 3. Verify all required files were created
+    assert.ok(existsSync(join(mockLaravelDir, 'config', 'tracernest.php')), 'config/tracernest.php must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'TracerNestController.php')), 'TracerNestController.php must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'dashboard.html')), 'dashboard.html must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Middleware', 'TracerNestMiddleware.php')), 'TracerNestMiddleware.php must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'app', 'Logging', 'TracerNestMonologHandler.php')), 'TracerNestMonologHandler.php must be created');
+
+    // 4. Verify Kernel file registrations
+    const updatedKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
+    assert.ok(updatedKernel.includes('TracerNestMiddleware::class'), 'Kernel.php must contain TracerNestMiddleware');
+
+    const updatedBootstrap = readFileSync(join(mockLaravelDir, 'bootstrap', 'app.php'), 'utf8');
+    assert.ok(updatedBootstrap.includes('TracerNestMiddleware::class'), 'bootstrap/app.php must contain TracerNestMiddleware');
+
+    const updatedRoutes = readFileSync(join(mockLaravelDir, 'routes', 'web.php'), 'utf8');
+    assert.ok(updatedRoutes.includes('routes.php'), 'routes/web.php must mount TracerNest routes');
+
+    // 5. Test idempotency (running again does not break or duplicate entries)
+    runLaravelInstaller(['--path=' + mockLaravelDir]);
+    const secondKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
+    const matches = secondKernel.match(/TracerNestMiddleware/g);
+    assert.strictEqual(matches?.length, 1, 'TracerNestMiddleware must not be duplicated on repeated runs');
+  } finally {
+    if (existsSync(mockLaravelDir)) rmSync(mockLaravelDir, { recursive: true, force: true });
+  }
+});
+
+test('Integration: Laravel Dashboard Full Admin RBAC, LogStream Live Sync Handshake & API Prefix Harmonization', async () => {
+  const dashHtml = getDashboardHtml('/tracernest');
+
+  // 1. Full RBAC display for Admin: verifies that admin role or '*' permission shows all dashboard tabs
+  assert.ok(dashHtml.includes("isAdmin = role === 'admin' || role === 'root' || perms.includes('*')"), 'Dashboard must recognize admin role and wildcard permissions for full feature access');
+  assert.ok(dashHtml.includes("hasPerm('users:manage')"), 'Users tab must be conditioned on hasPerm');
+  assert.ok(dashHtml.includes("hasPerm('alerts:manage')"), 'Alerts tab must be conditioned on hasPerm');
+  assert.ok(dashHtml.includes("hasPerm('audit:read')"), 'Audit tab must be conditioned on hasPerm');
+
+  // 2. LogStream Live Sync: verifies EventSource onopen, ready handshake, and ping listeners
+  assert.ok(dashHtml.includes("eventSource.onopen ="), 'EventSource must handle onopen for instant live sync');
+  assert.ok(dashHtml.includes("eventSource.addEventListener('ready'"), 'EventSource must handle ready event handshake');
+  assert.ok(dashHtml.includes("eventSource.addEventListener('ping'"), 'EventSource must handle ping keepalive');
+
+  // 3. API prefix harmonization: verifies simulate API call and subroutes are prefixed
+  assert.ok(dashHtml.includes("fetch(`${BASE_PATH}/api/orders`"), 'Simulate API call must be properly prefixed with BASE_PATH');
+  assert.ok(dashHtml.includes("'/apis'"), 'subPages in BASE_PATH detector must include /apis');
+  assert.ok(dashHtml.includes("'/exclusions'"), 'subPages in BASE_PATH detector must include /exclusions');
+  assert.ok(dashHtml.includes("'/ttl'"), 'subPages in BASE_PATH detector must include /ttl');
+
+  // 4. Verify Laravel routes.php mounts all subpages and diagnostic endpoints
+  const routesPhp = readFileSync(join(__dirname, '../../integrations/laravel/routes.php'), 'utf8');
+  assert.ok(routesPhp.includes("Route::get('/apis'"), 'Laravel routes must mount /apis view');
+  assert.ok(routesPhp.includes("Route::get('/exclusions'"), 'Laravel routes must mount /exclusions view');
+  assert.ok(routesPhp.includes("Route::get('/ttl'"), 'Laravel routes must mount /ttl view');
+  assert.ok(routesPhp.includes("Route::match(['get', 'post'], '/api/orders'"), 'Laravel routes must mount /api/orders');
+  assert.ok(routesPhp.includes("Route::get('/api/status'"), 'Laravel routes must mount /api/status');
+
+  // 5. Verify TracerNestController.php implements getPermissions, simulateOrderApi, and ready SSE event
+  const controllerPhp = readFileSync(join(__dirname, '../../integrations/laravel/TracerNestController.php'), 'utf8');
+  assert.ok(controllerPhp.includes('function getPermissions('), 'Controller must implement getPermissions helper');
+  assert.ok(controllerPhp.includes('function simulateOrderApi('), 'Controller must implement simulateOrderApi endpoint');
+  assert.ok(controllerPhp.includes('event: ready'), 'Controller streamLogs must emit ready handshake event');
+  assert.ok(controllerPhp.includes('ticket'), 'Controller authenticate must support stream tickets');
+});
+
+test('Security: Database persistence & migration hardening', async () => {
+  const testDir = join(__dirname, '../../test-sql-security-' + Date.now());
+  mkdirSync(testDir, { recursive: true });
+
+  const testSqlite = join(testDir, 'test.sqlite');
+  const testSql = join(testDir, 'test.sql');
+  const testKey = join(testDir, '.master.key');
+  const adjacentDb = join(testDir, 'host_application.db');
+  const adjacentSqlite = join(testDir, 'customer_data.sqlite');
+
+  // Place adjacent database files that must NEVER be deleted during migration cleanup
+  writeFileSync(adjacentDb, 'HOST_DB_CONTENT');
+  writeFileSync(adjacentSqlite, 'CUSTOMER_SQLITE_CONTENT');
+
+  try {
+    // 1. Unvalidated tablePrefix security test
+    assert.throws(
+      () => {
+        new SqlStore({
+          dataDir: testDir,
+          tablePrefix: 'tracenest_; DROP TABLE users; --'
+        });
+      },
+      (err: any) => {
+        return err.message.includes('Security Error: Invalid tablePrefix');
+      },
+      'Invalid tablePrefix containing SQL injection syntax must throw Security Error'
+    );
+
+    assert.throws(
+      () => {
+        new SqlStore({
+          dataDir: testDir,
+          tablePrefix: 'bad prefix with spaces'
+        });
+      },
+      (err: any) => {
+        return err.message.includes('Security Error: Invalid tablePrefix');
+      },
+      'tablePrefix with spaces must throw Security Error'
+    );
+
+    // Valid table prefix works smoothly
+    const validStore = new SqlStore({
+      sqliteFilePath: testSqlite,
+      sqlFilePath: testSql,
+      keyFilePath: testKey,
+      tablePrefix: 'custom_pref_'
+    });
+    assert.strictEqual(validStore.tableUsers, 'custom_pref_users');
+    validStore.close();
+
+    // 2. Unescaped values in generated SQL export & Safe Parameterized Import
+    const store = new SqlStore({
+      sqliteFilePath: testSqlite,
+      sqlFilePath: testSql,
+      keyFilePath: testKey
+    });
+
+    // Create user with tricky characters (single quotes, backslashes, SQL injection fragments)
+    const trickyUsername = "attacker' OR '1'='1";
+    const trickyHash = "hash'\\'; DROP TABLE--";
+    const trickySalt = "salt' OR 1=1";
+    store.createUser({
+      id: 'test-user-tricky',
+      username: trickyUsername,
+      passwordHash: trickyHash,
+      salt: trickySalt,
+      role: 'admin',
+      createdAt: 1700000000000,
+      mustChangePassword: false,
+      tokenVersion: 1
+    });
+
+    // Sync to SQL file - test that escaping functions work and do not throw
+    store.syncSqlFile();
+    assert.ok(existsSync(testSql), 'SQL export file should exist');
+    const sqlContent = readFileSync(testSql, 'utf8');
+
+    // Verify values are escaped with doubled single-quotes
+    assert.ok(sqlContent.toLowerCase().includes("attacker'' or ''1''=''1"), 'Single quotes must be properly escaped in SQL export');
+    assert.ok(sqlContent.includes("hash''\\''; DROP TABLE--"), 'Tricky characters in password_hash must be properly escaped');
+
+    store.close();
+
+    // 3. Executable import prevention: Malicious statements in .sql file are discarded, only row data parsed safely
+    if (existsSync(testSqlite)) unlinkSync(testSqlite);
+
+    const maliciousSql = `
+-- Malicious SQL export file injected with dangerous DDL and DML commands
+DROP TABLE IF EXISTS tracenest_users;
+PRAGMA foreign_keys = OFF;
+ATTACH DATABASE ':memory:' AS evil_db;
+INSERT OR REPLACE INTO tracenest_users (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version) VALUES ('restored-1', 'admin_safe', 'safe_hash', 'safe_salt', 'admin', 1700000000000, NULL, 0, 1);
+DELETE FROM tracenest_users WHERE username = 'admin_safe';
+`;
+    writeFileSync(testSql, maliciousSql, 'utf8');
+
+    // Starting new store on empty SQLite should safely restore row data using prepared statements without executing DROP/DELETE/ATTACH
+    const restoredStore = new SqlStore({
+      sqliteFilePath: testSqlite,
+      sqlFilePath: testSql,
+      keyFilePath: testKey
+    });
+
+    // Verify user was safely restored via parameterized prepared statement
+    const restoredUser = restoredStore.getUserByUsername('admin_safe');
+    assert.ok(restoredUser, 'User from safe INSERT should be safely restored');
+    assert.strictEqual(restoredUser?.id, 'restored-1');
+    assert.strictEqual(restoredUser?.passwordHash, 'safe_hash');
+
+    // Ensure DROP TABLE and DELETE were NOT executed (the table still exists and the user was not deleted)
+    assert.strictEqual(restoredStore.getUserCount(), 1, 'DROP TABLE and DELETE statements in SQL file must be completely ignored');
+
+    // 4. Broad deletion prevention during cleanup
+    // Verify adjacent host database files are intact before cleanup
+    assert.ok(existsSync(adjacentDb), 'Adjacent db must exist before migration cleanup');
+    assert.ok(existsSync(adjacentSqlite), 'Adjacent sqlite must exist before migration cleanup');
+
+    // Trigger cleanup
+    (restoredStore as any).deleteSqliteFilesPreservingKey();
+
+    // Verify TracerNest SQLite file was removed
+    assert.ok(!existsSync(testSqlite), 'TracerNest sqlite file should be deleted');
+    assert.ok(!existsSync(testSql), 'TracerNest sql dump file should be deleted');
+
+    // Verify master key is strictly preserved
+    assert.ok(existsSync(testKey), 'Master key must be preserved');
+
+    // Verify adjacent host database files were NOT deleted
+    assert.ok(existsSync(adjacentDb), 'Adjacent host database must NOT be touched by TracerNest migration cleanup');
+    assert.ok(existsSync(adjacentSqlite), 'Adjacent sqlite database must NOT be touched by TracerNest migration cleanup');
+    assert.strictEqual(readFileSync(adjacentDb, 'utf8'), 'HOST_DB_CONTENT');
+    assert.strictEqual(readFileSync(adjacentSqlite, 'utf8'), 'CUSTOMER_SQLITE_CONTENT');
+
+    restoredStore.close();
+  } finally {
+    try {
+      if (existsSync(testDir)) {
+        rmSync(testDir, { recursive: true, force: true });
+      }
+    } catch { }
+  }
+});
+
 
 
 
