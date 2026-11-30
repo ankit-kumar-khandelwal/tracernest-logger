@@ -14,7 +14,6 @@ node_modules/
 dist/
 release/
 .npm-cache/
-benchmarks/data/benchmark-results.json
 *.tgz
 *.zip
 *.tar.gz
