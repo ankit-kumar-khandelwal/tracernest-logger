@@ -6,7 +6,7 @@ This guide walks you through installing, configuring, and verifying TracerNest i
 
 ## 1. Prerequisites
 
-- **Node.js:** `>= 18.0.0` (Supports Node 18, 20, 22+)
+- **Node.js:** `>= 22.5.0` (required for built-in native `node:sqlite` storage engine)
 - **Operating Systems:** Linux, macOS, Windows
 - **Frameworks Supported:** Express (`>= 4.0.0`), Fastify, Connect, or native Node.js `http.Server`
 

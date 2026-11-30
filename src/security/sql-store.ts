@@ -20,7 +20,12 @@ if (typeof process !== 'undefined' && typeof process.emitWarning === 'function')
 }
 
 // Safely load native DatabaseSync constructor with warning suppressed
-const NativeDatabaseSync = require('node:sqlite').DatabaseSync as typeof DatabaseSync;
+let NativeDatabaseSync: typeof DatabaseSync | undefined;
+try {
+  NativeDatabaseSync = require('node:sqlite').DatabaseSync as typeof DatabaseSync;
+} catch {
+  // node:sqlite was introduced in Node.js v22.5.0
+}
 import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, Role, TTLRule, User, UserProfile } from '../types';
 import { FastCrypto, EncryptedPayload } from './fast-crypto';
 import { CryptoSecurity } from './crypto';
@@ -112,6 +117,12 @@ export class SqlStore {
     const sqliteExists = existsSync(this.sqliteFilePath);
 
     // Initialize Native SQLite (used directly or as ultra-fast local tier)
+    if (!NativeDatabaseSync) {
+      throw new Error(
+        'TracerNest built-in SQLite engine requires Node.js >= 22.5.0 with native node:sqlite. ' +
+        'Please upgrade your Node.js runtime to >= 22.5.0 or configure dialect: "mysql".'
+      );
+    }
     try {
       if (this.dialect === 'mysql' && !sqliteExists) {
         // In MySQL mode without pre-existing SQLite database file, run in-memory tier directly
@@ -376,9 +387,11 @@ export class SqlStore {
           try {
             this.db.close();
           } catch { }
-          this.db = new NativeDatabaseSync(':memory:');
-          this.stmtInsertLog = undefined;
-          this.initTables();
+          if (NativeDatabaseSync) {
+            this.db = new NativeDatabaseSync(':memory:');
+            this.stmtInsertLog = undefined;
+            this.initTables();
+          }
         }
 
         // 5. Synchronize local fast tier from MySQL
