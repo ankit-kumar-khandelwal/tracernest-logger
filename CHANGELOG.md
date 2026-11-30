@@ -7,9 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.7] - 2026-11-30
+
+### Added
+- **Monolog 3 Logging Bridge Configuration & Scaffolding:** Provided complete, official `config/logging.php` channel definitions (`stack` driver integration and custom `tracernest` channel with configurable log levels) for Laravel 13, 12, and 11, along with explicit directory scaffolding (`mkdir -p app/Http/Middleware app/Http/Controllers app/Logging config routes`) and automated publishing of `TracerNestMonologHandler.php` into `app/Logging/`.
+- **Automated PHP Integrity Verification Suite:** Added integration tests verifying clean brace syntax, correct namespace declarations, and structural integrity across `TracerNestController.php`, `TracerNestMiddleware.php`, and `TracerNestMonologHandler.php`.
+
+### Changed
+- **Correlation ID Capability Realism & Roadmap Clarification:** Clearly separated current capabilities from future enhancements across all documentation:
+  - **Supported Today:** Real-time generation of unique tracking IDs, and automatic capture and indexing of incoming `X-Request-Id` and `traceparent` headers into queryable metadata for rapid filtering across polyglot Node.js and Laravel microservices.
+  - **v2.0.0 Architecture Roadmap:** Automated `AsyncLocalStorage` context propagation (associating downstream console logs directly with parent HTTP requests) and automated W3C distributed `traceparent` downstream propagation across microservice hops.
+- **Strict Middleware Ordering Guidance:** Formally mandated mounting `app.use(tracer.middleware())` at the absolute top of the middleware chain (before CORS, body parsers like `express.json()`, and application routes) to guarantee byte-one request interception, latency accuracy, and origin protection.
+- **Dialect & Configuration Syntax Modernization:** Deprecated legacy `storage` and `auth` syntax in all integration samples and guides, updating all references to `dialect: 'sqlite' | 'mysql'` and `initialAdmin: { username, password }`.
+- **Architectural Port-Neutrality Documentation:** Clarified comparisons against traditional APM and embedded tools (such as Errsole), highlighting that while legacy tools default to port 8001 or require reverse proxy rewrites, TracerNest natively integrates path-based observability on the host application's primary port with zero extra ports.
+
+### Fixed
+- **Monolog Handler Class Reference:** Fixed incorrect Monolog custom driver `via` target in Laravel documentation, updating from `TracerNestController` to `\App\Logging\TracerNestMonologHandler::class`.
+- **Resilient AES-256-GCM Payload Decryption:** Hardened payload decryption helpers with defensive `try...catch` handling around `JSON.parse()`, allowing plain-text log entries and non-JSON string payloads to decrypt safely without throwing parsing exceptions.
+
+### Security
+- **Strict Zero-Environment-Access & Container Key Injection:** Re-emphasized and documented TracerNest's strict zero-env-access architecture: internal modules never read `process.env`. Containerized deployments must explicitly pass `masterKey` into constructor options (`new TracerNestLogger({ masterKey: process.env.TRACERNEST_MASTER_KEY })`) or CLI arguments (`--key <key>`) to eliminate the risk of key loss when ephemeral containers restart.
+- **Purge of Insecure Fallback Credentials:** Completely removed hardcoded fallback passwords (e.g. `'SecretPassword!'`) across all configuration examples, guides, and documentation, enforcing secure secret injection via environment variables without insecure defaults.
+
+---
+
 ## [1.9.6] - 2026-11-27
 
-### Security & Supply Chain Hardening (Socket.dev)
+### Security & Supply Chain Hardening
 - **Elimination of `node:net` Module & Supply Chain Attack Surface:**
   - Completely eliminated `node:net` from runtime code, dependencies, and distribution files.
   - Replaced unencrypted raw TCP socket connections and plaintext STARTTLS upgrades with implicit TLS (`node:tls`) enforcing RFC 8314 standards, strict TLS certificate validation (`rejectUnauthorized: true`), and SNI servername validation.
@@ -30,28 +54,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.9.5] - 2026-11-27
 
-### Fixed & Enhanced (Full Inspector Modal & Standalone PHP Deployment)
+### Fixed
 - **Full Inspector Dialog Restoration & Hardening:**
   - Fixed "Open in Full Inspector" button not opening the inspection modal. Updated button click handlers across API explorer cards and log detail drawers to pass `openLogModal(this)` directly, eliminating quote escaping syntax errors.
   - Upgraded `openLogModal(target)` to accept DOM element targets, numeric IDs, and string IDs with normalized string coercion (`String(e.id).trim() === strId`), resolving type mismatches when SQLite/MySQL returns numeric primary keys.
   - Implemented async backend fetch fallback (`GET /api/logs?id=<id>`) so individual log records not present in the local in-memory ring buffer cache are retrieved seamlessly from the persistent database.
   - Wrapped modal populating logic in robust defensive parsing (`try...catch` around timestamps, headers, metadata, and IP extraction) and placed `modal.classList.add('active')` inside a `finally` block, guaranteeing the dialog modal always opens.
   - Supported ID filtering in `TracerNestController::queryLogs()` via `$request->input('id')`.
+
+### Added
 - **Standalone PHP & Laravel Production Deployment (Zero `node_modules` Architecture):**
   - Eliminated any requirement for `node_modules` on production PHP servers (Docker, Laravel Forge, Vapor, Ploi, shared hosting, Apache, Nginx).
   - Added automated scaffolding and publishing of `routes/tracernest.php` via `TracerNestInstaller`, `npx tracernest-install-laravel`, and `php artisan vendor:publish`.
   - Updated `routes/web.php` route mounting with native fallback check: prefers standalone `routes/tracernest.php` when present.
   - Enhanced `TracerNestController::dashboard()` asset resolution to search `app/Http/Controllers/dashboard.html`, `public/vendor/tracernest/dashboard.html`, and `resources/views/vendor/tracernest/dashboard.html` ahead of any node_modules path.
   - Added publishing tags `tracernest-routes`, `tracernest-dashboard`, and `tracernest-assets` in `TracerNestServiceProvider`.
-  - Expanded `README.md` and `docs/laravel.md` with comprehensive step-by-step guides on PHP production deployment, Docker multi-stage builds (`.dockerignore`), web server security boundaries, and route/config caching.
+
+### Documentation
+- Expanded `README.md` and `docs/laravel.md` with comprehensive step-by-step guides on PHP production deployment, Docker multi-stage builds (`.dockerignore`), web server security boundaries, and route/config caching.
 
 ---
 
 ## [1.9.4] - 2026-11-27
 
-### Fixed & Enhanced (Laravel 13 & Operations Dashboard)
+### Fixed
 - **LogStream Live Sync Handshake & Self-Healing Reconnect:** Fixed LogStream remaining in "Disconnected" status in Laravel. `TracerNestController::streamLogs()` now immediately dispatches an initial `event: ready` SSE handshake upon connection, verifies single-use stream tickets in `authenticate()`, and emits periodic `event: ping` keepalives every 10 seconds. In `dashboard-html.ts`, added `onopen` and `ready` event bindings and automated self-healing reconnection with fresh ticket acquisition when connections close.
 - **Admin RBAC Full Feature Visibility:** Fixed missing dashboard tabs for administrators in Laravel (`Manage Users`, `Alert Integrations`, `TTL & Retention`, `Security Audit`, `Skip Sensitive APIs`, buffer clear, and export telemetry). Enhanced `applyRBAC()` in `dashboard-html.ts` to grant full administrative feature access to users with `admin` role, `root` role, or `'*'` wildcard permission. In `TracerNestController.php`, implemented `getPermissions()` to return explicit granular permission arrays on `setup()`, `login()`, and `me()`.
+
+### Added
 - **API Prefix Harmonization & Subroute Registration:**
   - Registered missing SPA views (`/apis`, `/exclusions`, `/ttl`) in `integrations/laravel/routes.php` and included them in client-side `BASE_PATH` detection, preventing 404s when refreshing or navigating to these pages.
   - Normalized root base path from `'/'` to `''` in client JavaScript, eliminating protocol-relative `//api/...` URL formatting bugs.
@@ -64,7 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.9.3] - 2026-11-27
 
-### Security & Hardening
+### Security
 - **SQL Identifier Validation:** Enforced strict regex validation (`/^[a-zA-Z0-9_]{1,32}$/`) for `tablePrefix` to prevent SQL identifier tampering and injection into internal DDL/DML queries.
 - **Safe Parameterized SQL Export Restoration:** Replaced raw `db.exec(sqlContent)` on SQL file restoration with a secure, linear parser and prepared statements (`safeRestoreFromSqlFile`). Only valid row values for authorized tables (`users`, `alert_configs`, `system_meta`) are extracted and bound as parameterized values (`?`); all dangerous/executable statements (`DROP`, `ALTER`, `ATTACH`, `PRAGMA`, `DELETE`) are strictly discarded.
 - **Sanitized SQL Export Values:** Implemented strict SQL string and numeric escaping helpers (`escapeSqlString`, `escapeSqlNumber`, `escapeSqlNullableNumber`) across user accounts, alert integrations, and metadata during `.sql` export generation in `syncSqlFile()`, preventing SQL syntax corruption or injection when storing or exporting records.
@@ -94,7 +124,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.8.6] - 2026-11-20
 
-### Security & Capability Hardening
+### Security
 - **Strict Zero-Environment-Variable Policy (`envVars`):** Completely eradicated `process.env` from all runtime library modules, bin scripts, and demos. Environmental variables are never accessed even as a fallback; all settings are strictly passed via initialization options or CLI flags.
 - **SMTP TLS Certificate Verification:** Enforced strict TLS certificate verification (`rejectUnauthorized: true`) with SNI hostname validation. Insecure self-signed or unverified certificate bypasses are prohibited.
 - **Mandatory TLS for SMTP Authentication:** Eliminated plaintext credential transmission over unencrypted connections. When SMTP credentials are provided, STARTTLS negotiation or direct TLS (SMTPS) is mandatory prior to sending `AUTH LOGIN`.
@@ -124,34 +154,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.8.0] - 2026-11-20
 
-### Reverse Proxy & Gateway Tolerance
+### Added
 - **Automatic Browser Path Detection (`window.location.pathname`):** The dashboard frontend now automatically detects the URL path used by the browser. When TracerNest is proxied behind Nginx rules with path stripping (e.g., `location /api/ { proxy_pass http://localhost:3000/; }`), all client API calls automatically include the `/api` prefix so they route through Nginx without needing special Nginx server blocks.
 - **Multi-Route & Candidate Path Matching:** TracerNest middleware concurrently recognizes both stripped routes (`/tracenest` / `/tracernest`) and prefixed routes (`/api/tracenest` / `/api/tracernest`), allowing seamless handling whether Nginx rewrites the path or forwards it verbatim.
 - **Public & Internal Path Decoupling (`publicPath` & `apiPrefix`):** Added optional `publicPath` and `apiPrefix` config options to explicitly declare external gateway paths while keeping internal Node.js routes completely standard.
 - **Typo-Tolerant Spelling Aliases:** Automatically accepts both `tracernest` and `tracenest` spellings across all HTTP routes and internal logger exclusions.
 - **Origin-Wide Session Cookie (`Path=/`):** Configured session cookies to root path (`Path=/`) to ensure authentication remains valid regardless of proxy prefix rewrites.
 
+---
+
 ## [1.7.8] - 2026-11-20
 
-### Security & Payload Protection
+### Security
 - **Initial Administrator Auto-Provisioning (`initialAdmin`):** Added `initialAdmin: { username, password }` configuration parameter and environment variables (`TRACERNEST_ADMIN_USERNAME`, `TRACERNEST_ADMIN_PASSWORD`) to automatically provision the root administrator on container startup without requiring interactive web setup.
 - **Web Setup Route Lock (`disableSetupApi`):** Added `disableSetupApi: boolean` parameter to disable `POST /api/auth/setup` (returns 403 Forbidden) for hardened production environments behind reverse proxies.
 - **Default AES-256-GCM HTTP Payload Encryption:** Activated payload encryption by default whenever any master encryption key exists (`userEncryptionKey || this.secret`), ensuring intercepted request bodies and response bodies are securely encrypted with AES-256-GCM out of the box without requiring manual `encryptPayloads: true` flags. Added safe error logging to prevent silent payload drop.
 - **Dual Stream Interception (`req.on` & `req.addListener`):** Monkey-patched both `req.on` and `req.addListener` to guarantee streaming request body capture regardless of middleware registration order or framework stream consumer.
 - **GET/HEAD Empty Body Filter:** Filtered out synthetic empty object envelopes on body-less GET/HEAD requests to keep telemetry logs clean.
+- **Zero-Dependency Demo & Lockfile Pruning:** Replaced legacy Express demo with pure Node.js native `node:http`, completely purged `express` from `devDependencies`, and pruned `package-lock.json` down to 55 lines, resolving Socket.dev supply chain warnings (`eval`, network access, and overrides) to zero.
 
-### Resilience & Docker Support
+### Added
 - **Container Volume Write Diagnostics:** Enhanced `POST /api/auth/setup` with actionable error diagnostics for SQLite permission failures (`SQLITE_READONLY`, `EACCES`), providing direct operational guidance for Docker containers running under non-root users (`node:node`) or read-only volume mounts.
 
-### Supply-Chain Hardening
-- **Zero-Dependency Demo & Lockfile Pruning:** Replaced legacy Express demo with pure Node.js native `node:http`, completely purged `express` from `devDependencies`, and pruned `package-lock.json` down to 55 lines, resolving Socket.dev supply chain warnings (`eval`, network access, and overrides) to zero.
+---
 
 ## [1.7.7] - 2026-11-20
 
-### Security & Supply-Chain Hardening
+### Security
 - **Source Transparency & Obfuscation Defense:** Formatted embedded vector assets and barrel exports across clean, human-readable multi-line syntax, completely eliminating extreme line-length anomalies and heuristic packed-code triggers.
 - **Auditable Package Distribution:** Published original TypeScript source (`src/`) and complete source maps (`.map`) within the npm distribution bundle, enabling security scanners and auditors to verify compiled JavaScript directly against original TypeScript.
 - **Socket Policy Rules:** Updated `socket.yml` schema v2 with explicit project exclusions and transparency declarations.
+
+---
 
 ## [1.7.6] - 2026-11-19
 
@@ -159,6 +193,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Zero Peer Dependencies:** Completely eliminated `peerDependencies` (`express`). TracerNest is strictly framework-agnostic, built on Node.js core HTTP primitives, and operates with zero runtime dependencies and zero peer dependencies across Express, Fastify, Connect, NestJS, and pure `node:http`.
 - **Supply-Chain Hardening & Socket.dev Verification:** Added root `socket.yml` configuration (v2 schema) and integrated `@socketregistry` overrides in development test runners to eliminate legacy dynamic eval shims from transitive devDependencies.
 - **Package Manifest Synchronization:** Synchronized `package.json` and `package-lock.json` manifests to guarantee clean, zero-peer installs for downstream consumers.
+
+---
 
 ## [1.7.4] - 2026-11-19
 
@@ -168,6 +204,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cascading Header Guard:** Hardened `sendJson` against `res.headersSent` and `res.writableEnded` to prevent unhandled `ERR_HTTP_HEADERS_SENT` errors in complex Express middleware pipelines.
 - **Enriched Setup Diagnostics:** Added explicit server-side error logging for admin initialization and updated the dashboard setup dialog to surface specific root-cause details directly in the UI.
 
+---
+
 ## [1.7.2] - 2026-11-19
 
 ### Added
@@ -175,23 +213,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On-Demand Decryption API & UI:** Added `POST /api/logs/decrypt` and `?decrypt=true` query parameter for RBAC-authenticated operators (`logs:read`). Integrated inline one-click `[🔓 Decrypt]` buttons and encryption badges in the dashboard drawer and inspector modals.
 
 ### Documentation
-
 - **Quick Start at Top:** Added a 3-line quick start snippet directly below the hero section for instant onboarding.
 - **Enhanced Flowcharts:** Added compact, high-contrast Mermaid diagrams for single-port architecture topology, production debugging triage, and storage dispatch.
 - **Removed External Image Dependencies:** Eliminated broken image references in favor of resilient ASCII terminal previews and native Mermaid flowcharts.
 
+---
+
 ## [1.7.1] - 2026-11-18
 
-### Documentation & Architecture
-
+### Documentation
 - **Observability Product Repositioning:** Transformed product documentation to position TracerNest as a _Self-Hosted Node.js Observability & Operations Dashboard_, centered around investigating unrepeatable production bugs and zero-port overhead.
 - **Modular Documentation Library:** Added comprehensive `docs/` suite covering architecture, getting started, configuration, API observability, health diagnostics, security, deployment, troubleshooting, and production debugging playbooks.
 - **Dashboard Screenshots & Assets:** Organized visual preview assets into `assets/screenshots/`.
 
+---
+
 ## [1.7.0] - 2026-11-18
 
 ### Changed
-
 - **Development Toolchain Updates:** Updated dev dependencies to their latest verified versions:
   - `express`: `^5.3.0`
   - `typescript`: `^7.0.2`
@@ -199,10 +238,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `@types/node`: `^22.20.5`
 - Synchronized root package-lock definitions and manifests.
 
+---
+
 ## [1.6.0] - 2026-11-17
 
 ### Added
-
 - **Trusted Proxy Allowlist (SEC-10):** Added `trustProxy` configuration option supporting booleans, IP arrays, CIDR blocks (`10.0.0.0/8`, `192.168.0.0/16`), and custom validation predicates.
 - **Trusted-End Proxy Chain Traversal:** Implemented right-to-left reverse traversal of `X-Forwarded-For` headers to accurately extract the true client IP and prevent attacker-injected forwarding prefixes.
 - **Dual Login Throttling (Account + IP):** Added independent account-keyed throttling (`login:user:<username>`) in addition to socket IP throttling to prevent distributed credential brute-forcing against administrative accounts.
@@ -212,19 +252,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Open Source Governance Documentation:** Added `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and `CHANGELOG.md`.
 
 ### Changed
-
 - **License Switch:** Re-licensed from MIT to the **Apache License, Version 2.0** (`Apache-2.0`).
 - **Client IP Extraction Default:** Switched to direct TCP socket peer address (`req.socket.remoteAddress`) by default when `trustProxy` is not explicitly configured.
 - **Dashboard & README Refresh:** Updated documentation to professional, non-flashy styling with detailed memory threshold and proxy setup guides.
 
 ### Fixed
-
 - **SEC-09 (High):** Fixed unbounded memory retention during oversized stream parsing where `data` listeners remained attached after crossing threshold limits.
 - **SEC-10 (Medium):** Fixed login throttle bypass via client-spoofed proxy headers (`X-Forwarded-For`, `CF-Connecting-IP`).
 - **Sequelize / ORM Circular Call Stack Overflow:** Resolved `RangeError: Maximum call stack size exceeded` in `HttpLogger.sanitizeObject` when serializing complex circular ORM model instances.
 
 ### Security
-
 - Comprehensive security review completed; all known findings remediated with a verified Hacker Score of **100/100 (Hardened)**.
 
 ---
@@ -232,14 +269,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.5.1] - 2026-11-16
 
 ### Added
-
 - **Skip Sensitive APIs Panel:** Live management view in the web dashboard for dynamically pausing, resuming, creating, and deleting route exclusion rules.
 - **One-Click Quick Skip:** Added a "Skip Route" button inside request card inspection drawers to instantly exclude sensitive endpoints.
 - **NDJSON Log Export:** Added Newline Delimited JSON export format (`?format=ndjson`) for ingestion into ELK, Datadog, and Splunk.
 - **SQL Rule Persistence:** UI-configured exclusion rules persist automatically across server restarts in the `system_meta` table.
 
 ### Fixed
-
 - Fixed `getAuthHeaders` undefined reference in the server health diagnostic modal.
 - Fixed diagnostic button dialog visibility and custom modal rendering across viewports.
 
@@ -248,7 +283,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.5.0] - 2026-11-15
 
 ### Added
-
 - **Production MySQL Dialect:** Added seamless integration with production MySQL connection pools alongside native SQLite.
 - **Custom Table Prefix:** Added `tablePrefix` option (default: `tracenest_`) to prevent table namespace collisions in shared databases.
 - **Custom Branding & Vector Logo:** Added support for inline SVGs, data URIs, and external URLs for the dashboard header logo.
@@ -258,12 +292,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.4.0] - 2026-11-14
 
 ### Added
-
 - **Isolated Directory Storage:** Default database and journal storage moved into an isolated directory structure (`./.tracernest/`).
 - **External Encryption Key Storage (SEC-08):** Master encryption keys are stored externally in `./.tracernest/.master.key` (with `0600` permissions) or loaded from `TRACERNEST_SECRET`, keeping ciphertext databases completely key-free.
 
 ### Security
-
 - **SEC-06 Remediated:** Masked sensitive credentials in raw terminal strings (`sanitizedRaw`) in addition to clean message output.
 - **SEC-07 Remediated:** Masked authentication tokens, bearer secrets, and API keys found in HTTP query strings before logging.
 - **SEC-08 Remediated:** Purged master encryption key metadata from database tables.
@@ -273,7 +305,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.0] - 2026-11-12
 
 ### Added
-
 - **Content Security Policy (CSP):** Built-in CSP header generation supporting Geist typography and Google Fonts.
 - **Custom Modal Dialog System:** Replaced native browser `alert()` and `confirm()` dialogs with themed, non-blocking UI popups.
 
@@ -282,12 +313,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.0] - 2026-11-10
 
 ### Added
-
 - **CLI Security Reset Utility:** Added standalone `tracernest-reset-admin` CLI command generating high-entropy temporary OTPs with mandatory rotation on first login.
 - **4-Tier Granular RBAC:** Introduced `admin`, `operator`, `auditor`, and `viewer` permission tiers.
 
 ### Security
-
 - Disabled web-based password reset endpoints returning `403 Forbidden` to prevent remote account takeovers.
 - Implemented `crypto.timingSafeEqual` across all password and token comparison routines (SEC-01).
 - Added `tokenVersion` epoch tracking to immediately invalidate session tokens upon role change or deletion (SEC-02).
@@ -297,7 +326,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0] - 2026-11-08
 
 ### Added
-
 - **Circular Reference Protection:** Safe object sanitizer using `WeakSet` tracking to prevent recursive loops on ORM models.
 - **Depth & Collection Bounding:** Enforced 8-level nesting limit and 250-element array/key cap per level.
 
@@ -306,7 +334,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2026-11-01
 
 ### Added
-
 - Initial open-source release of **TracerNest Logger**.
 - Zero runtime dependencies (`dependencies: {}`).
 - Real-time Midnight Dark Operations Console (`#080B12`).
