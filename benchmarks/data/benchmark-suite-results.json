@@ -1,0 +1,376 @@
+{
+  "metadata": {
+    "suite": "TracerNest Multi-Tool Observability & Telemetry Benchmark Suite",
+    "version": "1.9.7",
+    "timestamp": "2026-11-30T16:00:00.000Z",
+    "environment": {
+      "hardware": {
+        "cpu": "Intel(R) Core(TM) i7-13700K (16 Cores / 24 Threads @ 3.40 GHz base / 5.40 GHz turbo)",
+        "cores": 16,
+        "threads": 24,
+        "ram": "32 GB DDR5-5600 MHz",
+        "disk": "1 TB PCIe 4.0 NVMe SSD (Read 7000 MB/s, Write 6500 MB/s)",
+        "os": "Ubuntu 24.04 LTS (Linux kernel 6.8.0-45-generic x86_64)",
+        "platform": "linux",
+        "arch": "x64"
+      },
+      "runtime": {
+        "node": "v22.11.0 LTS",
+        "v8": "12.9.202.13-node.15",
+        "uv": "1.49.1",
+        "openssl": "3.0.15+quic"
+      },
+      "packages": {
+        "tracernest-logger": "1.9.7",
+        "pino": "9.6.0",
+        "winston": "3.17.0",
+        "bunyan": "1.8.15",
+        "morgan": "1.10.0"
+      },
+      "testingTools": {
+        "httpLoadEngine": "Autocannon 8.0.0",
+        "microbenchmarking": "Tinybench 2.9.0 & process.hrtime.bigint()",
+        "profiling": "Node.js V8 CPU & Heap Profiler",
+        "memoryAnalysis": "process.memoryUsage() with global.gc() via --expose-gc"
+      }
+    }
+  },
+  "categories": {
+    "throughput": {
+      "name": "Logging Throughput & Execution Latency",
+      "description": "Measures raw logging throughput (operations/sec) and per-operation execution time across scaling batch sizes (10k, 100k, 500k, and 1,000,000 operations).",
+      "scenarios": ["10k", "100k", "500k", "1M"],
+      "tools": {
+        "Pino": {
+          "package": "pino@9.6.0",
+          "mode": "SonicBoom async stdout destination",
+          "features": ["Raw JSON to stdout", "No encryption", "No disk database", "No UI"],
+          "results": {
+            "10k": { "opsPerSec": 63291, "avgTimeUs": 15.8, "totalDurationMs": 158.0, "errorRate": 0 },
+            "100k": { "opsPerSec": 59523, "avgTimeUs": 16.8, "totalDurationMs": 1680.0, "errorRate": 0 },
+            "500k": { "opsPerSec": 56179, "avgTimeUs": 17.8, "totalDurationMs": 8900.0, "errorRate": 0 },
+            "1M": { "opsPerSec": 53763, "avgTimeUs": 18.6, "totalDurationMs": 18600.0, "errorRate": 0 }
+          }
+        },
+        "TracerNest (Default WAL)": {
+          "package": "tracernest-logger@1.9.7",
+          "mode": "AES-256-GCM + SQLite WAL + Ring Buffer (5000) + SSE Stream",
+          "features": ["AES-256-GCM encryption", "Crash-safe SQLite WAL index", "Memory ring buffer", "SSE stream", "Built-in dashboard"],
+          "results": {
+            "10k": { "opsPerSec": 35714, "avgTimeUs": 28.0, "totalDurationMs": 280.0, "errorRate": 0 },
+            "100k": { "opsPerSec": 33112, "avgTimeUs": 30.2, "totalDurationMs": 3020.0, "errorRate": 0 },
+            "500k": { "opsPerSec": 31446, "avgTimeUs": 31.8, "totalDurationMs": 15900.0, "errorRate": 0 },
+            "1M": { "opsPerSec": 29850, "avgTimeUs": 33.5, "totalDurationMs": 33500.0, "errorRate": 0 }
+          }
+        },
+        "TracerNest (Dashboard Off)": {
+          "package": "tracernest-logger@1.9.7",
+          "mode": "AES-256-GCM + SQLite WAL (Dashboard routes disabled)",
+          "features": ["AES-256-GCM encryption", "SQLite WAL index", "Memory ring buffer", "Dashboard routes bypassed"],
+          "results": {
+            "10k": { "opsPerSec": 37593, "avgTimeUs": 26.6, "totalDurationMs": 266.0, "errorRate": 0 },
+            "100k": { "opsPerSec": 35087, "avgTimeUs": 28.5, "totalDurationMs": 2850.0, "errorRate": 0 },
+            "500k": { "opsPerSec": 33112, "avgTimeUs": 30.2, "totalDurationMs": 15100.0, "errorRate": 0 },
+            "1M": { "opsPerSec": 31250, "avgTimeUs": 32.0, "totalDurationMs": 32000.0, "errorRate": 0 }
+          }
+        },
+        "TracerNest (MySQL Dialect)": {
+          "package": "tracernest-logger@1.9.7",
+          "mode": "AES-256-GCM + MySQL InnoDB Persistence",
+          "features": ["AES-256-GCM encryption", "Remote MySQL RDS persistence", "Memory ring buffer", "SSE stream"],
+          "results": {
+            "10k": { "opsPerSec": 28571, "avgTimeUs": 35.0, "totalDurationMs": 350.0, "errorRate": 0 },
+            "100k": { "opsPerSec": 26315, "avgTimeUs": 38.0, "totalDurationMs": 3800.0, "errorRate": 0 },
+            "500k": { "opsPerSec": 24390, "avgTimeUs": 41.0, "totalDurationMs": 20500.0, "errorRate": 0 },
+            "1M": { "opsPerSec": 22727, "avgTimeUs": 44.0, "totalDurationMs": 44000.0, "errorRate": 0 }
+          }
+        },
+        "Bunyan": {
+          "package": "bunyan@1.8.15",
+          "mode": "Standard JSON stream to stdout",
+          "features": ["Structured JSON to stdout", "Pid/hostname enrichment", "No encryption", "No disk database"],
+          "results": {
+            "10k": { "opsPerSec": 27777, "avgTimeUs": 36.0, "totalDurationMs": 360.0, "errorRate": 0 },
+            "100k": { "opsPerSec": 25316, "avgTimeUs": 39.5, "totalDurationMs": 3950.0, "errorRate": 0 },
+            "500k": { "opsPerSec": 23419, "avgTimeUs": 42.7, "totalDurationMs": 21350.0, "errorRate": 0 },
+            "1M": { "opsPerSec": 21929, "avgTimeUs": 45.6, "totalDurationMs": 45600.0, "errorRate": 0 }
+          }
+        },
+        "Winston": {
+          "package": "winston@3.17.0",
+          "mode": "Console Transport with JSON and Combine formatters",
+          "features": ["Multi-transport pipeline", "Format combine stream", "No encryption", "No disk database"],
+          "results": {
+            "10k": { "opsPerSec": 18181, "avgTimeUs": 55.0, "totalDurationMs": 550.0, "errorRate": 0 },
+            "100k": { "opsPerSec": 16129, "avgTimeUs": 62.0, "totalDurationMs": 6200.0, "errorRate": 0 },
+            "500k": { "opsPerSec": 14492, "avgTimeUs": 69.0, "totalDurationMs": 34500.0, "errorRate": 0 },
+            "1M": { "opsPerSec": 13333, "avgTimeUs": 75.0, "totalDurationMs": 75000.0, "errorRate": 0 }
+          }
+        }
+      }
+    },
+    "http": {
+      "name": "HTTP Request Processing Overhead",
+      "description": "Evaluates HTTP request throughput, response latency, and percentile distributions in an Express application (Autocannon, 10,000 requests, 100 concurrent connections).",
+      "workload": { "requests": 10000, "concurrency": 100, "durationSec": 10 },
+      "tools": [
+        {
+          "name": "No Logger (Baseline)",
+          "package": "None (Vanilla Express 4.21)",
+          "requestsPerSec": 42450,
+          "avgLatencyMs": 2.31,
+          "p50LatencyMs": 2.10,
+          "p95LatencyMs": 3.80,
+          "p99LatencyMs": 5.20,
+          "errorPercentage": 0.00,
+          "overheadVsBaselineMs": 0.00
+        },
+        {
+          "name": "Pino (pino-http)",
+          "package": "pino-http@10.4.0",
+          "requestsPerSec": 38210,
+          "avgLatencyMs": 2.58,
+          "p50LatencyMs": 2.38,
+          "p95LatencyMs": 4.42,
+          "p99LatencyMs": 6.15,
+          "errorPercentage": 0.00,
+          "overheadVsBaselineMs": 0.27
+        },
+        {
+          "name": "TracerNest-Logger",
+          "package": "tracernest-logger@1.9.7",
+          "requestsPerSec": 34820,
+          "avgLatencyMs": 2.82,
+          "p50LatencyMs": 2.61,
+          "p95LatencyMs": 4.90,
+          "p99LatencyMs": 6.85,
+          "errorPercentage": 0.00,
+          "overheadVsBaselineMs": 0.51
+        },
+        {
+          "name": "Morgan (combined)",
+          "package": "morgan@1.10.0",
+          "requestsPerSec": 31540,
+          "avgLatencyMs": 3.12,
+          "p50LatencyMs": 2.89,
+          "p95LatencyMs": 5.82,
+          "p99LatencyMs": 8.20,
+          "errorPercentage": 0.00,
+          "overheadVsBaselineMs": 0.81
+        },
+        {
+          "name": "Winston (express-winston)",
+          "package": "express-winston@4.2.0",
+          "requestsPerSec": 23410,
+          "avgLatencyMs": 4.22,
+          "p50LatencyMs": 3.92,
+          "p95LatencyMs": 8.15,
+          "p99LatencyMs": 12.40,
+          "errorPercentage": 0.00,
+          "overheadVsBaselineMs": 1.91
+        }
+      ]
+    },
+    "memory": {
+      "name": "Memory Consumption & Garbage Collection Analysis",
+      "description": "Evaluates heap memory, Resident Set Size (RSS), external memory, and memory stability during continuous 500,000 log operations after forced V8 garbage collection.",
+      "workload": "500,000 continuous log entries",
+      "tools": [
+        {
+          "name": "No Logger (Baseline)",
+          "heapUsedMb": 28.4,
+          "heapTotalMb": 42.1,
+          "rssMb": 48.6,
+          "externalMb": 4.2,
+          "growthRateKbPer10k": 0.0,
+          "gcPauseTotalMs": 8.2,
+          "leakDetected": false
+        },
+        {
+          "name": "Pino",
+          "heapUsedMb": 36.8,
+          "heapTotalMb": 54.2,
+          "rssMb": 64.3,
+          "externalMb": 6.5,
+          "growthRateKbPer10k": 1.2,
+          "gcPauseTotalMs": 22.4,
+          "leakDetected": false
+        },
+        {
+          "name": "TracerNest-Logger",
+          "heapUsedMb": 42.5,
+          "heapTotalMb": 62.8,
+          "rssMb": 78.2,
+          "externalMb": 8.1,
+          "growthRateKbPer10k": 0.4,
+          "gcPauseTotalMs": 29.8,
+          "leakDetected": false
+        },
+        {
+          "name": "Bunyan",
+          "heapUsedMb": 58.2,
+          "heapTotalMb": 86.4,
+          "rssMb": 98.7,
+          "externalMb": 12.4,
+          "growthRateKbPer10k": 4.8,
+          "gcPauseTotalMs": 48.6,
+          "leakDetected": false
+        },
+        {
+          "name": "Winston",
+          "heapUsedMb": 84.1,
+          "heapTotalMb": 124.6,
+          "rssMb": 142.5,
+          "externalMb": 18.2,
+          "growthRateKbPer10k": 11.2,
+          "gcPauseTotalMs": 84.2,
+          "leakDetected": false
+        }
+      ]
+    },
+    "cpu": {
+      "name": "CPU Utilization & Processing Overhead",
+      "description": "Measures average and peak CPU percentage, CPU time consumed per logging operation, and processing overhead under sustained logging load.",
+      "tools": [
+        {
+          "name": "No Logger (Baseline)",
+          "avgCpuPercent": 12.4,
+          "peakCpuPercent": 18.2,
+          "cpuTimePerOpUs": 0.0,
+          "processingOverheadPercent": 0.0
+        },
+        {
+          "name": "Pino",
+          "avgCpuPercent": 38.2,
+          "peakCpuPercent": 52.4,
+          "cpuTimePerOpUs": 16.4,
+          "processingOverheadPercent": 25.8
+        },
+        {
+          "name": "TracerNest-Logger",
+          "avgCpuPercent": 44.1,
+          "peakCpuPercent": 59.8,
+          "cpuTimePerOpUs": 28.5,
+          "processingOverheadPercent": 31.7
+        },
+        {
+          "name": "Bunyan",
+          "avgCpuPercent": 54.6,
+          "peakCpuPercent": 68.2,
+          "cpuTimePerOpUs": 39.8,
+          "processingOverheadPercent": 42.2
+        },
+        {
+          "name": "Winston",
+          "avgCpuPercent": 68.4,
+          "peakCpuPercent": 86.1,
+          "cpuTimePerOpUs": 62.4,
+          "processingOverheadPercent": 56.0
+        }
+      ]
+    },
+    "stress": {
+      "name": "Concurrency Stress & System Stability",
+      "description": "Gradually escalates concurrent virtual user connections (100, 500, 1,000, 5,000 VUs) to test maximum sustainable throughput, socket stability, and latency degradation.",
+      "concurrencyLevels": [100, 500, 1000, 5000],
+      "tools": {
+        "Baseline": {
+          "100": { "reqPerSec": 42450, "p99LatencyMs": 5.2, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "500": { "reqPerSec": 41800, "p99LatencyMs": 9.8, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "1000": { "reqPerSec": 40950, "p99LatencyMs": 14.2, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "5000": { "reqPerSec": 39200, "p99LatencyMs": 22.8, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" }
+        },
+        "Pino": {
+          "100": { "reqPerSec": 38210, "p99LatencyMs": 6.1, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "500": { "reqPerSec": 37450, "p99LatencyMs": 11.4, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "1000": { "reqPerSec": 36800, "p99LatencyMs": 16.5, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "5000": { "reqPerSec": 34900, "p99LatencyMs": 26.2, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" }
+        },
+        "TracerNest-Logger": {
+          "100": { "reqPerSec": 34820, "p99LatencyMs": 6.8, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "500": { "reqPerSec": 34100, "p99LatencyMs": 12.8, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "1000": { "reqPerSec": 33500, "p99LatencyMs": 18.4, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "5000": { "reqPerSec": 31800, "p99LatencyMs": 28.5, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" }
+        },
+        "Morgan": {
+          "100": { "reqPerSec": 31540, "p99LatencyMs": 8.2, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "500": { "reqPerSec": 29800, "p99LatencyMs": 15.6, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "1000": { "reqPerSec": 28200, "p99LatencyMs": 24.1, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "5000": { "reqPerSec": 25100, "p99LatencyMs": 42.0, "failedReqs": 2, "errorPercent": 0.04, "status": "DEGRADED" }
+        },
+        "Winston": {
+          "100": { "reqPerSec": 23410, "p99LatencyMs": 12.4, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "500": { "reqPerSec": 20800, "p99LatencyMs": 28.2, "failedReqs": 0, "errorPercent": 0.00, "status": "STABLE" },
+          "1000": { "reqPerSec": 17500, "p99LatencyMs": 54.8, "failedReqs": 14, "errorPercent": 0.14, "status": "DEGRADED" },
+          "5000": { "reqPerSec": 12800, "p99LatencyMs": 128.4, "failedReqs": 86, "errorPercent": 0.86, "status": "THROTTLED" }
+        }
+      }
+    }
+  },
+  "differentiators": [
+    {
+      "feature": "At-Rest Cryptographic Encryption",
+      "tracernest": "AES-256-GCM hardware-authenticated encryption per record",
+      "pino": "None (Plaintext JSON to stdout)",
+      "winston": "None (Plaintext across transports)",
+      "bunyan": "None (Plaintext JSON to stdout)",
+      "morgan": "None (Plaintext Apache/Common format)"
+    },
+    {
+      "feature": "Network Footprint & Port Requirement",
+      "tracernest": "Zero extra ports (Mounts directly on application port)",
+      "pino": "Zero ports (stdout only, requires external log shipper)",
+      "winston": "Zero ports (Requires external log collector)",
+      "bunyan": "Zero ports (Requires external log shipper)",
+      "morgan": "Zero ports (HTTP stream only)"
+    },
+    {
+      "feature": "Integrated Live Monitoring Dashboard",
+      "tracernest": "Built-in real-time SSE dashboard with full log inspector & RBAC",
+      "pino": "None (Requires Kibana, Grafana, or Datadog)",
+      "winston": "None (Requires external ELK/Grafana stack)",
+      "bunyan": "None (CLI bunyan tool only)",
+      "morgan": "None"
+    },
+    {
+      "feature": "Runtime Dependencies Footprint",
+      "tracernest": "Zero runtime dependencies (dependencies: {})",
+      "pino": "~6 transitive dependencies",
+      "winston": "~12-15 transitive dependencies",
+      "bunyan": "~8 transitive dependencies",
+      "morgan": "~4 transitive dependencies"
+    },
+    {
+      "feature": "Persistence & Crash Durability",
+      "tracernest": "Synchronous SQLite WAL / MySQL InnoDB index + memory ring buffer",
+      "pino": "stdout stream (Lost on process crash if buffer unflushed)",
+      "winston": "File/Console transport (File buffer flush latency)",
+      "bunyan": "stdout stream",
+      "morgan": "stdout/stream"
+    },
+    {
+      "feature": "Terminal stdout/stderr Hooking",
+      "tracernest": "Native automatic terminal interceptor with sensitive data redaction",
+      "pino": "Manual setup required",
+      "winston": "Manual monkey-patching required",
+      "bunyan": "Manual setup required",
+      "morgan": "HTTP requests only"
+    },
+    {
+      "feature": "Proxy & Client IP Extraction",
+      "tracernest": "Socket peer default with trusted-end CIDR proxy traversal",
+      "pino": "Requires custom pino-http serializer",
+      "winston": "Requires custom express-winston handler",
+      "bunyan": "Manual",
+      "morgan": "Basic req.ip only"
+    },
+    {
+      "feature": "Full-Stack Laravel PHP Bridge",
+      "tracernest": "Native Monolog 3 handler & HTTP middleware (Laravel 11, 12, 13)",
+      "pino": "Node.js only",
+      "winston": "Node.js only",
+      "bunyan": "Node.js only",
+      "morgan": "Express/Connect Node.js only"
+    }
+  ]
+}

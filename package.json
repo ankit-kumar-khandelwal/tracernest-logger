@@ -44,6 +44,8 @@
     "build:dashboard": "node -e \"const { getDashboardHtml, wrapDashboardHtml } = require('./dist/ui/dashboard-html'); require('fs').writeFileSync('integrations/laravel/dashboard.html', wrapDashboardHtml(getDashboardHtml('/tracernest')));\"",
     "build:release": "node scripts/build-release.js",
     "package:sourceforge": "node scripts/build-release.js",
+    "benchmark": "node benchmarks/runner.js",
+    "benchmark:dashboard": "node benchmarks/server.js",
     "prepublishOnly": "npm run build && npm test",
     "watch": "tsc -w",
     "demo": "tsc && node dist/demo.js",
