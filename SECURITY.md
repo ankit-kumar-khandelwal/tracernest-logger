@@ -78,7 +78,7 @@ TracerNest Logger is engineered with strict operational constraints:
    - **Declared Architectural Capabilities:**
      - `networkAccess`: Required for passive HTTP request/response interception (`node:http`), serving the local `/tracernest` router, and sending user-configured alerts (webhook/SMTP).
      - `fsAccess`: Required for encrypted SQLite database and WAL lock files.
-     - `envVars`: Required for reading configuration variables (`TRACERNEST_MASTER_KEY`, `PORT`, `NODE_ENV`).
+     - `envVars`: TracerNest maintains a strict zero-env-access architecture internally. Configuration values (such as master encryption key, port, and credentials) are injected explicitly by host application code into constructor options (e.g. `masterKey: process.env.TRACERNEST_MASTER_KEY`) or via CLI arguments (`--key`, `--port`).
 
 ### Socket.dev Integration for Downstream Projects
 

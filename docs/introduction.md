@@ -28,7 +28,7 @@ Without this data, reproduction is pure guesswork. Engineers spend hours specula
 
 ## The Infrastructure Problem: Monitoring Port Overhead
 
-When integrating third-party monitoring tools (such as Errsole or dedicated APM agents), developers frequently hit infrastructure friction: **mandatory dedicated monitoring ports**.
+When integrating third-party monitoring tools (such as traditional APM agents or tools that default to dedicated ports like Errsole on port 8001), developers frequently hit infrastructure friction: **managing dedicated monitoring ports or configuring reverse proxy rewrites**.
 
 In modern cloud environments (Kubernetes, AWS ECS, Heroku, serverless containers, or corporate VPCs), exposing a secondary port introduces real operational complexity:
 - Additional ingress rules, load balancer listener bindings, and target groups.
@@ -100,7 +100,7 @@ flowchart LR
 | Engineering Requirement | SaaS APM (Datadog, New Relic) | Errsole | TracerNest |
 | :--- | :--- | :--- | :--- |
 | **Hosting Model** | Third-party Cloud | Self-Hosted | **Self-Hosted** |
-| **Network Architecture** | Outbound Agent Daemon | Requires Dedicated Port | **Path-Based on Existing App (or Dedicated Port)** |
+| **Network Architecture** | Outbound Agent Daemon | Typically Port 8001 (or proxy setup) | **Path-Based on Existing App (or Dedicated Port)** |
 | **Runtime Dependencies** | Heavy SDK dependencies | Several npm packages | **Zero Runtime Dependencies (`0`)** |
 | **Cost Predictability** | Volume-based monthly billing | Free / Self-Hosted | **Free, Open-Source (Apache 2.0)** |
 | **Data Residency** | Leaves infrastructure | Local SQLite / MySQL | **Encrypted Local SQLite or MySQL** |

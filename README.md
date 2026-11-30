@@ -375,7 +375,7 @@ When a production-only bug occurs, TracerNest enables rapid triage:
 | **Client IP Association** | **Supported** | Group requests and errors originating from the same client peer address. |
 | **Payload Inspection** | **Supported** | Full request and response payload capture with recursive sensitive-data redaction. |
 | **Log Source Separation** | **Supported** | Clear classification of `http`, `stdout`, `stderr`, and `api` log streams. |
-| **Request Correlation IDs** | *Roadmap* | Automatic injection of `X-Request-Id` and `AsyncLocalStorage` context propagation to link console logs directly to parent HTTP requests. |
+| **Request Correlation IDs** | **Supported** (Context Linking on Roadmap) | Unique tracking ID assignment and incoming `X-Request-Id` / `traceparent` header capture and indexing are supported today. Automated `AsyncLocalStorage` context propagation linking console logs to parent HTTP requests is on the v2.0.0 roadmap. |
 
 ---
 
@@ -630,7 +630,7 @@ const tracer = new TracerNestLogger({
     host: process.env.DB_HOST || '127.0.0.1',
     port: 3306,
     user: process.env.DB_USER || 'tracernest_user',
-    password: process.env.DB_PASSWORD || 'SecretPassword!',
+    password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME || 'production_logs',
     ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : false
   },
@@ -1079,7 +1079,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`1.9.4`**
+Current Release: **`1.9.6`**
 
 ---
 
