@@ -104,15 +104,16 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   const iterations = 4096;
 
   const server = net.createServer((socket) => {
-    let buf = Buffer.alloc(0);
+    let buf: Buffer = Buffer.alloc(0);
     let authenticated = false;
     let scramStep = 0;
     let clientFirstBare = '';
     let serverFirst = '';
     let lastSql = '';
 
-    socket.on('data', (chunk) => {
-      buf = Buffer.concat([buf, chunk]);
+    socket.on('data', (chunk: Buffer | string) => {
+      const chunkBuf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      buf = Buffer.concat([buf, chunkBuf]);
 
       if (!authenticated) {
         if (scramStep === 0 && buf.length >= 4) {
