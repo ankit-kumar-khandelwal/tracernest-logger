@@ -28,7 +28,8 @@ Options:
   --sqlite, -s <path>     Path to the SQLite database file (default: auto-detected in ./.tracernest)
   --sql <path>            Path to the export SQL file (default: auto-detected in ./.tracernest)
   --prefix, -p <prefix>   Database table prefix (e.g. tracernest_ or logg_vault_)
-  --dialect <dialect>     Database dialect: sqlite or mysql
+  --dialect <dialect>     Database dialect: sqlite, mysql, or postgres
+  --pg-url <url>          PostgreSQL connection string (postgres:// or postgresql://)
   --help, -h              Display this help manual
 
 Environment Variables:
@@ -36,7 +37,8 @@ Environment Variables:
   SQLITE_PATH             Path to SQLite database file
   SQL_PATH                Path to synchronized SQL file
   TABLE_PREFIX            Table prefix (e.g. tracernest_ or logg_vault_)
-  DB_DIALECT              Database dialect ('sqlite' or 'mysql')
+  DB_DIALECT              Database dialect ('sqlite', 'mysql', or 'postgres')
+  DATABASE_URL            PostgreSQL connection string
 
 Examples:
   npx tracernest-reset-admin
@@ -78,13 +80,19 @@ Examples:
     `${dataDir}/tracernest-logger.sql`;
 
   let tablePrefix = getArg('--prefix', '-p') || undefined;
-  let dialect: 'sqlite' | 'mysql' = (getArg('--dialect') as any) === 'mysql' ? 'mysql' : 'sqlite';
+  const rawDialect = (getArg('--dialect') || process.env.DB_DIALECT || 'sqlite').toLowerCase();
+  let dialect: 'sqlite' | 'mysql' | 'postgres' =
+    rawDialect === 'mysql' ? 'mysql' :
+    (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
+    'sqlite';
+  const pgUrl = getArg('--pg-url') || process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING;
 
   const sqlStore = new SqlStore({
     dataDir,
     sqliteFilePath: sqlitePath,
     sqlFilePath: sqlPath,
     dialect,
+    ...(pgUrl ? { postgres: { connectionString: pgUrl } } : {}),
     tablePrefix
   });
 

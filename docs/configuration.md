@@ -31,8 +31,9 @@ const tracer = new TracerNestLogger(config);
 | **`encryptionKey`** | `string` | `undefined` | 32+ character passphrase used for AES-256-GCM encryption of all captured HTTP request & response payloads. Defaults to `masterKey`/`secret` if set. |
 | **`encryptPayloads`** | `boolean` | `true` if key present | Explicit flag to enable or disable HTTP request and response payload encryption. |
 | **`bufferSize`** | `number` | `5000` | In-memory circular ring buffer capacity. Maximum recommended: `100000`. |
-| **`dialect`** | `'sqlite' \| 'mysql'` | `'sqlite'` | Storage engine dialect. Defaults to embedded zero-config SQLite. |
+| **`dialect`** | `'sqlite' \| 'mysql' \| 'postgres' \| 'postgresql'` | `'sqlite'` | Storage engine dialect. Defaults to embedded zero-config SQLite. |
 | **`mysql`** | `MySQLConnectionConfig` | `undefined` | Configuration options when using MySQL storage. |
+| **`postgres`** / **`postgresql`** | `string \| PostgresConfig` | `undefined` | Configuration options or `postgres://`/`postgresql://` connection string when using PostgreSQL & TimescaleDB storage. |
 | **`tablePrefix`** | `string` | `'tracernest_'` | Prefix applied to all database tables (`_users`, `_logs`, `_ttl`, `_alerts`, etc.). |
 | **`interceptStdout`** | `boolean` | `true` | When `true`, intercepts `process.stdout.write` for application logging. |
 | **`interceptStderr`** | `boolean` | `true` | When `true`, intercepts `process.stderr.write` for error logging. |
@@ -169,4 +170,84 @@ const tracer = new TracerNestLogger({
   }
 });
 ```
+
+---
+
+### 5. PostgreSQL & TimescaleDB Storage Configuration
+
+TracerNest supports **PostgreSQL** and **TimescaleDB** with zero runtime dependencies using either its built-in native PostgreSQL wire-protocol v3 connection pool (supporting `SCRAM-SHA-256`, `MD5`, `cleartext`, and TLS/SSL) or an externally supplied `pg.Pool` / `pg.Client`.
+
+#### Option A: Connection String (`postgres://` or `postgresql://`)
+
+```typescript
+import { TracerNestLogger } from 'tracernest-logger';
+
+const tracer = new TracerNestLogger({
+  dialect: 'postgres',
+  postgres: {
+    connectionString: process.env.DATABASE_URL, // e.g. postgres://user:pass@db.example.com:5432/telemetry?sslmode=require
+    max: 15, // Built-in pool size (default: 10)
+    idleTimeoutMillis: 30000
+  }
+});
+```
+
+You can also pass the connection string directly:
+
+```typescript
+const tracer = new TracerNestLogger({
+  dialect: 'postgresql',
+  postgres: process.env.DATABASE_URL
+});
+```
+
+#### Option B: Existing `pg.Pool` or `pg.Client`
+
+```typescript
+import { Pool } from 'pg';
+import { TracerNestLogger } from 'tracernest-logger';
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 20
+});
+
+const tracer = new TracerNestLogger({
+  dialect: 'postgres',
+  postgres: {
+    pool // Reuse your application's pg.Pool
+  }
+});
+```
+
+#### Option C: TimescaleDB Hypertables, Partitioning & Retention Policies
+
+When running against TimescaleDB, enable `timescaledb` to automatically convert telemetry tables (`logs`, and optionally `audit`) into time-partitioned hypertables with configurable timestamp columns, chunk intervals, and retention policies:
+
+```typescript
+const tracer = new TracerNestLogger({
+  dialect: 'postgres',
+  postgres: {
+    connectionString: process.env.TIMESCALE_URL,
+    timescaledb: {
+      enabled: true,
+      timeColumn: 'recorded_at', // Optional: 'timestamp' (BIGINT ms, default) or a TIMESTAMPTZ column name
+      chunkTimeInterval: '1 day', // Partition chunk interval (e.g. '7 days', '1 day', '24 hours')
+      retentionInterval: '30 days', // Automatic TimescaleDB retention policy
+      hypertables: ['logs', 'audit'], // Tables to convert (default: ['logs'])
+      createExtension: true // Attempt CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE
+    }
+  }
+});
+```
+
+> **Graceful Fallback:** If `timescaledb.enabled` is `true` on a standard PostgreSQL server without the TimescaleDB extension installed, TracerNest logs a notice and falls back to standard PostgreSQL tables and B-tree indexes unless `strict: true` is set.
+
+#### Migrating from SQLite to PostgreSQL
+
+When switching an existing TracerNest deployment from `dialect: 'sqlite'` to `dialect: 'postgres'` (pointing to the same `dataDir` / `folder`):
+1. TracerNest automatically initializes the PostgreSQL schema (and TimescaleDB hypertables if enabled).
+2. Existing users, AES-256-GCM encrypted alert configurations, audit logs, telemetry logs, and excluded routes are migrated automatically from SQLite to PostgreSQL.
+3. Temporary `.sqlite` and `.sql` files are cleaned up while strictly preserving `.master.key` so all encrypted data remains readable.
+
 
