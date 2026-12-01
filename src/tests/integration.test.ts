@@ -878,11 +878,11 @@ test('Integration: TracerNest-Logger Naming, Default Logo and Image Branding, an
   }
 });
 
-test('Integration: Content Security Policy (CSP) & Google Fonts Support', async () => {
+test('Integration: Content Security Policy (CSP) & Air-Gapped Self-Hosted Assets', async () => {
   const testSqlite = './csp_test.sqlite';
   const testSql = './csp_test.sql';
 
-  // 1. Test default CSP allows Google Fonts & local assets
+  // 1. Test default CSP enforces strict self-hosted policy without external CDN dependencies
   const appDefault = new TracerNestLogger({
     path: '/tracernest-logger',
     sqliteFilePath: testSqlite,
@@ -896,13 +896,15 @@ test('Integration: Content Security Policy (CSP) & Google Fonts Support', async 
 
     const csp = respDefault.headers['content-security-policy'];
     assert.ok(csp, 'CSP header should be present by default');
-    assert.ok(csp.includes("https://fonts.googleapis.com"), 'CSP must allow style-src from https://fonts.googleapis.com');
-    assert.ok(csp.includes("https://fonts.gstatic.com"), 'CSP must allow font-src from https://fonts.gstatic.com');
+    assert.ok(csp.includes("style-src 'self' 'unsafe-inline'"), 'CSP must allow self-hosted inline styles');
+    assert.ok(csp.includes("font-src 'self' data:"), 'CSP must restrict fonts to self/data');
+    assert.ok(!csp.includes('fonts.googleapis.com') && !csp.includes('fonts.gstatic.com'), 'CSP must not embed external CDN font URLs');
     assert.ok(csp.includes("img-src 'self' data:"), 'CSP must allow img-src data: for vector icons');
 
-    // Verify HTML has paired <style> and </style> tags
+    // Verify HTML has paired <style> and </style> tags and no external CDN font links
     assert.ok(respDefault.body.includes('<style>\n    :root {'), 'HTML must have opening <style> tag before :root');
     assert.ok(respDefault.body.includes('</style>\n</head>'), 'HTML must have closing </style> tag');
+    assert.ok(!respDefault.body.includes('fonts.googleapis.com'), 'HTML must not contain external Google Fonts URLs');
   } finally {
     appDefault.stop();
     if (existsSync(testSqlite)) unlinkSync(testSqlite);
@@ -2962,6 +2964,7 @@ Route::get('/', function () {
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'dashboard.html')), 'dashboard.html must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Middleware', 'TracerNestMiddleware.php')), 'TracerNestMiddleware.php must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Logging', 'TracerNestMonologHandler.php')), 'TracerNestMonologHandler.php must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'routes', 'tracernest.php')), 'routes/tracernest.php must be created');
 
     // 4. Verify Kernel file registrations
     const updatedKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
@@ -3011,12 +3014,105 @@ test('Integration: Laravel Dashboard Full Admin RBAC, LogStream Live Sync Handsh
   assert.ok(routesPhp.includes("Route::match(['get', 'post'], '/api/orders'"), 'Laravel routes must mount /api/orders');
   assert.ok(routesPhp.includes("Route::get('/api/status'"), 'Laravel routes must mount /api/status');
 
-  // 5. Verify TracerNestController.php implements getPermissions, simulateOrderApi, and ready SSE event
+  // 5. Verify TracerNestController.php implements getPermissions, simulateOrderApi, ready SSE event, and ID query filter
   const controllerPhp = readFileSync(join(__dirname, '../../integrations/laravel/TracerNestController.php'), 'utf8');
   assert.ok(controllerPhp.includes('function getPermissions('), 'Controller must implement getPermissions helper');
   assert.ok(controllerPhp.includes('function simulateOrderApi('), 'Controller must implement simulateOrderApi endpoint');
   assert.ok(controllerPhp.includes('event: ready'), 'Controller streamLogs must emit ready handshake event');
   assert.ok(controllerPhp.includes('ticket'), 'Controller authenticate must support stream tickets');
+  assert.ok(controllerPhp.includes("$request->input('id')"), 'Controller queryLogs must support ID filtering');
+
+  // 6. Verify Full Inspector dialog modal robustness
+  assert.ok(dashHtml.includes('async function openLogModal('), 'Dashboard must implement async openLogModal');
+  assert.ok(dashHtml.includes("modal.classList.add('active');"), 'Dashboard openLogModal must guarantee modal opening');
+  assert.ok(dashHtml.includes("openLogModal(this)"), 'Dashboard buttons must invoke openLogModal(this) with data-id');
+});
+
+test('Integration: Laravel PHP Integrations Structural Integrity & Zero Extra Braces Check', async () => {
+  const laravelDir = join(__dirname, '../../integrations/laravel');
+  const phpFiles = readdirSync(laravelDir).filter(f => f.endsWith('.php'));
+  assert.ok(phpFiles.length >= 7, 'Must find all Laravel integration PHP files');
+
+  for (const file of phpFiles) {
+    const content = readFileSync(join(laravelDir, file), 'utf8');
+
+    let inSingle = false, inDouble = false, inBlockComment = false, inLineComment = false;
+    let braceCount = 0;
+    let parenCount = 0;
+    let bracketCount = 0;
+    const stack: { line: number; text: string }[] = [];
+
+    const lines = content.split('\n');
+    lines.forEach((line, lineIdx) => {
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        const next = line[i + 1];
+
+        if (inLineComment) continue;
+        if (inBlockComment) {
+          if (ch === '*' && next === '/') {
+            inBlockComment = false;
+            i++;
+          }
+          continue;
+        }
+        if (inSingle) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === "'") inSingle = false;
+          continue;
+        }
+        if (inDouble) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === '"') inDouble = false;
+          continue;
+        }
+
+        if (ch === '/' && next === '/') {
+          inLineComment = true;
+          break;
+        }
+        if (ch === '#' && lineIdx > 0) {
+          inLineComment = true;
+          break;
+        }
+        if (ch === '/' && next === '*') {
+          inBlockComment = true;
+          i++;
+          continue;
+        }
+        if (ch === "'") { inSingle = true; continue; }
+        if (ch === '"') { inDouble = true; continue; }
+
+        if (ch === '{') {
+          braceCount++;
+          stack.push({ line: lineIdx + 1, text: line.trim() });
+        } else if (ch === '}') {
+          braceCount--;
+          assert.ok(stack.length > 0, `File ${file} has an extra unexpected closing brace '}' at line ${lineIdx + 1}: ${line.trim()}`);
+          stack.pop();
+        } else if (ch === '(') parenCount++;
+        else if (ch === ')') parenCount--;
+        else if (ch === '[') bracketCount++;
+        else if (ch === ']') bracketCount--;
+      }
+      inLineComment = false;
+    });
+
+    assert.strictEqual(braceCount, 0, `File ${file} must have 0 unclosed/extra braces, found balance: ${braceCount}`);
+    assert.strictEqual(parenCount, 0, `File ${file} must have 0 unclosed/extra parentheses, found balance: ${parenCount}`);
+    assert.strictEqual(bracketCount, 0, `File ${file} must have 0 unclosed/extra brackets, found balance: ${bracketCount}`);
+    assert.strictEqual(stack.length, 0, `File ${file} has unclosed opening braces`);
+  }
+
+  // Specifically verify TracerNestController class structure:
+  const controllerContent = readFileSync(join(laravelDir, 'TracerNestController.php'), 'utf8');
+  assert.ok(controllerContent.includes('class TracerNestController'), 'TracerNestController must define class');
+  const classOpenIdx = controllerContent.indexOf('class TracerNestController');
+  const metricsIdx = controllerContent.indexOf('function metrics(');
+  const authenticateIdx = controllerContent.indexOf('function authenticate(');
+  const lastBraceIdx = controllerContent.lastIndexOf('}');
+  assert.ok(metricsIdx > classOpenIdx && metricsIdx < lastBraceIdx, 'metrics() must be defined inside TracerNestController class');
+  assert.ok(authenticateIdx > classOpenIdx && authenticateIdx < lastBraceIdx, 'authenticate() must be defined inside TracerNestController class');
 });
 
 test('Security: Database persistence & migration hardening', async () => {
@@ -3162,6 +3258,68 @@ DELETE FROM tracenest_users WHERE username = 'admin_safe';
       }
     } catch { }
   }
+});
+
+test('Supply Chain Security: Zero node:net runtime dependency & exclusive TLS alerting', async () => {
+  const distDir = join(__dirname, '..');
+
+  function checkDirForNet(dir: string) {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      const fullPath = join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name !== 'tests') {
+          checkDirForNet(fullPath);
+        }
+      } else if (ent.name.endsWith('.js') && !fullPath.includes('tests')) {
+        const content = readFileSync(fullPath, 'utf8');
+        assert.ok(
+          !content.includes('require("node:net")') &&
+          !content.includes("require('node:net')") &&
+          !content.includes('require("net")') &&
+          !content.includes("require('net')"),
+          `Runtime file ${fullPath} must not import or require node:net (supply chain risk)`
+        );
+      }
+    }
+  }
+
+  checkDirForNet(distDir);
+
+  // Specifically verify alert-dispatcher.js uses node:tls and not node:net
+  const alertDistContent = readFileSync(join(__dirname, '../alerts/alert-dispatcher.js'), 'utf8');
+  assert.ok(alertDistContent.includes('require("node:tls")'), 'AlertDispatcher must require node:tls');
+  assert.ok(!alertDistContent.includes('require("node:net")'), 'AlertDispatcher must NOT require node:net');
+});
+
+test('Supply Chain Security: Dashboard HTML Zero Long Strings Check', async () => {
+  const dashPath = join(__dirname, '../../integrations/laravel/dashboard.html');
+  assert.ok(existsSync(dashPath), 'integrations/laravel/dashboard.html must exist');
+
+  const content = readFileSync(dashPath, 'utf8');
+  const lines = content.split('\n');
+
+  // Socket.dev flags files with lines/strings > 512 chars as longStrings.
+  // We strictly enforce maximum line length <= 300 to guarantee zero longStrings warnings.
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    assert.ok(
+      line.length <= 300,
+      `integrations/laravel/dashboard.html line ${i + 1} exceeds 300 characters (${line.length} chars). Must wrap to prevent Socket.dev longStrings alert.`
+    );
+  }
+});
+
+test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Runtime JS', async () => {
+  const handlerDist = readFileSync(join(__dirname, '../middleware/handler.js'), 'utf8');
+  const dashDist = readFileSync(join(__dirname, '../ui/dashboard-html.js'), 'utf8');
+  const resetDist = readFileSync(join(__dirname, '../bin/reset-admin.js'), 'utf8');
+
+  assert.ok(!handlerDist.includes('fonts.googleapis.com'), 'handler.js must not reference external Google Fonts CDN');
+  assert.ok(!handlerDist.includes('fonts.gstatic.com'), 'handler.js must not reference external Google Fonts static CDN');
+  assert.ok(!handlerDist.includes('http://localhost'), 'handler.js must not contain fake http://localhost URL parsing base');
+  assert.ok(!dashDist.includes('fonts.googleapis.com'), 'dashboard-html.js must not embed external CDN font links');
+  assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
 });
 
 

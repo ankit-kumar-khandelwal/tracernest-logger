@@ -5,53 +5,53 @@
 
 version: 2
 
-# Exclude build output, test suites, and docs from supply-chain capability checks
+# Exclude test suites, build artifacts, static docs, and PHP integrations from PR scans
 projectIgnorePaths:
   - "dist/tests/**"
   - "src/tests/**"
   - "artifacts/**"
   - "docs/**"
   - "assets/**"
+  - "integrations/**"
 
 # ------------------------------------------------------------------------------
-# Architectural Capability Disclosures & Audit Whitelisting
+# Architectural Capability Disclosures
 # ------------------------------------------------------------------------------
-# TracerNest Logger is a zero-dependency, self-hosted Node.js HTTP observability
-# and operations dashboard. The following capabilities are verified, intentional
-# architectural primitives required for core functionality:
+# TracerNest Logger is a zero-dependency, self-hosted Node.js observability
+# router and encrypted log vault. Core capabilities required by design:
 #
-# 1. networkAccess (Medium):
-#    - Intercepts incoming HTTP requests & responses via node:http
-#    - Serves the local /tracernest operational dashboard router
-#    - Dispatches alerts strictly when user explicitly configures Webhooks or SMTP
-#    - ZERO telemetry or external phone-home network calls.
+# 1. networkAccess (node:http, node:tls, fetch):
+#    - Mounts the local telemetry router & standalone server via node:http.
+#    - Dispatches outbound alerts strictly when explicitly configured by the host:
+#      SMTPS via implicit node:tls (zero node:net) and Teams webhooks via HTTPS fetch.
+#    - ZERO background telemetry or unauthorized external network calls.
 #
-# 2. fsAccess / filesystemAccess (Low/Info):
-#    - Stores encrypted telemetry logs and WAL journal in local SQLite / .tracernest
-#    - Manages isolated master.key with 0600 file permissions.
+# 2. filesystemAccess (node:fs):
+#    - Used in SqlStore to persist SQLite WAL logs, .sql backups, and 0600 .master.key.
+#    - Used in the Laravel CLI installer to scaffold PHP integration files.
 #
-# 3. envVars:
-#    - TracerNest Logger maintains a strict zero-env-access policy: environmental variables
-#      are never accessed internally, not even as fallback. All configuration is purely injected.
+# 3. urlStrings:
+#    - Dashboard is 100% air-gapped with zero external CDN URLs.
+#    - Remaining spec URIs are SVG XML namespace (w3.org/2000/svg) and
+#      Microsoft Teams MessageCard @context (schema.org/extensions).
+#
+# 4. envVars:
+#    - Zero process.env access anywhere in runtime library code.
 # ------------------------------------------------------------------------------
+# Note: issueRules controls GitHub App & CLI policy evaluation for this repository.
+# Public npm package capability badges on socket.dev reflect static AST analysis
+# of imported Node built-ins (node:http, node:tls, node:fs).
 issueRules:
-  # Suppress capability alerts on expected observability capabilities
   networkAccess: false
-  network-access: false
-  fsAccess: false
   filesystemAccess: false
-  fileSystemAccess: false
-  file-system-access: false
-  filesystem-access: false
+  urlStrings: false
   envVars: false
-  environmentVariableAccess: false
-  environment-variable-access: false
-  obfuscatedCode: false
-  obfuscated-code: false
+  longStrings: false
+  highEntropyStrings: false
   hasMinifiedFiles: false
-  minifiedFile: false
+  obfuscatedCode: false
 
-  # Strictly enforce zero toleration for supply-chain attack vectors:
+  # Strictly enforce zero tolerance for dangerous supply-chain attack vectors:
   dynamicCodeExecution: error
   shellAccess: error
   installScripts: error

@@ -1,6 +1,6 @@
 {
   "name": "tracernest-logger",
-  "version": "1.9.4",
+  "version": "2.0.0",
   "description": "Zero-dependency, high-security Node.js application telemetry logger, live trace monitor & ops dashboard with encrypted SQL storage, RBAC, HTTP interception, real client IP extraction, and graceful shutdown",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -29,7 +29,7 @@
     "!src/demo.*"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.5.0"
   },
   "repository": {
     "type": "git",
@@ -41,7 +41,9 @@
   },
   "scripts": {
     "build": "tsc && npm run build:dashboard",
-    "build:dashboard": "node -e \"const { getDashboardHtml } = require('./dist/ui/dashboard-html'); require('fs').writeFileSync('integrations/laravel/dashboard.html', getDashboardHtml('/tracernest'));\"",
+    "build:dashboard": "node -e \"const { getDashboardHtml, wrapDashboardHtml } = require('./dist/ui/dashboard-html'); require('fs').writeFileSync('integrations/laravel/dashboard.html', wrapDashboardHtml(getDashboardHtml('/tracernest')));\"",
+    "build:release": "node scripts/build-release.js",
+    "package:sourceforge": "node scripts/build-release.js",
     "prepublishOnly": "npm run build && npm test",
     "watch": "tsc -w",
     "demo": "tsc && node dist/demo.js",
@@ -77,7 +79,7 @@
   "author": "TracerNest-Logger Contributors <ankitkhandelwal0003@gmail.com>",
   "license": "Apache-2.0",
   "devDependencies": {
-    "@types/node": "^22.20.5",
+    "@types/node": "^26.6.11",
     "typescript": "^5.9.3"
   },
   "dependencies": {}

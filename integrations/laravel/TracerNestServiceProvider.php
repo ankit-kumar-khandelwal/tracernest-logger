@@ -61,10 +61,24 @@ class TracerNestServiceProvider extends ServiceProvider
             ], 'tracernest-monolog');
 
             $this->publishes([
+                __DIR__ . '/dashboard.html' => app_path('Http/Controllers/dashboard.html'),
+            ], 'tracernest-dashboard');
+
+            $this->publishes([
+                __DIR__ . '/dashboard.html' => public_path('vendor/tracernest/dashboard.html'),
+            ], 'tracernest-assets');
+
+            $this->publishes([
+                __DIR__ . '/routes.php' => base_path('routes/tracernest.php'),
+            ], 'tracernest-routes');
+
+            $this->publishes([
                 __DIR__ . '/tracernest.php' => config_path('tracernest.php'),
                 __DIR__ . '/TracerNestController.php' => app_path('Http/Controllers/TracerNestController.php'),
+                __DIR__ . '/dashboard.html' => app_path('Http/Controllers/dashboard.html'),
                 __DIR__ . '/TracerNestMiddleware.php' => app_path('Http/Middleware/TracerNestMiddleware.php'),
                 __DIR__ . '/TracerNestMonologHandler.php' => app_path('Logging/TracerNestMonologHandler.php'),
+                __DIR__ . '/routes.php' => base_path('routes/tracernest.php'),
             ], 'tracernest');
 
             $this->commands([
