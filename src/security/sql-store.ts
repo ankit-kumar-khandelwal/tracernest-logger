@@ -21,10 +21,11 @@ if (typeof process !== 'undefined' && typeof process.emitWarning === 'function')
 
 // Safely load native DatabaseSync constructor with warning suppressed
 const NativeDatabaseSync = require('node:sqlite').DatabaseSync as typeof DatabaseSync;
-import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, Role, TTLRule, User, UserProfile } from '../types';
+import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
 import { FastCrypto, EncryptedPayload } from './fast-crypto';
 import { CryptoSecurity } from './crypto';
 import { SafeRegex } from './safe-regex';
+import { PgPool, PgQueryable } from './pg-client';
 
 export interface StoredAlertConfig {
   id: string;
@@ -47,6 +48,8 @@ export interface SqlStoreOptions {
   masterKey?: string;
   dialect?: DatabaseDialect;
   mysql?: MySqlConfig;
+  postgres?: string | PostgresConfig;
+  postgresql?: string | PostgresConfig;
   tablePrefix?: string;
 }
 
@@ -58,6 +61,7 @@ export class SqlStore {
   private masterKey: string;
   public readonly dialect: DatabaseDialect;
   public readonly mysqlConfig?: MySqlConfig;
+  public readonly postgresConfig?: PostgresConfig;
   public readonly tablePrefix: string;
   public readonly tableUsers: string;
   public readonly tableAlerts: string;
@@ -66,6 +70,14 @@ export class SqlStore {
   public readonly tableLogs: string;
   private stmtInsertLog?: StatementSync;
   private initMySqlPromise: Promise<void> | null = null;
+  private initPostgresPromise: Promise<void> | null = null;
+  private pgPool?: PgQueryable;
+  private ownsPgPool = false;
+  private postgresConnected = false;
+  private lastPostgresError?: string;
+  private timescaledbActive = false;
+  private pgTimeColumn = 'timestamp';
+  private pgUseTimestamptz = false;
 
   constructor(options?: SqlStoreOptions) {
     const userSpecifiedDir = options?.dataDir || options?.storageDir || options?.folder || options?.initFolder;
@@ -75,8 +87,23 @@ export class SqlStore {
     this.sqlFilePath = options?.sqlFilePath || join(dataDir, 'tracernest-logger.sql');
     this.keyFilePath = options?.keyFilePath || join(dataDir, '.master.key');
 
-    this.dialect = options?.dialect || 'sqlite';
+    const rawDialect = options?.dialect || 'sqlite';
+    this.dialect = rawDialect === 'postgresql' ? 'postgres' : rawDialect;
     this.mysqlConfig = options?.mysql;
+    const rawPg = options?.postgres ?? options?.postgresql;
+    this.postgresConfig = typeof rawPg === 'string' ? { connectionString: rawPg } : rawPg;
+
+    if (this.dialect === 'postgres') {
+      const tsCfg = this.getTimescaleConfig();
+      if (tsCfg?.timeColumn) {
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(tsCfg.timeColumn)) {
+          throw new Error(`[TracerNest-Logger] Security Error: Invalid TimescaleDB timeColumn '${tsCfg.timeColumn}'.`);
+        }
+        this.pgTimeColumn = tsCfg.timeColumn;
+        this.pgUseTimestamptz = tsCfg.timeColumn !== 'timestamp';
+      }
+      this.initPgPool();
+    }
 
     let p = options?.tablePrefix || 'tracenest_';
     if (!/^[a-zA-Z0-9_]{1,32}$/.test(p)) {
@@ -113,8 +140,8 @@ export class SqlStore {
 
     // Initialize Native SQLite (used directly or as ultra-fast local tier)
     try {
-      if (this.dialect === 'mysql' && !sqliteExists) {
-        // In MySQL mode without pre-existing SQLite database file, run in-memory tier directly
+      if ((this.dialect === 'mysql' || this.dialect === 'postgres') && !sqliteExists) {
+        // In MySQL/PostgreSQL mode without pre-existing SQLite database file, run in-memory tier directly
         this.db = new NativeDatabaseSync(':memory:');
       } else {
         this.db = new NativeDatabaseSync(this.sqliteFilePath);
@@ -141,9 +168,11 @@ export class SqlStore {
     // Ensure or retrieve persistent master key for AES-256-GCM encryption
     this.masterKey = this.resolveMasterKey(options?.masterKey);
 
-    // If MySQL is configured, initialize remote tables & perform SQLite->MySQL auto-migration asynchronously
+    // If MySQL or PostgreSQL is configured, initialize remote tables & perform SQLite auto-migration asynchronously
     if (this.dialect === 'mysql') {
       this.initMySql();
+    } else if (this.dialect === 'postgres') {
+      this.initPostgres();
     }
 
     // Only sync if sql file doesn't exist or database has data (and dialect is SQLite)
@@ -679,6 +708,576 @@ export class SqlStore {
     }
   }
 
+  private getTimescaleConfig(): TimescaleDbConfig | null {
+    const raw = this.postgresConfig?.timescaledb;
+    if (!raw) return null;
+    if (raw === true) return { enabled: true };
+    if (typeof raw === 'object') {
+      return { enabled: raw.enabled !== false, ...raw };
+    }
+    return null;
+  }
+
+  private initPgPool(): void {
+    const external = this.postgresConfig?.pool || this.postgresConfig?.client;
+    if (external && typeof external.query === 'function') {
+      this.pgPool = external;
+      this.ownsPgPool = false;
+      return;
+    }
+    if (this.postgresConfig && (this.postgresConfig.connectionString || this.postgresConfig.url || this.postgresConfig.host)) {
+      this.pgPool = new PgPool(this.postgresConfig);
+      this.ownsPgPool = true;
+    }
+  }
+
+  private getPgClient(): PgQueryable | undefined {
+    return this.pgPool || this.postgresConfig?.pool || this.postgresConfig?.client;
+  }
+
+  private parseIntervalToMs(interval: string | number): number | null {
+    if (typeof interval === 'number' && !isNaN(interval) && interval > 0) {
+      return Math.floor(interval);
+    }
+    if (typeof interval === 'string') {
+      const m = interval.trim().match(/^(\d+)\s*(ms|millisecond|milliseconds|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|month|months|y|yr|yrs|year|years)$/i);
+      if (!m) return null;
+      const val = parseInt(m[1], 10);
+      const unit = m[2].toLowerCase();
+      if (unit.startsWith('ms') || unit.startsWith('milli')) return val;
+      if (unit.startsWith('s')) return val * 1000;
+      if (unit === 'm' || unit.startsWith('min')) return val * 60_000;
+      if (unit.startsWith('h')) return val * 3_600_000;
+      if (unit.startsWith('d')) return val * 86_400_000;
+      if (unit.startsWith('w')) return val * 7 * 86_400_000;
+      if (unit.startsWith('mo')) return val * 30 * 86_400_000;
+      if (unit.startsWith('y')) return val * 365 * 86_400_000;
+    }
+    return null;
+  }
+
+  private sanitizePgInterval(interval: string | number): string | null {
+    if (typeof interval === 'number' && !isNaN(interval) && interval > 0) {
+      return `${Math.floor(interval)} milliseconds`;
+    }
+    if (typeof interval === 'string') {
+      const trimmed = interval.trim();
+      if (/^\d+\s+(microseconds?|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?)$/i.test(trimmed)) {
+        return trimmed;
+      }
+      const ms = this.parseIntervalToMs(trimmed);
+      if (ms !== null) return `${ms} milliseconds`;
+    }
+    return null;
+  }
+
+  public isTimescaleDbActive(): boolean {
+    return this.timescaledbActive;
+  }
+
+  public async initPostgres(): Promise<void> {
+    if (this.initPostgresPromise) {
+      return this.initPostgresPromise;
+    }
+
+    this.initPostgresPromise = (async () => {
+      const client = this.getPgClient();
+      if (!client || typeof client.query !== 'function') return;
+
+      try {
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableMeta} (
+            "key" VARCHAR(191) PRIMARY KEY,
+            "value" TEXT NOT NULL
+          );
+        `);
+
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableUsers} (
+            id VARCHAR(64) PRIMARY KEY,
+            username VARCHAR(191) UNIQUE NOT NULL,
+            password_hash VARCHAR(255) NOT NULL,
+            salt VARCHAR(64) NOT NULL,
+            role VARCHAR(32) NOT NULL,
+            created_at BIGINT NOT NULL,
+            last_login_at BIGINT NULL,
+            must_change_password SMALLINT NOT NULL DEFAULT 0,
+            token_version INTEGER NOT NULL DEFAULT 1
+          );
+        `);
+
+        try {
+          await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN IF NOT EXISTS must_change_password SMALLINT NOT NULL DEFAULT 0`);
+        } catch { }
+        try {
+          await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`);
+        } catch { }
+
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableAlerts} (
+            id VARCHAR(64) PRIMARY KEY,
+            channel VARCHAR(32) UNIQUE NOT NULL,
+            enabled SMALLINT NOT NULL,
+            level_threshold VARCHAR(32) NOT NULL,
+            ciphertext TEXT NOT NULL,
+            iv VARCHAR(64) NOT NULL,
+            auth_tag VARCHAR(64) NOT NULL,
+            salt VARCHAR(64) NOT NULL,
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NOT NULL
+          );
+        `);
+
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableAudit} (
+            id VARCHAR(64) NOT NULL,
+            timestamp BIGINT NOT NULL,
+            user_id VARCHAR(64) NULL,
+            username VARCHAR(191) NULL,
+            action VARCHAR(64) NOT NULL,
+            ip VARCHAR(64) NULL,
+            details TEXT NULL,
+            PRIMARY KEY (id, timestamp)
+          );
+        `);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_${this.tableAudit}_ts ON ${this.tableAudit} (timestamp DESC)`);
+
+        const extraTimeColDef = this.pgUseTimestamptz
+          ? `${this.pgTimeColumn} TIMESTAMPTZ NOT NULL DEFAULT NOW(),`
+          : '';
+
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableLogs} (
+            id VARCHAR(64) NOT NULL,
+            timestamp BIGINT NOT NULL,
+            ${extraTimeColDef}
+            expires_at BIGINT NULL,
+            level VARCHAR(16) NOT NULL,
+            source VARCHAR(32) NOT NULL,
+            message TEXT NOT NULL,
+            raw TEXT NULL,
+            metadata TEXT NULL,
+            tags TEXT NULL,
+            PRIMARY KEY (id, ${this.pgTimeColumn})
+          );
+        `);
+
+        // Ensure newly introduced columns exist on logs table if upgrading package
+        try { await client.query(`ALTER TABLE ${this.tableLogs} ADD COLUMN IF NOT EXISTS expires_at BIGINT NULL`); } catch { }
+        try { await client.query(`ALTER TABLE ${this.tableLogs} ADD COLUMN IF NOT EXISTS raw TEXT NULL`); } catch { }
+        try { await client.query(`ALTER TABLE ${this.tableLogs} ADD COLUMN IF NOT EXISTS metadata TEXT NULL`); } catch { }
+        try { await client.query(`ALTER TABLE ${this.tableLogs} ADD COLUMN IF NOT EXISTS tags TEXT NULL`); } catch { }
+        if (this.pgUseTimestamptz) {
+          try { await client.query(`ALTER TABLE ${this.tableLogs} ADD COLUMN IF NOT EXISTS ${this.pgTimeColumn} TIMESTAMPTZ NOT NULL DEFAULT NOW()`); } catch { }
+        }
+
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_${this.tableLogs}_ts ON ${this.tableLogs} (${this.pgTimeColumn} DESC)`);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_${this.tableLogs}_level ON ${this.tableLogs} (level)`);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_${this.tableLogs}_source ON ${this.tableLogs} (source)`);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_${this.tableLogs}_expires ON ${this.tableLogs} (expires_at)`);
+
+        // Optional TimescaleDB hypertables, chunk intervals & retention policies
+        await this.setupTimescaleDb(client);
+
+        // Automatic SQLite -> PostgreSQL Migration
+        const sqliteFilePresent = existsSync(this.sqliteFilePath);
+        const hasData = this.hasSqliteDataToMigrate();
+
+        if (sqliteFilePresent || hasData) {
+          if (hasData) {
+            console.log('[TracerNest-Logger] Migrating existing SQLite data to PostgreSQL...');
+            await this.migrateSqliteToPostgres(client);
+            console.log('[TracerNest-Logger] SQLite data migrated to PostgreSQL successfully.');
+          }
+
+          this.deleteSqliteFilesPreservingKey();
+
+          try {
+            this.db.close();
+          } catch { }
+          this.db = new NativeDatabaseSync(':memory:');
+          this.stmtInsertLog = undefined;
+          this.initTables();
+        }
+
+        await this.syncFromPostgres(client);
+        this.postgresConnected = true;
+        this.lastPostgresError = undefined;
+      } catch (err: any) {
+        this.postgresConnected = false;
+        this.lastPostgresError = err?.message || String(err);
+        console.warn('[TracerNest-Logger] Notice: PostgreSQL table initialization:', this.lastPostgresError);
+      }
+    })();
+
+    return this.initPostgresPromise;
+  }
+
+  private async setupTimescaleDb(client: PgQueryable): Promise<void> {
+    const tsCfg = this.getTimescaleConfig();
+    if (!tsCfg || !tsCfg.enabled) return;
+
+    try {
+      if (tsCfg.createExtension) {
+        try {
+          await client.query('CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE');
+        } catch { }
+      }
+
+      const extRes = await client.query("SELECT extname FROM pg_extension WHERE extname = 'timescaledb'");
+      const hasExtension = Array.isArray(extRes?.rows) && extRes.rows.length > 0;
+      if (!hasExtension) {
+        const msg = '[TracerNest-Logger] TimescaleDB extension is not installed on this PostgreSQL server; falling back to standard PostgreSQL tables.';
+        if (tsCfg.strict) {
+          throw new Error(msg);
+        }
+        console.warn(msg);
+        return;
+      }
+
+      this.timescaledbActive = true;
+      const targets = tsCfg.hypertables && tsCfg.hypertables.length > 0 ? tsCfg.hypertables : ['logs'];
+      const migrateData = tsCfg.migrateData !== false;
+
+      for (const target of targets) {
+        const tableName = target === 'audit' ? this.tableAudit : this.tableLogs;
+        const timeCol = target === 'audit' ? 'timestamp' : this.pgTimeColumn;
+        const isTimestamptz = target === 'logs' && this.pgUseTimestamptz;
+
+        if (tsCfg.chunkTimeInterval !== undefined) {
+          if (isTimestamptz) {
+            const pgInterval = this.sanitizePgInterval(tsCfg.chunkTimeInterval);
+            if (pgInterval) {
+              await client.query(
+                `SELECT create_hypertable($1, $2, chunk_time_interval => INTERVAL '${pgInterval}', if_not_exists => TRUE, migrate_data => $3)`,
+                [tableName, timeCol, migrateData]
+              );
+            } else {
+              await client.query(
+                `SELECT create_hypertable($1, $2, if_not_exists => TRUE, migrate_data => $3)`,
+                [tableName, timeCol, migrateData]
+              );
+            }
+          } else {
+            const chunkMs = this.parseIntervalToMs(tsCfg.chunkTimeInterval);
+            if (chunkMs !== null) {
+              await client.query(
+                `SELECT create_hypertable($1, $2, chunk_time_interval => $3::BIGINT, if_not_exists => TRUE, migrate_data => $4)`,
+                [tableName, timeCol, chunkMs, migrateData]
+              );
+            } else {
+              await client.query(
+                `SELECT create_hypertable($1, $2, if_not_exists => TRUE, migrate_data => $3)`,
+                [tableName, timeCol, migrateData]
+              );
+            }
+          }
+        } else {
+          await client.query(
+            `SELECT create_hypertable($1, $2, if_not_exists => TRUE, migrate_data => $3)`,
+            [tableName, timeCol, migrateData]
+          );
+        }
+
+        if (tsCfg.retentionInterval !== undefined) {
+          if (isTimestamptz) {
+            const pgInterval = this.sanitizePgInterval(tsCfg.retentionInterval);
+            if (pgInterval) {
+              await client.query(
+                `SELECT add_retention_policy($1, drop_after => INTERVAL '${pgInterval}', if_not_exists => TRUE)`,
+                [tableName]
+              );
+            }
+          } else {
+            const retMs = this.parseIntervalToMs(tsCfg.retentionInterval);
+            if (retMs !== null) {
+              const fnName = `${this.tablePrefix}unix_now_ms`;
+              await client.query(
+                `CREATE OR REPLACE FUNCTION ${fnName}() RETURNS BIGINT LANGUAGE SQL STABLE AS $$ SELECT (EXTRACT(EPOCH FROM now()) * 1000)::BIGINT; $$`
+              );
+              await client.query(
+                `SELECT set_integer_now_func($1, $2, replace_if_exists => TRUE)`,
+                [tableName, fnName]
+              );
+              await client.query(
+                `SELECT add_retention_policy($1, drop_after => $2::BIGINT, if_not_exists => TRUE)`,
+                [tableName, retMs]
+              );
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      if (tsCfg.strict) {
+        throw err;
+      }
+      console.warn('[TracerNest-Logger] Notice: TimescaleDB configuration warning:', err?.message || err);
+    }
+  }
+
+  private async migrateSqliteToPostgres(client: PgQueryable): Promise<void> {
+    try {
+      const users = this.db.prepare(`SELECT * FROM ${this.tableUsers}`).all() as any[];
+      for (const u of users) {
+        await client.query(`
+          INSERT INTO ${this.tableUsers}
+            (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          ON CONFLICT (id) DO UPDATE SET
+            password_hash = EXCLUDED.password_hash,
+            salt = EXCLUDED.salt,
+            role = EXCLUDED.role,
+            last_login_at = EXCLUDED.last_login_at,
+            must_change_password = EXCLUDED.must_change_password,
+            token_version = EXCLUDED.token_version
+        `, [
+          u.id,
+          u.username,
+          u.password_hash,
+          u.salt,
+          u.role,
+          u.created_at,
+          u.last_login_at ?? null,
+          u.must_change_password ?? 0,
+          u.token_version ?? 1
+        ]);
+      }
+
+      const alerts = this.db.prepare(`SELECT * FROM ${this.tableAlerts}`).all() as any[];
+      for (const a of alerts) {
+        await client.query(`
+          INSERT INTO ${this.tableAlerts}
+            (id, channel, enabled, level_threshold, ciphertext, iv, auth_tag, salt, created_at, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          ON CONFLICT (channel) DO UPDATE SET
+            enabled = EXCLUDED.enabled,
+            level_threshold = EXCLUDED.level_threshold,
+            ciphertext = EXCLUDED.ciphertext,
+            iv = EXCLUDED.iv,
+            auth_tag = EXCLUDED.auth_tag,
+            salt = EXCLUDED.salt,
+            updated_at = EXCLUDED.updated_at
+        `, [
+          a.id,
+          a.channel,
+          a.enabled,
+          a.level_threshold,
+          a.ciphertext,
+          a.iv,
+          a.auth_tag,
+          a.salt,
+          a.created_at,
+          a.updated_at
+        ]);
+      }
+
+      const audits = this.db.prepare(`SELECT * FROM ${this.tableAudit}`).all() as any[];
+      for (const aud of audits) {
+        await client.query(`
+          INSERT INTO ${this.tableAudit}
+            (id, timestamp, user_id, username, action, ip, details)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          ON CONFLICT (id, timestamp) DO UPDATE SET
+            action = EXCLUDED.action,
+            details = EXCLUDED.details
+        `, [
+          aud.id,
+          aud.timestamp,
+          aud.user_id ?? null,
+          aud.username ?? null,
+          aud.action,
+          aud.ip ?? null,
+          aud.details ?? null
+        ]);
+      }
+
+      const logs = this.db.prepare(`SELECT * FROM ${this.tableLogs}`).all() as any[];
+      for (const l of logs) {
+        if (this.pgUseTimestamptz) {
+          await client.query(`
+            INSERT INTO ${this.tableLogs}
+              (id, timestamp, ${this.pgTimeColumn}, expires_at, level, source, message, raw, metadata, tags)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            ON CONFLICT (id, ${this.pgTimeColumn}) DO UPDATE SET
+              timestamp = EXCLUDED.timestamp,
+              expires_at = EXCLUDED.expires_at,
+              level = EXCLUDED.level,
+              source = EXCLUDED.source,
+              message = EXCLUDED.message,
+              raw = EXCLUDED.raw,
+              metadata = EXCLUDED.metadata,
+              tags = EXCLUDED.tags
+          `, [
+            l.id,
+            l.timestamp,
+            new Date(Number(l.timestamp)).toISOString(),
+            l.expires_at ?? null,
+            l.level,
+            l.source,
+            l.message,
+            l.raw ?? null,
+            l.metadata ?? null,
+            l.tags ?? null
+          ]);
+        } else {
+          await client.query(`
+            INSERT INTO ${this.tableLogs}
+              (id, timestamp, expires_at, level, source, message, raw, metadata, tags)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (id, timestamp) DO UPDATE SET
+              expires_at = EXCLUDED.expires_at,
+              level = EXCLUDED.level,
+              source = EXCLUDED.source,
+              message = EXCLUDED.message,
+              raw = EXCLUDED.raw,
+              metadata = EXCLUDED.metadata,
+              tags = EXCLUDED.tags
+          `, [
+            l.id,
+            l.timestamp,
+            l.expires_at ?? null,
+            l.level,
+            l.source,
+            l.message,
+            l.raw ?? null,
+            l.metadata ?? null,
+            l.tags ?? null
+          ]);
+        }
+      }
+
+      const metas = this.db.prepare(`SELECT * FROM ${this.tableMeta}`).all() as any[];
+      for (const m of metas) {
+        if (m.key === 'master_key') continue;
+        await client.query(`
+          INSERT INTO ${this.tableMeta} ("key", "value")
+          VALUES ($1, $2)
+          ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"
+        `, [m.key, m.value]);
+      }
+    } catch (err: any) {
+      console.error('[TracerNest-Logger] ERROR during SQLite -> PostgreSQL migration:', err?.message || err);
+      throw err;
+    }
+  }
+
+  private async syncFromPostgres(client: PgQueryable): Promise<void> {
+    try {
+      const helper = async (sql: string, params: any[] = []) => {
+        const res = await client.query(sql, params);
+        return res?.rows || [];
+      };
+
+      const users = await helper(`SELECT * FROM ${this.tableUsers}`);
+      if (Array.isArray(users) && users.length > 0) {
+        const stmt = this.db.prepare(`
+          INSERT OR REPLACE INTO ${this.tableUsers}
+          (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const u of users) {
+          stmt.run(
+            u.id,
+            u.username,
+            u.password_hash || u.passwordHash,
+            u.salt,
+            u.role,
+            Number(u.created_at || u.createdAt),
+            u.last_login_at ? Number(u.last_login_at) : null,
+            u.must_change_password ? 1 : 0,
+            u.token_version != null ? Number(u.token_version) : 1
+          );
+        }
+      }
+
+      const alerts = await helper(`SELECT * FROM ${this.tableAlerts}`);
+      if (Array.isArray(alerts) && alerts.length > 0) {
+        const stmt = this.db.prepare(`
+          INSERT OR REPLACE INTO ${this.tableAlerts}
+          (id, channel, enabled, level_threshold, ciphertext, iv, auth_tag, salt, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const a of alerts) {
+          stmt.run(
+            a.id,
+            a.channel,
+            a.enabled ? 1 : 0,
+            a.level_threshold || a.levelThreshold,
+            a.ciphertext,
+            a.iv,
+            a.auth_tag || a.authTag,
+            a.salt,
+            Number(a.created_at || a.createdAt),
+            Number(a.updated_at || a.updatedAt)
+          );
+        }
+      }
+
+      const metas = await helper(`SELECT * FROM ${this.tableMeta}`);
+      if (Array.isArray(metas) && metas.length > 0) {
+        const stmt = this.db.prepare(`
+          INSERT OR REPLACE INTO ${this.tableMeta} (key, value)
+          VALUES (?, ?)
+        `);
+        for (const m of metas) {
+          if (m.key === 'master_key') continue;
+          stmt.run(m.key, m.value);
+        }
+      }
+
+      const now = Date.now();
+      const logs = await helper(`
+        SELECT * FROM ${this.tableLogs}
+        WHERE expires_at IS NULL OR expires_at > $1
+        ORDER BY ${this.pgTimeColumn} DESC
+        LIMIT 5000
+      `, [now]);
+      if (Array.isArray(logs) && logs.length > 0) {
+        const stmt = this.db.prepare(`
+          INSERT OR REPLACE INTO ${this.tableLogs}
+          (id, timestamp, expires_at, level, source, message, raw, metadata, tags)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const l of logs) {
+          stmt.run(
+            l.id,
+            Number(l.timestamp),
+            l.expires_at ? Number(l.expires_at) : null,
+            l.level,
+            l.source,
+            l.message,
+            l.raw || null,
+            l.metadata ? (typeof l.metadata === 'string' ? l.metadata : JSON.stringify(l.metadata)) : null,
+            l.tags ? (typeof l.tags === 'string' ? l.tags : JSON.stringify(l.tags)) : null
+          );
+        }
+      }
+    } catch (err: any) {
+      console.warn('[TracerNest-Logger] Notice: PostgreSQL fast-tier synchronization:', err?.message || err);
+    }
+  }
+
+  private async executePostgresQuery(sql: string, params: any[] = []): Promise<any> {
+    if (this.dialect !== 'postgres') return;
+    if (this.initPostgresPromise) {
+      try {
+        await this.initPostgresPromise;
+      } catch { }
+    }
+    const client = this.getPgClient();
+    if (client && typeof client.query === 'function') {
+      try {
+        const res = await client.query(sql, params);
+        this.postgresConnected = true;
+        this.lastPostgresError = undefined;
+        return res;
+      } catch (err: any) {
+        this.lastPostgresError = err?.message || String(err);
+        console.warn('[LogVault] PostgreSQL query warning:', this.lastPostgresError);
+      }
+    }
+  }
+
   /**
    * Resolves the persistent AES-256-GCM encryption key.
    * SEC-08 Hardening: The master key is strictly managed OUTSIDE the database table,
@@ -742,6 +1341,9 @@ export class SqlStore {
     try {
       this.db.prepare(`DELETE FROM ${this.tableMeta} WHERE key = ?`).run('master_key');
       this.executeMySqlQuery(`DELETE FROM ${this.tableMeta} WHERE \`key\` = ?`, ['master_key']);
+      if (this.initPostgresPromise) {
+        this.executePostgresQuery(`DELETE FROM ${this.tableMeta} WHERE "key" = $1`, ['master_key']);
+      }
     } catch { }
   }
 
@@ -777,6 +1379,19 @@ export class SqlStore {
     this.executeMySqlQuery(`
       REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [user.id, user.username.toLowerCase(), user.passwordHash, user.salt, user.role.toLowerCase(), user.createdAt, user.lastLoginAt ?? null, mustChange, tokenVersion]);
+
+    this.executePostgresQuery(`
+      INSERT INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      ON CONFLICT (id) DO UPDATE SET
+        username = EXCLUDED.username,
+        password_hash = EXCLUDED.password_hash,
+        salt = EXCLUDED.salt,
+        role = EXCLUDED.role,
+        last_login_at = EXCLUDED.last_login_at,
+        must_change_password = EXCLUDED.must_change_password,
+        token_version = EXCLUDED.token_version
     `, [user.id, user.username.toLowerCase(), user.passwordHash, user.salt, user.role.toLowerCase(), user.createdAt, user.lastLoginAt ?? null, mustChange, tokenVersion]);
 
     this.syncSqlFile();
@@ -844,6 +1459,7 @@ export class SqlStore {
     const deleted = (res as any).changes > 0;
     if (deleted) {
       this.executeMySqlQuery(`DELETE FROM ${this.tableUsers} WHERE id = ?`, [id]);
+      this.executePostgresQuery(`DELETE FROM ${this.tableUsers} WHERE id = $1`, [id]);
       this.syncSqlFile();
     }
     return deleted;
@@ -852,6 +1468,7 @@ export class SqlStore {
   public clearAllUsers(): void {
     this.db.exec(`DELETE FROM ${this.tableUsers}`);
     this.executeMySqlQuery(`DELETE FROM ${this.tableUsers}`);
+    this.executePostgresQuery(`DELETE FROM ${this.tableUsers}`);
     this.syncSqlFile();
   }
 
@@ -861,6 +1478,7 @@ export class SqlStore {
     const updated = (res as any).changes > 0;
     if (updated) {
       this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET password_hash = ?, salt = ?, must_change_password = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`, [passwordHash, salt, flag, id]);
+      this.executePostgresQuery(`UPDATE ${this.tableUsers} SET password_hash = $1, salt = $2, must_change_password = $3, token_version = COALESCE(token_version, 1) + 1 WHERE id = $4`, [passwordHash, salt, flag, id]);
       this.syncSqlFile();
     }
     return updated;
@@ -871,6 +1489,7 @@ export class SqlStore {
     const updated = (res as any).changes > 0;
     if (updated) {
       this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET role = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`, [role.toLowerCase(), id]);
+      this.executePostgresQuery(`UPDATE ${this.tableUsers} SET role = $1, token_version = COALESCE(token_version, 1) + 1 WHERE id = $2`, [role.toLowerCase(), id]);
       this.syncSqlFile();
     }
     return updated;
@@ -881,6 +1500,7 @@ export class SqlStore {
     const updated = (res as any).changes > 0;
     if (updated) {
       this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`, [id]);
+      this.executePostgresQuery(`UPDATE ${this.tableUsers} SET token_version = COALESCE(token_version, 1) + 1 WHERE id = $1`, [id]);
       this.syncSqlFile();
     }
     return updated;
@@ -889,6 +1509,7 @@ export class SqlStore {
   public updateLastLogin(id: string, timestamp: number): void {
     this.db.prepare(`UPDATE ${this.tableUsers} SET last_login_at = ? WHERE id = ?`).run(timestamp, id);
     this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET last_login_at = ? WHERE id = ?`, [timestamp, id]);
+    this.executePostgresQuery(`UPDATE ${this.tableUsers} SET last_login_at = $1 WHERE id = $2`, [timestamp, id]);
   }
 
   // --- Alert Configurations (Encrypted with AES-256-GCM) ---
@@ -923,6 +1544,19 @@ export class SqlStore {
     this.executeMySqlQuery(`
       REPLACE INTO ${this.tableAlerts} (id, channel, enabled, level_threshold, ciphertext, iv, auth_tag, salt, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [id, channel, enabled ? 1 : 0, levelThreshold, encrypted.ciphertext, encrypted.iv, encrypted.authTag, encrypted.salt, now, now]);
+
+    this.executePostgresQuery(`
+      INSERT INTO ${this.tableAlerts} (id, channel, enabled, level_threshold, ciphertext, iv, auth_tag, salt, created_at, updated_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      ON CONFLICT (channel) DO UPDATE SET
+        enabled = EXCLUDED.enabled,
+        level_threshold = EXCLUDED.level_threshold,
+        ciphertext = EXCLUDED.ciphertext,
+        iv = EXCLUDED.iv,
+        auth_tag = EXCLUDED.auth_tag,
+        salt = EXCLUDED.salt,
+        updated_at = EXCLUDED.updated_at
     `, [id, channel, enabled ? 1 : 0, levelThreshold, encrypted.ciphertext, encrypted.iv, encrypted.authTag, encrypted.salt, now, now]);
 
     this.syncSqlFile();
@@ -1021,6 +1655,14 @@ export class SqlStore {
       INSERT INTO ${this.tableAudit} (id, timestamp, user_id, username, action, ip, details)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `, [entry.id, entry.timestamp, entry.userId ?? null, entry.username ?? null, entry.action, entry.ip ?? null, entry.details ? JSON.stringify(entry.details) : null]);
+
+    this.executePostgresQuery(`
+      INSERT INTO ${this.tableAudit} (id, timestamp, user_id, username, action, ip, details)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (id, timestamp) DO UPDATE SET
+        action = EXCLUDED.action,
+        details = EXCLUDED.details
+    `, [entry.id, entry.timestamp, entry.userId ?? null, entry.username ?? null, entry.action, entry.ip ?? null, entry.details ? JSON.stringify(entry.details) : null]);
   }
 
   public getAuditLogs(options?: { limit?: number; offset?: number; action?: string; username?: string }): {
@@ -1098,6 +1740,60 @@ export class SqlStore {
         metaStr,
         tagsStr
       ]);
+
+      if (this.dialect === 'postgres') {
+        if (this.pgUseTimestamptz) {
+          this.executePostgresQuery(`
+            INSERT INTO ${this.tableLogs}
+            (id, timestamp, ${this.pgTimeColumn}, expires_at, level, source, message, raw, metadata, tags)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            ON CONFLICT (id, ${this.pgTimeColumn}) DO UPDATE SET
+              timestamp = EXCLUDED.timestamp,
+              expires_at = EXCLUDED.expires_at,
+              level = EXCLUDED.level,
+              source = EXCLUDED.source,
+              message = EXCLUDED.message,
+              raw = EXCLUDED.raw,
+              metadata = EXCLUDED.metadata,
+              tags = EXCLUDED.tags
+          `, [
+            entry.id,
+            entry.timestamp,
+            new Date(entry.timestamp).toISOString(),
+            entry.expiresAt ?? null,
+            entry.level,
+            entry.source,
+            entry.message,
+            rawStr,
+            metaStr,
+            tagsStr
+          ]);
+        } else {
+          this.executePostgresQuery(`
+            INSERT INTO ${this.tableLogs}
+            (id, timestamp, expires_at, level, source, message, raw, metadata, tags)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (id, timestamp) DO UPDATE SET
+              expires_at = EXCLUDED.expires_at,
+              level = EXCLUDED.level,
+              source = EXCLUDED.source,
+              message = EXCLUDED.message,
+              raw = EXCLUDED.raw,
+              metadata = EXCLUDED.metadata,
+              tags = EXCLUDED.tags
+          `, [
+            entry.id,
+            entry.timestamp,
+            entry.expiresAt ?? null,
+            entry.level,
+            entry.source,
+            entry.message,
+            rawStr,
+            metaStr,
+            tagsStr
+          ]);
+        }
+      }
     } catch {
       // Non-blocking so logging operations never throw or disrupt the application
     }
@@ -1160,6 +1856,11 @@ export class SqlStore {
         WHERE expires_at IS NOT NULL AND expires_at <= ?
       `, [now]);
 
+      this.executePostgresQuery(`
+        DELETE FROM ${this.tableLogs}
+        WHERE expires_at IS NOT NULL AND expires_at <= $1
+      `, [now]);
+
       return res?.changes ?? 0;
     } catch {
       return 0;
@@ -1170,6 +1871,7 @@ export class SqlStore {
     try {
       this.db.exec(`DELETE FROM ${this.tableLogs}`);
       this.executeMySqlQuery(`TRUNCATE TABLE ${this.tableLogs}`);
+      this.executePostgresQuery(`TRUNCATE TABLE ${this.tableLogs}`);
     } catch { }
   }
 
@@ -1443,20 +2145,50 @@ export class SqlStore {
         SET expires_at = timestamp + ?
         WHERE ${conditions.join(' AND ')}
       `).run(ttlMs, ...params);
+
+      if (this.dialect === 'mysql') {
+        this.executeMySqlQuery(`
+          UPDATE ${this.tableLogs}
+          SET expires_at = timestamp + ?
+          WHERE ${conditions.join(' AND ')}
+        `, [ttlMs, ...params]);
+      } else if (this.dialect === 'postgres') {
+        let idx = 1;
+        const pgConditions = ['expires_at IS NULL'];
+        const pgParams: any[] = [ttlMs];
+        if (rule.level && rule.level !== 'all') {
+          pgConditions.push(`level = $${++idx}`);
+          pgParams.push(rule.level);
+        }
+        if (rule.source && rule.source !== 'all') {
+          pgConditions.push(`source = $${++idx}`);
+          pgParams.push(rule.source);
+        }
+        if (rule.pattern && !rule.compiledRegex) {
+          const pIdx1 = ++idx;
+          const pIdx2 = ++idx;
+          pgConditions.push(`(message LIKE $${pIdx1} OR metadata LIKE $${pIdx2})`);
+          const p = `%${rule.pattern.trim()}%`;
+          pgParams.push(p, p);
+        }
+        this.executePostgresQuery(`
+          UPDATE ${this.tableLogs}
+          SET expires_at = timestamp + $1
+          WHERE ${pgConditions.join(' AND ')}
+        `, pgParams);
+      }
     } catch { }
   }
 
   public getExcludedRoutes(): ExcludedRouteRule[] {
     try {
-      if (this.dialect === 'sqlite') {
-        const row: any = this.db.prepare(`SELECT value FROM ${this.tableMeta} WHERE key = 'excluded_routes'`).get();
-        if (row && row.value) {
-          const parsed = JSON.parse(row.value);
-          return Array.isArray(parsed) ? parsed : [];
-        }
+      const row: any = this.db.prepare(`SELECT value FROM ${this.tableMeta} WHERE key = 'excluded_routes'`).get();
+      if (row && row.value) {
+        const parsed = JSON.parse(row.value);
+        return Array.isArray(parsed) ? parsed : [];
       }
     } catch (err: any) {
-      console.warn('[LogVault] Notice: Failed to read excluded routes from SQLite:', err?.message || err);
+      console.warn('[LogVault] Notice: Failed to read excluded routes:', err?.message || err);
     }
     return [];
   }
@@ -1464,12 +2196,17 @@ export class SqlStore {
   public saveExcludedRoutes(rules: ExcludedRouteRule[]): void {
     const jsonStr = JSON.stringify(rules || []);
     try {
+      this.db.prepare(`INSERT OR REPLACE INTO ${this.tableMeta} (key, value) VALUES ('excluded_routes', ?)`).run(jsonStr);
       if (this.dialect === 'sqlite') {
-        this.db.prepare(`INSERT OR REPLACE INTO ${this.tableMeta} (key, value) VALUES ('excluded_routes', ?)`).run(jsonStr);
         this.syncSqlFile();
       } else if (this.dialect === 'mysql') {
         this.executeMySqlQuery(
           `INSERT INTO ${this.tableMeta} (\`key\`, \`value\`) VALUES ('excluded_routes', ?) ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`)`,
+          [jsonStr]
+        );
+      } else if (this.dialect === 'postgres') {
+        this.executePostgresQuery(
+          `INSERT INTO ${this.tableMeta} ("key", "value") VALUES ('excluded_routes', $1) ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`,
           [jsonStr]
         );
       }
@@ -1484,7 +2221,7 @@ export class SqlStore {
    * outputting tables prefixed with logg_vault_ and providing both SQLite and MySQL DDL.
    */
   public syncSqlFile(): void {
-    if (this.dialect === 'mysql') {
+    if (this.dialect === 'mysql' || this.dialect === 'postgres') {
       return;
     }
     try {
@@ -1494,7 +2231,7 @@ export class SqlStore {
       let sqlContent = `-- ==========================================================================\n`;
       sqlContent += `-- LogVault Secure SQL Store (Auto-generated)\n`;
       sqlContent += `-- Generated: ${new Date().toISOString()}\n`;
-      sqlContent += `-- Dialect Support: SQLite & MySQL (InnoDB / utf8mb4)\n`;
+      sqlContent += `-- Dialect Support: SQLite, MySQL (InnoDB / utf8mb4), PostgreSQL & TimescaleDB\n`;
       sqlContent += `-- Table Prefix: ${this.tablePrefix}\n`;
       sqlContent += `-- Security Protocol:\n`;
       sqlContent += `--   - User passwords: Scrypt KDF hashed with 128-bit cryptographic salt\n`;
@@ -1561,6 +2298,14 @@ export class SqlStore {
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAudit} (id VARCHAR(64) PRIMARY KEY, timestamp BIGINT NOT NULL, user_id VARCHAR(64) NULL, username VARCHAR(191) NULL, action VARCHAR(64) NOT NULL, ip VARCHAR(64) NULL, details TEXT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableLogs} (id VARCHAR(64) PRIMARY KEY, timestamp BIGINT NOT NULL, expires_at BIGINT NULL, level VARCHAR(16) NOT NULL, source VARCHAR(32) NOT NULL, message TEXT NOT NULL, raw MEDIUMTEXT NULL, metadata MEDIUMTEXT NULL, tags TEXT NULL, INDEX idx_logs_ts (timestamp DESC), INDEX idx_logs_level (level), INDEX idx_logs_source (source)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n`;
 
+      sqlContent += `-- --- PostgreSQL / TimescaleDB Equivalent DDL ---\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableMeta} ("key" VARCHAR(191) PRIMARY KEY, "value" TEXT NOT NULL);\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableUsers} (id VARCHAR(64) PRIMARY KEY, username VARCHAR(191) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, salt VARCHAR(64) NOT NULL, role VARCHAR(32) NOT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL, must_change_password SMALLINT NOT NULL DEFAULT 0, token_version INTEGER NOT NULL DEFAULT 1);\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAlerts} (id VARCHAR(64) PRIMARY KEY, channel VARCHAR(32) UNIQUE NOT NULL, enabled SMALLINT NOT NULL, level_threshold VARCHAR(32) NOT NULL, ciphertext TEXT NOT NULL, iv VARCHAR(64) NOT NULL, auth_tag VARCHAR(64) NOT NULL, salt VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAudit} (id VARCHAR(64) NOT NULL, timestamp BIGINT NOT NULL, user_id VARCHAR(64) NULL, username VARCHAR(191) NULL, action VARCHAR(64) NOT NULL, ip VARCHAR(64) NULL, details TEXT NULL, PRIMARY KEY (id, timestamp));\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableLogs} (id VARCHAR(64) NOT NULL, timestamp BIGINT NOT NULL, expires_at BIGINT NULL, level VARCHAR(16) NOT NULL, source VARCHAR(32) NOT NULL, message TEXT NOT NULL, raw TEXT NULL, metadata TEXT NULL, tags TEXT NULL, PRIMARY KEY (id, timestamp));\n`;
+      sqlContent += `-- SELECT create_hypertable('${this.tableLogs}', 'timestamp', chunk_time_interval => 604800000, if_not_exists => TRUE);\n\n`;
+
       if (users.length > 0) {
         sqlContent += `-- Persisted User Accounts (Hashed & Salted)\n`;
         for (const u of users) {
@@ -1614,11 +2359,19 @@ export class SqlStore {
     }
   }
 
-  public checkHealth(): { connected: boolean; dialect: 'sqlite' | 'mysql'; error?: string } {
+  public checkHealth(): { connected: boolean; dialect: DatabaseDialect; timescaledb?: boolean; error?: string } {
     try {
       if (this.dialect === 'sqlite') {
         const row = this.db.prepare('SELECT 1 as alive').get() as any;
         return { connected: Boolean(row && row.alive === 1), dialect: 'sqlite' };
+      } else if (this.dialect === 'postgres') {
+        const hasClient = Boolean(this.getPgClient());
+        return {
+          connected: hasClient && (this.postgresConnected || !this.lastPostgresError),
+          dialect: 'postgres',
+          timescaledb: this.timescaledbActive,
+          ...(this.lastPostgresError ? { error: this.lastPostgresError } : {})
+        };
       } else {
         return { connected: true, dialect: 'mysql' };
       }
@@ -1631,6 +2384,14 @@ export class SqlStore {
     try {
       this.db.close();
     } catch { }
+    if (this.ownsPgPool && this.pgPool && typeof this.pgPool.end === 'function') {
+      try {
+        const res = this.pgPool.end();
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          (res as Promise<void>).catch(() => {});
+        }
+      } catch { }
+    }
   }
 
   public getSqliteFilePath(): string {
