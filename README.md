@@ -102,8 +102,9 @@ npx tracernest-install-laravel
   - [4. Dedicated Standalone Port (Optional)](#4-dedicated-standalone-port-optional)
   - [5. Docker Container Deployment](#5-docker-container-deployment)
   - [6. MySQL Database & Connection Pool Integration](#6-mysql-database--connection-pool-integration)
-  - [7. Laravel 13 Telemetry & Observability Integration](#7-laravel-13-telemetry--observability-integration-no-extra-ports-required)
-  - [8. PHP & Laravel Production Deployment (Zero node_modules Architecture)](#8-php--laravel-production-deployment-zero-nodemodules-architecture)
+  - [7. PostgreSQL & TimescaleDB Integration](#7-postgresql--timescaledb-integration)
+  - [8. Laravel 13 Telemetry & Observability Integration](#8-laravel-13-telemetry--observability-integration-no-extra-ports-required)
+  - [9. PHP & Laravel Production Deployment (Zero node_modules Architecture)](#9-php--laravel-production-deployment-zero-nodemodules-architecture)
 - [Configuration Reference](#configuration-reference)
 - [Security & Privacy](#security--privacy)
   - [Production Security Checklist](#production-security-checklist)
@@ -266,11 +267,12 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 - **Dual-Tier Health Endpoint (SEC-05):** Minimal public `/api/health` probe for Kubernetes/load-balancer liveness checks; authenticated requests receive full diagnostics.
 - **System Memory Metrics:** Real-time visibility into heap used, heap total, RSS, and heap usage percentage.
 - **Runtime Metrics:** Uptime duration counter, Node.js runtime version, process ID (PID), OS platform, and CPU architecture.
-- **Database & Telemetry Health:** Storage connection state, dialect (`sqlite` / `mysql`), buffer utilization percentage, and throughput per second.
+- **Database & Telemetry Health:** Storage connection state, dialect (`sqlite` / `mysql` / `postgres`), buffer utilization percentage, and throughput per second.
 
 ### 4. Operations & Security
 - **Zero Runtime Dependencies:** Exactly `dependencies: {}`. Zero supply-chain attack surface and pristine `npm audit` reports.
-- **Encrypted SQL Storage:** Encrypted local SQLite storage (`node:sqlite`) with auto-synchronized encrypted SQL file mirroring, or external MySQL.
+- **Encrypted SQL Storage:** Encrypted local SQLite storage (`node:sqlite`) with auto-synchronized encrypted SQL file mirroring, MySQL, or PostgreSQL / TimescaleDB.
+- **Dashboard Light & Dark Themes:** Includes a newly introduced **Light Theme** in the web dashboard for comfortable viewing in bright environments, alongside the classic dark theme.
 - **Data Protection:** Built-in AES-256-GCM symmetric encryption for database files and Scrypt password hashing with unique salts.
 - **Hardened RBAC:** Three role tiers (`Admin`, `Developer`, `Viewer`) with granular permission controls.
 - **Reverse Proxy Hardening (SEC-10):** Direct TCP socket extraction by default, trusted right-to-left X-Forwarded-For traversal, and dual-keyed login throttling (IP + account).
@@ -646,7 +648,50 @@ const tracer = new TracerNestLogger({
 > - **Automatic SQLite Cleanup with Master Key Preservation**: Once migration to MySQL completes successfully, all SQLite files (`.sqlite`, `.sqlite-wal`, `.sqlite-shm`, `.sql`) are safely deleted to prevent outdated files from lingering in your project or container. **The persistent master key (`.master.key`) is strictly preserved** so your AES-256-GCM encryption tokens and secrets remain intact.
 > - **Continuous Schema Auto-Updates**: When new versions of TracerNest are installed, any newly added tables or columns (`ALTER TABLE ... ADD COLUMN ...`) are automatically applied upon startup with zero manual migration scripts or maintenance downtime.
 
-### 7. Laravel 13 Telemetry & Observability Integration (No Extra Ports Required)
+### 7. PostgreSQL & TimescaleDB Integration
+
+TracerNest supports **PostgreSQL** and **TimescaleDB** with zero runtime dependencies, using either its built-in native PostgreSQL wire-protocol v3 connection pool (`SCRAM-SHA-256`, `MD5`, TLS/SSL) or an externally supplied `pg.Pool` / `pg.Client`.
+
+#### Option A: Connection String (`postgres://` or `postgresql://`)
+
+```typescript
+import { TracerNestLogger } from 'tracernest-logger';
+
+const tracer = new TracerNestLogger({
+  dialect: 'postgres',
+  postgres: {
+    connectionString: process.env.DATABASE_URL, // postgres://user:pass@host:5432/tracernest?sslmode=require
+    max: 15 // Built-in connection pool size
+  },
+  tablePrefix: 'prod_telemetry_'
+});
+```
+
+#### Option B: TimescaleDB Hypertables, Partitioning & Retention Policies
+
+```typescript
+const tracer = new TracerNestLogger({
+  dialect: 'postgresql',
+  postgres: {
+    connectionString: process.env.TIMESCALE_URL,
+    timescaledb: {
+      enabled: true,
+      timeColumn: 'recorded_at', // Optional TIMESTAMPTZ column (default: 'timestamp' BIGINT)
+      chunkTimeInterval: '1 day',
+      retentionInterval: '30 days',
+      hypertables: ['logs', 'audit'],
+      createExtension: true
+    }
+  }
+});
+```
+
+> [!TIP]
+> **Automatic SQLite-to-PostgreSQL Migration & Graceful Fallback**:
+> - Switching from `dialect: 'sqlite'` to `dialect: 'postgres'` automatically migrates existing users, encrypted alerts, audit logs, and telemetry logs into PostgreSQL, cleans up `.sqlite`/`.sql` files, and preserves `.master.key`.
+> - If `timescaledb.enabled` is `true` on a standard PostgreSQL server without the TimescaleDB extension installed, TracerNest automatically falls back to standard PostgreSQL tables and indexes.
+
+### 8. Laravel 13 Telemetry & Observability Integration (No Extra Ports Required)
 
 TracerNest provides native, first-class telemetry observability and real-time flight recording for **Laravel 13** (as well as Laravel 12 and 11).
 
@@ -872,7 +917,7 @@ Navigate in your browser to: **`http://localhost:8000/tracernest`**
 
 ---
 
-### 8. PHP & Laravel Production Deployment (Zero node_modules Architecture)
+### 9. PHP & Laravel Production Deployment (Zero node_modules Architecture)
 
 A common operational question when deploying TracerNest with PHP and Laravel to production environments (Docker, Laravel Forge, Vapor, Ploi, AWS ECS/EKS, Apache, or Nginx) is:
 
@@ -992,9 +1037,13 @@ const tracer = new TracerNestLogger({
   disableSetupApi: false,           // Set true to disable POST /api/auth/setup in production
   encryptionKey: 'your-32-character-payload-encryption-key', // 32+ char AES-256-GCM key to encrypt HTTP request & response payloads
   masterKey: 'your-32-character-master-encryption-key',     // MANDATORY in containers: 32+ char master key (ensures key persists on recreation)
-  dialect: 'sqlite',                // 'sqlite' | 'mysql'
+  dialect: 'sqlite',                // 'sqlite' | 'mysql' | 'postgres' | 'postgresql'
   mysql: {                          // Optional MySQL configuration (when dialect is 'mysql')
     pool: dbPool                    // Existing mysql2 connection pool (or host, port, user, password, database)
+  },
+  postgres: {                       // Optional PostgreSQL & TimescaleDB configuration (when dialect is 'postgres')
+    connectionString: process.env.DATABASE_URL, // or host/port/user/password/database or external pg.Pool
+    timescaledb: { enabled: true, chunkTimeInterval: '1 day', retentionInterval: '30 days' }
   },
   tablePrefix: 'tracenest_',        // Persistent SQL table name prefix (default: 'tracenest_')
   trustProxy: false,                // Reverse proxy trust (false | true | string[] | CIDR)
@@ -1081,7 +1130,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`1.9.9`**
+Current Release: **`2.0.0`**
 
 ---
 

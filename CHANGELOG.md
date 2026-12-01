@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.0] - 2026-12-01
+
+### Added
+- **Zero-Dependency PostgreSQL & TimescaleDB Storage Adapter (`src/security/pg-client.ts`, `src/security/sql-store.ts`, `src/types.ts`):**
+  - Added native PostgreSQL Wire Protocol v3 client (`PgNativeConnection`) and lightweight connection pool (`PgPool`) using only Node.js built-ins (`node:net`, `node:tls`, `node:crypto`), supporting `SCRAM-SHA-256`, `MD5`, cleartext authentication, TLS/SSL negotiation (`SSLRequest`), and parameterized Extended Query execution.
+  - Added `resolvePostgresConfig` supporting `postgres://` and `postgresql://` connection strings (with `sslmode`, `ssl`, `application_name`, and `connect_timeout`), explicit connection/pool settings, and externally supplied `pg.Pool` / `pg.Client` instances.
+  - Added **TimescaleDB** hypertable management (`timescaledb` config): automatic extension detection, `create_hypertable` with configurable `timeColumn` (`timestamp` BIGINT or custom `TIMESTAMPTZ` column), `chunkTimeInterval`, `retentionInterval` (`add_retention_policy` including `set_integer_now_func` for BIGINT timestamps), and graceful fallback to standard PostgreSQL tables when TimescaleDB is not installed.
+  - Added automatic SQLite-to-PostgreSQL migration on startup (preserving `.master.key` and cleaning up temporary `.sqlite`/`.sql` files) and PostgreSQL/TimescaleDB DDL export comments.
+  - Added CLI support for `--dialect postgres|postgresql`, `--pg-url`, and `DATABASE_URL` / `PG_CONNECTION_STRING` in `tracernest-server` and `tracernest-reset-admin`.
+- **Dashboard Light Theme (`src/ui/dashboard-html.ts`):**
+  - Introduced a **Light Theme** in the TracerNest telemetry dashboard alongside the existing dark theme for improved readability in bright environments.
+- **PostgreSQL & TimescaleDB Test Suite (`src/tests/postgres.test.ts`) & Docs (`docs/configuration.md`, `docs/deployment.md`):**
+  - Added unit and integration tests covering connection string parsing, SCRAM-SHA-256 + Extended Query wire protocol, TimescaleDB hypertable/chunk/retention setup, SQLite-to-PostgreSQL migration, and fallback behavior.
+  - Added PostgreSQL & TimescaleDB configuration and migration documentation.
+
+---
+
 ## [1.9.9] - 2026-12-01
 
 ### Changed

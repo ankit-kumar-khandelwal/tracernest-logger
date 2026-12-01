@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import * as net from 'node:net';
-import { createHash, createHmac, pbkdf2Sync } from 'node:crypto';
+import * as tls from 'node:tls';
+import { execFileSync } from 'node:child_process';
+import { createHmac, pbkdf2Sync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { TracerNestLogger, PgPool, resolvePostgresConfig } from '../index';
 
 function buildBackendPacket(type: string, body: Buffer): Buffer {
@@ -102,8 +104,20 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   const password = 'super-secret-pg-password';
   const salt = Buffer.from('randomsalt123456', 'utf8');
   const iterations = 4096;
+  const certDir = `./test_pg_tls_${Date.now()}`;
+  mkdirSync(certDir, { recursive: true });
+  const keyFile = join(certDir, 'server.key');
+  const certFile = join(certDir, 'server.crt');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+    '-keyout', keyFile, '-out', certFile,
+    '-days', '1', '-subj', '/CN=127.0.0.1'
+  ], { stdio: 'ignore' });
 
-  const server = net.createServer((socket) => {
+  const server = tls.createServer({
+    key: readFileSync(keyFile),
+    cert: readFileSync(certFile)
+  }, (socket) => {
     let buf: Buffer = Buffer.alloc(0);
     let authenticated = false;
     let scramStep = 0;
@@ -205,9 +219,9 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const addr = server.address() as net.AddressInfo;
+  const addr = server.address() as { port: number };
 
-  const pool = new PgPool(`postgresql://pguser:${encodeURIComponent(password)}@127.0.0.1:${addr.port}/testdb`);
+  const pool = new PgPool(`postgresql://pguser:${encodeURIComponent(password)}@127.0.0.1:${addr.port}/testdb?sslmode=require`);
   try {
     const res = await pool.query('SELECT id, ts, ok, meta FROM logs WHERE id = $1', [42]);
     assert.strictEqual(res.rows.length, 1);
@@ -227,6 +241,7 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   } finally {
     await pool.end();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
   }
 });
 
