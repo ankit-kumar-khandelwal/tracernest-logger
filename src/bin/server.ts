@@ -43,7 +43,8 @@ Options:
   --host <host>           Host to bind (default: 0.0.0.0)
   --path <path>           Dashboard mount URL path (default: /tracernest)
   --folder, -d <folder>   Storage folder directory (default: ./.tracernest)
-  --dialect <dialect>     Database dialect: sqlite or mysql (default: sqlite)
+  --dialect <dialect>     Database dialect: sqlite, mysql, or postgres (default: sqlite)
+  --pg-url <url>          PostgreSQL connection string (postgres:// or postgresql://)
   --key <masterKey>       Persistent 32+ character master encryption key
   --title <title>         Dashboard title (default: TracerNest Telemetry)
   --prefix <prefix>       Database table prefix (default: tracenest_)
@@ -52,6 +53,7 @@ Options:
 Examples:
   npx tracernest-server
   npx tracernest-server --port 8001 --dialect mysql
+  npx tracernest-server --port 8001 --dialect postgres --pg-url postgres://user:pass@localhost:5432/tracernest
   npx tracernest-server --port 9000 --folder ./storage/tracernest
 `);
     process.exit(0);
@@ -61,7 +63,12 @@ Examples:
   const host = getArg('--host') || '0.0.0.0';
   const mountPath = getArg('--path') || '/tracernest';
   const folder = getArg('--folder') || getArg('--dir', '-d') || './.tracernest';
-  const dialect = (getArg('--dialect') as any) === 'mysql' ? 'mysql' : 'sqlite';
+  const rawDialect = (getArg('--dialect') || process.env.DB_DIALECT || 'sqlite').toLowerCase();
+  const dialect: 'sqlite' | 'mysql' | 'postgres' =
+    rawDialect === 'mysql' ? 'mysql' :
+    (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
+    'sqlite';
+  const pgUrl = getArg('--pg-url') || process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING;
   const masterKey = getArg('--key');
   const title = getArg('--title') || 'TracerNest Telemetry';
   const tablePrefix = getArg('--prefix') || 'tracenest_';
@@ -81,6 +88,7 @@ Examples:
     title,
     folder,
     dialect,
+    ...(pgUrl ? { postgres: { connectionString: pgUrl } } : {}),
     masterKey,
     tablePrefix,
     interceptStdout: false,

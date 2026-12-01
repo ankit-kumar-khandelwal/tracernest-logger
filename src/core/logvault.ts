@@ -58,7 +58,7 @@ export class TracerNestLogger {
     };
     this.config = effectiveConfig;
 
-    // 1. Initialize SQL Storage (SQLite + auto-synchronized encrypted SQL file, or MySQL)
+    // 1. Initialize SQL Storage (SQLite + auto-synchronized encrypted SQL file, MySQL, or PostgreSQL/TimescaleDB)
     const userEncryptionKey = effectiveConfig.encryptionKey || effectiveConfig.secret || effectiveConfig.masterKey;
     this.sqlStore = new SqlStore({
       dataDir,
@@ -70,6 +70,8 @@ export class TracerNestLogger {
       masterKey: userEncryptionKey,
       dialect: effectiveConfig.dialect,
       mysql: effectiveConfig.mysql,
+      postgres: effectiveConfig.postgres,
+      postgresql: effectiveConfig.postgresql,
       tablePrefix: effectiveConfig.tablePrefix
     });
 

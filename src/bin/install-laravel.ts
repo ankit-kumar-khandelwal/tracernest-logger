@@ -115,7 +115,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
       } else {
         kernelRes = '\x1b[90malready present in app/Http/Kernel.php\x1b[0m';
       }
-    } catch {}
+    } catch { }
   }
 
   // 2. Check Laravel 11/12/13 bootstrap/app.php
@@ -142,7 +142,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
       } else {
         kernelRes = '\x1b[90malready present in bootstrap/app.php\x1b[0m';
       }
-    } catch {}
+    } catch { }
   }
 
   console.log(`  • Kernel Registration: ${kernelRes}`);
@@ -159,7 +159,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
       } else {
         console.log(`  • Web Routes File    : \x1b[90malready mounted in routes/web.php\x1b[0m`);
       }
-    } catch {}
+    } catch { }
   }
 
   console.log('\n\x1b[32m✓ TracerNest integration successfully installed!\x1b[0m');

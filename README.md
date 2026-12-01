@@ -64,6 +64,8 @@ app.listen(3000, () => {
 
 **Automated Setup (Zero Manual Copying)**:
 
+**Automated Setup (Zero Manual Copying)**:
+
 ```bash
 # Method 1: Via Composer (Laravel Package Auto-Discovery)
 composer require tracernest/tracernest-logger

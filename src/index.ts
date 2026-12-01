@@ -25,6 +25,7 @@ export { extractClientIp, extractRealIp } from './security/client-ip';
 export { RBACManager } from './security/rbac';
 export { UserStore } from './security/user-store';
 export { SqlStore } from './security/sql-store';
+export { PgPool, PgNativeConnection, resolvePostgresConfig } from './security/pg-client';
 export { RateLimiter } from './security/rate-limiter';
 export { Sanitizer } from './security/sanitizer';
 export { AlertDispatcher } from './alerts/alert-dispatcher';

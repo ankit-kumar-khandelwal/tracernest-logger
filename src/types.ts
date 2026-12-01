@@ -176,7 +176,7 @@ export interface AlertIntegrationRecord {
   settings: EmailSettings | TeamsSettings;
 }
 
-export type DatabaseDialect = 'sqlite' | 'mysql';
+export type DatabaseDialect = 'sqlite' | 'mysql' | 'postgres' | 'postgresql';
 
 export interface MySqlConfig {
   host?: string;
@@ -188,6 +188,56 @@ export interface MySqlConfig {
   /** Existing mysql2 pool or connection instance from the host application */
   client?: any;
   pool?: any;
+}
+
+export interface TimescaleDbConfig {
+  /** Enable TimescaleDB hypertable creation and management (default: false; or true when timescaledb object is provided) */
+  enabled?: boolean;
+  /** Time-partitioning column name (default: 'timestamp'). Supports 'timestamp' (BIGINT epoch ms) or a custom TIMESTAMPTZ column (e.g. 'created_at') */
+  timeColumn?: string;
+  /** Chunk time interval for hypertables (e.g. '7 days', '1 day', '24 hours', or milliseconds for BIGINT columns) */
+  chunkTimeInterval?: string | number;
+  /** Automatic data retention policy interval (e.g. '30 days', '90 days', or milliseconds for BIGINT columns) */
+  retentionInterval?: string | number;
+  /** Telemetry tables to convert to hypertables (default: ['logs']) */
+  hypertables?: Array<'logs' | 'audit'>;
+  /** Automatically attempt CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE (default: false) */
+  createExtension?: boolean;
+  /** Migrate existing rows when converting an existing table to a hypertable (default: true) */
+  migrateData?: boolean;
+  /** When true, throw/log error instead of falling back to standard PostgreSQL if TimescaleDB is unavailable (default: false) */
+  strict?: boolean;
+}
+
+export interface PostgresConfig {
+  /** PostgreSQL connection string (postgres://... or postgresql://...) */
+  connectionString?: string;
+  /** Alias for connectionString */
+  url?: string;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  ssl?: boolean | Record<string, any>;
+  /** Existing pg.Pool or compatible pool instance from the host application */
+  pool?: any;
+  /** Existing pg.Client or compatible client instance from the host application */
+  client?: any;
+  /** Maximum number of connections in the built-in zero-dependency pool (default: 10) */
+  max?: number;
+  /** Alias for max */
+  poolSize?: number;
+  /** Minimum number of connections in pool (default: 0) */
+  min?: number;
+  /** Idle connection timeout in ms (default: 30000) */
+  idleTimeoutMillis?: number;
+  /** Connection acquisition timeout in ms (default: 10000) */
+  connectionTimeoutMillis?: number;
+  /** Application name sent in PostgreSQL startup packet (default: 'tracernest-logger') */
+  applicationName?: string;
+  /** Optional TimescaleDB hypertable, chunk interval, and retention policy configuration */
+  timescaledb?: boolean | TimescaleDbConfig;
 }
 
 export type RouteFilterRule =
@@ -237,7 +287,7 @@ export interface TracerNestLoggerConfig {
 
   /**
    * Database dialect to use for persistent storage.
-   * Options: 'sqlite' | 'mysql'
+   * Options: 'sqlite' | 'mysql' | 'postgres' | 'postgresql'
    * Default: 'sqlite'
    */
   dialect?: DatabaseDialect;
@@ -247,6 +297,18 @@ export interface TracerNestLoggerConfig {
    * Can accept host/port/user/password/database or an existing mysql2 client/pool from your host application.
    */
   mysql?: MySqlConfig;
+
+  /**
+   * PostgreSQL & TimescaleDB configuration when dialect is 'postgres' or 'postgresql'.
+   * Accepts a connection string ('postgres://...' / 'postgresql://...'), connection settings,
+   * an existing pg.Pool / pg.Client, and optional TimescaleDB hypertable settings.
+   */
+  postgres?: string | PostgresConfig;
+
+  /**
+   * Alias for `postgres` configuration.
+   */
+  postgresql?: string | PostgresConfig;
 
   /**
    * Prefix for persistent database table names.
@@ -518,7 +580,7 @@ export interface ServerHealthInfo {
   };
   database?: {
     status: 'connected' | 'error';
-    dialect: 'sqlite' | 'mysql';
+    dialect: DatabaseDialect;
     hasUsers: boolean;
   };
   logs?: {
