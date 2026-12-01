@@ -1,5 +1,4 @@
-import { IncomingMessage, ServerResponse } from 'node:http';
-import { URL } from 'node:url';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { LogVaultConfig, Permission, UserProfile, ServerHealthInfo, ExcludedRouteRule, LogEntry, LogLevel } from '../types';
 import { CryptoSecurity } from '../security/crypto';
@@ -81,7 +80,7 @@ export class HttpHandler {
   /**
    * Return candidate base path prefixes to match against.
    * Enables seamless support for Nginx reverse proxies with rewrite rules
-   * (e.g. location /api/ { proxy_pass http://localhost:3000/; }), subpath mounting,
+   * (e.g. location /api/ proxy_pass rewrites), subpath mounting,
    * and both 'tracernest' and 'tracenest' spellings.
    */
   public getCandidateBasePaths(): string[] {
@@ -149,12 +148,28 @@ export class HttpHandler {
     };
   }
 
+  private parseRequestTarget(target: string): { pathname: string; searchParams: URLSearchParams } {
+    const cleanTarget = (target || '/').split('#')[0];
+    const qIdx = cleanTarget.indexOf('?');
+    const rawPath = qIdx === -1 ? cleanTarget : cleanTarget.slice(0, qIdx);
+    const query = qIdx === -1 ? '' : cleanTarget.slice(qIdx + 1);
+
+    let pathname = rawPath || '/';
+    const schemeIdx = pathname.indexOf('://');
+    if (schemeIdx > 0) {
+      const slashAfterHost = pathname.indexOf('/', schemeIdx + 3);
+      pathname = slashAfterHost === -1 ? '/' : pathname.slice(slashAfterHost);
+    }
+    if (!pathname.startsWith('/')) {
+      pathname = '/' + pathname;
+    }
+    return { pathname, searchParams: new URLSearchParams(query) };
+  }
+
   public async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const expressBaseUrl = (req as any).baseUrl || '';
     const originalUrl = (req as any).originalUrl || req.url || '/';
     const rawUrl = req.url || '/';
-    const rawHost = (req.headers.host || 'localhost').split(',')[0].trim();
-    const host = rawHost || 'localhost';
 
     let subPath = '';
     const candidates = this.getCandidateBasePaths();
@@ -162,30 +177,15 @@ export class HttpHandler {
 
     for (const bp of candidates) {
       if (expressBaseUrl === bp || expressBaseUrl.endsWith(bp)) {
-        try {
-          const parsed = new URL(rawUrl, `http://${host}`);
-          subPath = parsed.pathname;
-        } catch {
-          subPath = rawUrl.split('?')[0];
-        }
+        subPath = this.parseRequestTarget(rawUrl).pathname;
         matchedPrefix = bp;
         break;
       } else if (rawUrl === bp || rawUrl.startsWith(bp + '/') || rawUrl.startsWith(bp + '?')) {
-        try {
-          const parsed = new URL(rawUrl, `http://${host}`);
-          subPath = parsed.pathname.slice(bp.length);
-        } catch {
-          subPath = rawUrl.split('?')[0].slice(bp.length);
-        }
+        subPath = this.parseRequestTarget(rawUrl).pathname.slice(bp.length);
         matchedPrefix = bp;
         break;
       } else if (originalUrl === bp || originalUrl.startsWith(bp + '/') || originalUrl.startsWith(bp + '?')) {
-        try {
-          const parsed = new URL(originalUrl, `http://${host}`);
-          subPath = parsed.pathname.slice(bp.length);
-        } catch {
-          subPath = originalUrl.split('?')[0].slice(bp.length);
-        }
+        subPath = this.parseRequestTarget(originalUrl).pathname.slice(bp.length);
         matchedPrefix = bp;
         break;
       }
@@ -207,12 +207,7 @@ export class HttpHandler {
       subPath = '/' + (subPath || '');
     }
 
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(rawUrl, `http://${host}`);
-    } catch {
-      parsedUrl = new URL('/', 'http://localhost');
-    }
+    const parsedUrl = this.parseRequestTarget(rawUrl);
     const method = (req.method || 'GET').toUpperCase();
 
     this.setSecurityHeaders(res);
@@ -1131,7 +1126,7 @@ export class HttpHandler {
     return data.userId;
   }
 
-  private authenticateRequest(req: IncomingMessage, url: URL): UserProfile | null {
+  private authenticateRequest(req: IncomingMessage, _url?: { pathname: string; searchParams: URLSearchParams }): UserProfile | null {
     let token: string | null = null;
 
     // 1. Authorization header: "Bearer <token>"
@@ -1213,8 +1208,8 @@ export class HttpHandler {
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self' 'unsafe-inline'; " +
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-      "font-src 'self' data: https://fonts.gstatic.com; " +
+      "style-src 'self' 'unsafe-inline'; " +
+      "font-src 'self' data:; " +
       "img-src 'self' data:; " +
       "connect-src 'self'; " +
       "object-src 'none'; " +

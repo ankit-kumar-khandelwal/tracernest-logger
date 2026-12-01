@@ -1,4 +1,4 @@
-import { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { LogEntry, LogLevel, HttpLogMetadata, RouteFilterRule, ExcludedRouteRule, TrustProxyOption } from '../types';
 import { Sanitizer } from '../security/sanitizer';

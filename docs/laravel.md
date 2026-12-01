@@ -87,8 +87,12 @@ If installed via Composer, routes are loaded automatically by `TracerNestService
 ```php
 use Illuminate\Support\Facades\Route;
 
-// Mount TracerNest Dashboard directly on your existing Laravel port
-require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
+// Mount TracerNest Dashboard directly on your existing Laravel port (works with or without node_modules)
+if (file_exists(base_path('routes/tracernest.php'))) {
+    require base_path('routes/tracernest.php');
+} elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {
+    require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
+}
 ```
 
 #### B. Middleware Registration in `bootstrap/app.php`
@@ -343,6 +347,59 @@ Now, every log entry written via `Log::error('Order checkout failed', ['order_id
 
 ## 🚀 Production Deployment & Scaling
 
+### Zero node_modules Architecture in Production
+A frequent requirement in production PHP environments (Docker, Laravel Forge, AWS, Kubernetes, Apache, or Nginx) is eliminating Node.js or `node_modules` from the production deployment artifact.
+
+> **Does TracerNest require `node_modules` on the production PHP server?**  
+> **NO.** In production PHP deployments, **`node_modules` is NEVER required, NEVER accessed by web clients, and does NOT need to be deployed.**
+
+#### How It Works:
+1. **Self-Contained Standalone PHP Code**: When installed via `npx tracernest-install-laravel` or Composer, all required components are scaffolded directly into your application codebase:
+   - `config/tracernest.php` &mdash; Application configuration
+   - `app/Http/Controllers/TracerNestController.php` &mdash; Telemetry & Auth controller
+   - `app/Http/Controllers/dashboard.html` &mdash; Single-file zero-dependency SPA dashboard asset
+   - `app/Http/Middleware/TracerNestMiddleware.php` &mdash; Non-blocking telemetry capture
+   - `app/Logging/TracerNestMonologHandler.php` &mdash; Laravel Monolog 3 logger
+   - `routes/tracernest.php` &mdash; Complete operations route definitions
+2. **Web Server Security Boundary**: Standard Nginx and Apache configurations point the document root strictly to `public/` and intentionally block access to parent directories and `node_modules/`. TracerNest does **not** rely on Nginx serving static files from disk; it renders the dashboard directly via `TracerNestController@dashboard` through Laravel's standard index pipeline (`index.php?$query_string`).
+3. **Automated Standalone Routes Mount**: In your `routes/web.php`, TracerNest mounts with native fallback:
+   ```php
+   // TracerNest Operations Dashboard & Telemetry Routes
+   if (file_exists(base_path('routes/tracernest.php'))) {
+       require base_path('routes/tracernest.php');
+   } elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {
+       require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
+   }
+   ```
+   Because `routes/tracernest.php` exists directly inside your project's `routes/` directory, Laravel loads it natively without touching `node_modules`.
+
+### Production Deployment Workflow (Forge / Vapor / Docker / CI/CD)
+
+1. **Commit Scaffolded Files to Git**:
+   ```bash
+   git add config/tracernest.php app/Http/Controllers/TracerNestController.php \
+           app/Http/Controllers/dashboard.html app/Http/Middleware/TracerNestMiddleware.php \
+           app/Logging/TracerNestMonologHandler.php routes/tracernest.php routes/web.php
+   git commit -m "feat(telemetry): add TracerNest standalone telemetry flight recorder"
+   ```
+2. **Docker Multi-Stage Build Best Practice**:
+   In your `Dockerfile` or `.dockerignore`, completely exclude `node_modules`:
+   ```dockerfile
+   # .dockerignore
+   node_modules/
+   ```
+   Your production PHP container only needs PHP 8.2+ with `pdo`, `openssl`, and `json` extensions.
+3. **CI/CD Deployment Script (Laravel Forge / GitHub Actions / Deployer)**:
+   ```bash
+   cd /home/forge/app.example.com
+   git pull origin main
+   composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+   php artisan config:cache
+   php artisan route:cache
+   php artisan view:cache
+   sudo -S service php8.2-fpm reload
+   ```
+
 ### Laravel Octane (FrankenPHP / RoadRunner / Swoole)
 TracerNest is fully compatible with **Laravel Octane**. Because `TracerNestMiddleware` measures durations per request using `microtime(true)` and commits directly to the active database connection, it runs non-blockingly without state leakage between Octane worker loops.
 
@@ -360,7 +417,11 @@ For high-traffic production workloads ($> 1,000$ requests/sec):
    You can wrap the routes in `routes/web.php` with an authentication or role-check middleware if desired:
    ```php
    Route::middleware(['web', 'auth', 'can:access-telemetry'])->group(function () {
-       require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
+       if (file_exists(base_path('routes/tracernest.php'))) {
+           require base_path('routes/tracernest.php');
+       } elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {
+           require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
+       }
    });
    ```
 2. **Reverse Proxy & Load Balancers:**

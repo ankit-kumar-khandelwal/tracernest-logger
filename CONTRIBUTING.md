@@ -21,7 +21,7 @@ By contributing to this repository, you agree to abide by our [Code of Conduct](
 
 ### Prerequisites
 
-- **Node.js**: Version `18.0.0` or higher (Node 20+ LTS or 22+ recommended).
+- **Node.js**: Version `22.5.0` or higher (Node 22 LTS or Node 24 recommended for native `node:sqlite`).
 - **npm**: Version `9.0.0` or higher.
 - **Git**
 

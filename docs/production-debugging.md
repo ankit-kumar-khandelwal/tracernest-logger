@@ -100,7 +100,8 @@ Once the exact request payload is extracted from TracerNest:
 - **Client IP Association:** Associating requests and errors originating from the same client IP.
 - **Full Payload Capture:** Request bodies, response bodies, and sanitized headers.
 - **Log Source Tagging:** Distinguishing `'http'`, `'stdout'`, `'stderr'`, and `'api'` log entries.
+- **Request Tracking IDs & Header Indexing:** Assigns a unique tracking ID to every captured HTTP request/log entry, and extracts and indexes incoming `X-Request-Id` and `traceparent` headers into queryable metadata for cross-service inspection.
 
 ### Planned Enhancements (Roadmap):
-- **Request Correlation IDs (`X-Request-Id`):** Automatically injecting and propagating request IDs through Node.js `AsyncLocalStorage` to associate all `console.log` statements within an HTTP execution context directly with the parent request entry.
+- **Automated Distributed Context Propagation:** Automated propagation through Node.js `AsyncLocalStorage` to associate all `console.log` statements within an asynchronous HTTP execution context directly with the parent request entry, and automated W3C `traceparent` downstream propagation (v2.0.0 roadmap).
 

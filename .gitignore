@@ -12,7 +12,11 @@ tracernest-data/
 # Dependencies & Build Artefacts
 node_modules/
 dist/
+release/
+.npm-cache/
 *.tgz
+*.zip
+*.tar.gz
 *.log
 .DS_Store
 Thumbs.db
