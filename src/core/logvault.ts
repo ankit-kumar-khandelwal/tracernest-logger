@@ -1,4 +1,5 @@
-import { createServer, Server, IncomingMessage, ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
+import type { Server, IncomingMessage, ServerResponse } from 'node:http';
 import { TracerNestLoggerConfig, TraceNestConfig, LogVaultConfig, LogLevel, ExcludedRouteRule } from '../types';
 import { DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACENEST_LOGO, DEFAULT_APP_TITLE, DEFAULT_BASE_PATH, DEFAULT_DATA_DIR, DEFAULT_SQL_PATH, DEFAULT_SQLITE_PATH, DEFAULT_TABLE_PREFIX } from '../constants';
 import { CryptoSecurity } from '../security/crypto';

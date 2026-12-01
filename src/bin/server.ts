@@ -109,8 +109,8 @@ Examples:
 
   server.listen(port, host, () => {
     const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host;
-    console.log(`\n  Dashboard URL : http://${displayHost}:${port}${mountPath}`);
-    console.log(`  Ingest API    : http://${displayHost}:${port}${mountPath}/api/logs/ingest`);
+    console.log(`\n  Dashboard Route : ${displayHost}:${port}${mountPath}`);
+    console.log(`  Ingest Endpoint : ${displayHost}:${port}${mountPath}/api/logs/ingest`);
     console.log(`  Storage Mode  : ${dialect.toUpperCase()} (${folder})`);
     console.log(`  Security      : AES-256-GCM AEAD encryption active\n`);
     console.log('Ready to receive telemetry. Press Ctrl+C to terminate.');

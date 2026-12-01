@@ -1,4 +1,4 @@
-import { Server } from 'node:http';
+import type { Server } from 'node:http';
 import { GracefulShutdownOptions } from '../types';
 import type { TracerNestLogger, TraceNest, LogVault } from './logvault';
 

@@ -473,7 +473,7 @@ export interface TracerNestLoggerConfig {
 
   /**
    * Custom Content-Security-Policy (CSP) header string, or false to disable built-in CSP headers.
-   * Default: Permits dashboard assets and Google Fonts typography ('https://fonts.googleapis.com' and 'https://fonts.gstatic.com').
+   * Default: Strict self-hosted air-gapped policy permitting local dashboard styles, fonts, images, and same-origin requests.
    */
   csp?: string | boolean;
 

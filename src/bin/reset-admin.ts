@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { SqlStore } from '../security/sql-store';
 import { UserStore } from '../security/user-store';
 

@@ -878,11 +878,11 @@ test('Integration: TracerNest-Logger Naming, Default Logo and Image Branding, an
   }
 });
 
-test('Integration: Content Security Policy (CSP) & Google Fonts Support', async () => {
+test('Integration: Content Security Policy (CSP) & Air-Gapped Self-Hosted Assets', async () => {
   const testSqlite = './csp_test.sqlite';
   const testSql = './csp_test.sql';
 
-  // 1. Test default CSP allows Google Fonts & local assets
+  // 1. Test default CSP enforces strict self-hosted policy without external CDN dependencies
   const appDefault = new TracerNestLogger({
     path: '/tracernest-logger',
     sqliteFilePath: testSqlite,
@@ -896,13 +896,15 @@ test('Integration: Content Security Policy (CSP) & Google Fonts Support', async 
 
     const csp = respDefault.headers['content-security-policy'];
     assert.ok(csp, 'CSP header should be present by default');
-    assert.ok(csp.includes("https://fonts.googleapis.com"), 'CSP must allow style-src from https://fonts.googleapis.com');
-    assert.ok(csp.includes("https://fonts.gstatic.com"), 'CSP must allow font-src from https://fonts.gstatic.com');
+    assert.ok(csp.includes("style-src 'self' 'unsafe-inline'"), 'CSP must allow self-hosted inline styles');
+    assert.ok(csp.includes("font-src 'self' data:"), 'CSP must restrict fonts to self/data');
+    assert.ok(!csp.includes('fonts.googleapis.com') && !csp.includes('fonts.gstatic.com'), 'CSP must not embed external CDN font URLs');
     assert.ok(csp.includes("img-src 'self' data:"), 'CSP must allow img-src data: for vector icons');
 
-    // Verify HTML has paired <style> and </style> tags
+    // Verify HTML has paired <style> and </style> tags and no external CDN font links
     assert.ok(respDefault.body.includes('<style>\n    :root {'), 'HTML must have opening <style> tag before :root');
     assert.ok(respDefault.body.includes('</style>\n</head>'), 'HTML must have closing </style> tag');
+    assert.ok(!respDefault.body.includes('fonts.googleapis.com'), 'HTML must not contain external Google Fonts URLs');
   } finally {
     appDefault.stop();
     if (existsSync(testSqlite)) unlinkSync(testSqlite);
@@ -3306,6 +3308,18 @@ test('Supply Chain Security: Dashboard HTML Zero Long Strings Check', async () =
       `integrations/laravel/dashboard.html line ${i + 1} exceeds 300 characters (${line.length} chars). Must wrap to prevent Socket.dev longStrings alert.`
     );
   }
+});
+
+test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Runtime JS', async () => {
+  const handlerDist = readFileSync(join(__dirname, '../middleware/handler.js'), 'utf8');
+  const dashDist = readFileSync(join(__dirname, '../ui/dashboard-html.js'), 'utf8');
+  const resetDist = readFileSync(join(__dirname, '../bin/reset-admin.js'), 'utf8');
+
+  assert.ok(!handlerDist.includes('fonts.googleapis.com'), 'handler.js must not reference external Google Fonts CDN');
+  assert.ok(!handlerDist.includes('fonts.gstatic.com'), 'handler.js must not reference external Google Fonts static CDN');
+  assert.ok(!handlerDist.includes('http://localhost'), 'handler.js must not contain fake http://localhost URL parsing base');
+  assert.ok(!dashDist.includes('fonts.googleapis.com'), 'dashboard-html.js must not embed external CDN font links');
+  assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
 });
 
 

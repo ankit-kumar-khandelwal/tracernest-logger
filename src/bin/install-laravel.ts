@@ -163,8 +163,8 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   }
 
   console.log('\n\x1b[32m✓ TracerNest integration successfully installed!\x1b[0m');
-  console.log('  Start your Laravel server (\x1b[36mphp artisan serve\x1b[0m) and navigate to:');
-  console.log('  \x1b[33mhttp://localhost:8000/tracernest\x1b[0m\n');
+  console.log('  Start your Laravel server (\x1b[36mphp artisan serve\x1b[0m) and open:');
+  console.log('  \x1b[33mlocalhost:8000/tracernest\x1b[0m\n');
 }
 
 if (require.main === module) {

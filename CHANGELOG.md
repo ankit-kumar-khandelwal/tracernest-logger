@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.9.9] - 2026-12-01
+
+### Changed
+- **Socket.dev Supply-Chain Alignment (`socket.yml` & Runtime Imports):**
+  - Cleaned `socket.yml` to use strictly valid Socket Schema Version 2 `issueRules` (`networkAccess`, `filesystemAccess`, `urlStrings`, `envVars`, `longStrings`, `highEntropyStrings`, `hasMinifiedFiles`, `obfuscatedCode`) with architectural capability disclosures.
+  - Converted type-only `node:http` imports in `src/middleware/handler.ts`, `src/middleware/http-logger.ts`, `src/security/client-ip.ts`, `src/core/stream-manager.ts`, `src/core/graceful-shutdown.ts`, and `src/core/logvault.ts` to `import type`.
+
+### Fixed
+- **External CDN & URL Strings Hardening (`urlStrings`):**
+  - Removed external Google Fonts CDN `<link>` tags (`fonts.googleapis.com` / `fonts.gstatic.com`) from `src/ui/dashboard-html.ts` and `integrations/laravel/dashboard.html`, and tightened the default `Content-Security-Policy` in `src/middleware/handler.ts` to `'self'` for offline/air-gapped deployments.
+  - Replaced `new URL(..., 'http://localhost')` and ``new URL(..., `http://${host}`)`` parsing in `src/middleware/handler.ts` with a direct zero-URL `parseRequestTarget` parser.
+  - Removed literal `http://` prefixes from CLI display hints in `src/bin/server.ts` and `src/bin/install-laravel.ts`.
+- **Unused Filesystem Import (`reset-admin`):** Removed unused `existsSync` (`node:fs`) import from `src/bin/reset-admin.ts`.
+- **Supply-Chain Verification Tests (`src/tests/integration.test.ts`):** Updated the CSP test for air-gapped `'self'` policy and added assertions verifying zero external CDN URLs, zero fake `http://localhost` parsing bases, and zero unused `node:fs` imports in runtime JavaScript.
+
+---
+
+## [1.9.8] - 2026-12-01
+
+### Added
+- **Automated SourceForge Release Packaging (`scripts/build-release.js`):** Added `npm run build:release` / `npm run package:sourceforge` to automate clean production release packaging without runtime test artifacts.
+
+### Changed
+- **Socket.dev Supply-Chain Disclosures & Policy Coverage (`socket.yml`):**
+  - Expanded architectural capability disclosures in `socket.yml` to document `node:fs`, `node:tls`, `fetch`, `node:http`, and spec-required `urlStrings`.
+
+### Fixed
+- **Unnecessary Webhook Placeholder URL (`URL Strings` Alert):** Replaced the literal `https://outlook.office.com/webhook/...` input placeholder in `src/ui/dashboard-html.ts` and `integrations/laravel/dashboard.html` with a non-URL prompt (`Enter Microsoft Teams Incoming Webhook URL (HTTPS)`) with zero functional or UI impact.
+
+---
+
 ## [1.9.7] - 2026-11-30
 
 ### Added
