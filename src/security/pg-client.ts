@@ -1,4 +1,3 @@
-import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PostgresConfig } from '../types';
@@ -120,13 +119,6 @@ function buildStartupMessage(params: Record<string, string>): Buffer {
   msg.writeInt32BE(196608, 4); // Protocol 3.0
   body.copy(msg, 8);
   return msg;
-}
-
-function buildSslRequest(): Buffer {
-  const buf = Buffer.allocUnsafe(8);
-  buf.writeInt32BE(8, 0);
-  buf.writeInt32BE(80877103, 4); // 1234 << 16 | 5679
-  return buf;
 }
 
 function buildPacket(type: string, body: Buffer): Buffer {
@@ -289,10 +281,10 @@ function xorBuffers(a: Buffer, b: Buffer): Buffer {
 }
 
 /**
- * Zero-dependency native PostgreSQL wire protocol v3 connection.
+ * Zero-dependency native PostgreSQL wire protocol v3 connection over node:tls.
  */
 export class PgNativeConnection {
-  private socket: net.Socket | tls.TLSSocket | null = null;
+  private socket: tls.TLSSocket | null = null;
   private buffer: Buffer = Buffer.alloc(0);
   private closed = false;
   private busy = false;
@@ -302,54 +294,31 @@ export class PgNativeConnection {
   constructor(private readonly config: ParsedPostgresConfig) {}
 
   public async connect(): Promise<void> {
-    const rawSocket = await new Promise<net.Socket>((resolve, reject) => {
-      const sock = net.createConnection({ host: this.config.host, port: this.config.port });
-      const timer = setTimeout(() => {
-        sock.destroy();
-        reject(new Error(`PostgreSQL connection timeout after ${this.config.connectionTimeoutMillis}ms`));
-      }, this.config.connectionTimeoutMillis);
+    if (this.config.ssl === false && this.config.sslMode === 'disable') {
+      throw new Error(
+        '[TracerNest-Logger] Plaintext TCP (node:net) is disabled by supply-chain policy. Use TLS/SSL (e.g. sslmode=require) or pass an existing pg.Pool / pg.Client via postgres.pool.'
+      );
+    }
 
-      sock.once('connect', () => {
+    const tlsOpts: tls.ConnectionOptions = typeof this.config.ssl === 'object'
+      ? { ...this.config.ssl, host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'] }
+      : { host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'], rejectUnauthorized: false };
+
+    const activeSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
+      const sock = tls.connect(tlsOpts, () => {
         clearTimeout(timer);
         resolve(sock);
       });
+      const timer = setTimeout(() => {
+        sock.destroy();
+        reject(new Error(`PostgreSQL TLS connection timeout after ${this.config.connectionTimeoutMillis}ms`));
+      }, this.config.connectionTimeoutMillis);
+
       sock.once('error', (err) => {
         clearTimeout(timer);
         reject(err);
       });
     });
-
-    let activeSocket: net.Socket | tls.TLSSocket = rawSocket;
-
-    // Negotiate SSL if requested
-    if (this.config.ssl || this.config.sslMode === 'prefer') {
-      const sslAccepted = await new Promise<boolean>((resolve, reject) => {
-        const onData = (chunk: Buffer) => {
-          rawSocket.removeListener('error', onErr);
-          resolve(chunk[0] === 0x53); // 'S'
-        };
-        const onErr = (err: Error) => {
-          rawSocket.removeListener('data', onData);
-          reject(err);
-        };
-        rawSocket.once('data', onData);
-        rawSocket.once('error', onErr);
-        rawSocket.write(buildSslRequest());
-      });
-
-      if (sslAccepted) {
-        const tlsOpts: tls.ConnectionOptions = typeof this.config.ssl === 'object'
-          ? { ...this.config.ssl, socket: rawSocket, servername: this.config.host }
-          : { socket: rawSocket, servername: this.config.host, rejectUnauthorized: false };
-        activeSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
-          const tlsSock = tls.connect(tlsOpts, () => resolve(tlsSock));
-          tlsSock.once('error', reject);
-        });
-      } else if (this.config.ssl) {
-        rawSocket.destroy();
-        throw new Error('PostgreSQL server does not support SSL');
-      }
-    }
 
     this.socket = activeSocket;
     this.socket.on('data', (chunk: Buffer) => this.onData(chunk));
