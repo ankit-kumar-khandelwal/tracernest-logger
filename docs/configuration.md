@@ -28,6 +28,8 @@ const tracer = new TracerNestLogger(config);
 | **`sqlFilePath`** | `string` | `'./.tracernest/tracernest-logger.sql'` | Target file path for the auto-synchronized encrypted SQL mirror. |
 | **`sqliteFilePath`** | `string` | `'./.tracernest/tracernest-logger.sqlite'` | Path to the active SQLite database file. |
 | **`masterKey`** / **`secret`** | `string` | Auto-generated | 32+ character passphrase used for AES-256-GCM database encryption and HMAC tokens. |
+| **`encryptionKey`** | `string` | `undefined` | 32+ character passphrase used for AES-256-GCM encryption of all captured HTTP request & response payloads. Defaults to `masterKey`/`secret` if set. |
+| **`encryptPayloads`** | `boolean` | `true` if key present | Explicit flag to enable or disable HTTP request and response payload encryption. |
 | **`bufferSize`** | `number` | `5000` | In-memory circular ring buffer capacity. Maximum recommended: `100000`. |
 | **`dialect`** | `'sqlite' \| 'mysql'` | `'sqlite'` | Storage engine dialect. Defaults to embedded zero-config SQLite. |
 | **`mysql`** | `MySQLConnectionConfig` | `undefined` | Configuration options when using MySQL storage. |
@@ -124,7 +126,35 @@ const tracer = new TracerNestLogger({
 
 ### 4. MySQL Storage Configuration
 
-By default, TracerNest uses zero-config SQLite. To centralize logs into an external MySQL database:
+By default, TracerNest uses zero-config SQLite. For clustered containers, Kubernetes, or multi-instance deployments, point TracerNest to an external MySQL database.
+
+#### Option A: Existing `mysql2` Pool (Recommended)
+Reuse your application's existing connection pool without creating extra connections or installing extra dependencies:
+
+```typescript
+import mysql from 'mysql2/promise'; // or 'mysql2'
+import { TracerNestLogger } from 'tracernest-logger';
+
+const pool = mysql.createPool({
+  host: process.env.DB_HOST || '127.0.0.1',
+  port: 3306,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  waitForConnections: true,
+  connectionLimit: 10
+});
+
+const tracer = new TracerNestLogger({
+  dialect: 'mysql',
+  tablePrefix: 'prod_telemetry_',
+  mysql: {
+    pool: pool // Pass your existing mysql2 pool
+  }
+});
+```
+
+#### Option B: Standalone Credentials
 
 ```typescript
 const tracer = new TracerNestLogger({

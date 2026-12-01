@@ -63,8 +63,22 @@ TracerNest defends against this at the network socket layer:
 ## 5. Storage Security & Encryption
 
 - **Encrypted SQL Mirrors:** When running SQLite, TracerNest maintains an auto-synchronized `.sql` file encrypted with AES-256-GCM.
-- **User-Defined Master Keys (SEC-08):** Teams can supply their own master encryption key (`masterKey` / `secret` or via `TRACERNEST_MASTER_KEY` environment variable). The key is never written to the encrypted database tables.
+- **User-Defined Master Keys (SEC-08):** Teams can supply their own master encryption key via constructor options (`masterKey` / `secret`). The key is never written to the encrypted database tables.
 - **CLI Recovery Utility:** If an administrator forgets their credentials, the embedded CLI tool (`npx tracernest-reset-admin`) allows resetting the root password directly from the host terminal.
+
+---
+
+## 6. End-to-End HTTP Request & Response Payload Encryption (AES-256-GCM)
+
+In environments handling healthcare, financial, or confidential user data, retaining raw HTTP payloads in plaintext poses significant risk in core dumps, unauthenticated memory reads, or file audits.
+
+TracerNest provides automated, hardware-accelerated **AES-256-GCM symmetric payload encryption**:
+
+- **Hardware Acceleration:** Uses Node.js native `crypto.createCipheriv` and `crypto.createDecipheriv` with AES-256-GCM, utilizing CPU AES-NI instructions with near-zero latency impact (< 0.1ms overhead).
+- **Initialization Parameter Integration:** Providing an `encryptionKey` (or reusing `masterKey` / `secret`) automatically activates payload encryption for all intercepted HTTP requests and responses.
+- **Protected Telemetry Lifecycle:** Captured request and response bodies are immediately transformed into secure ciphertext envelopes (`{ __encrypted: true, algorithm: 'aes-256-gcm', ciphertext, iv, authTag, salt }`). Raw plaintext bodies are never stored in the circular ring buffer, never written to disk unencrypted, and never broadcast in plain text over Server-Sent Events (SSE).
+- **On-Demand Operator Decryption:** Authorized operators viewing the dashboard (`logs:read` permission) can inspect request metadata normally and click **[🔓 Decrypt]** on individual cards or modals to decrypt payloads on-demand via `POST /api/logs/decrypt` or request decrypted logs via `?decrypt=true`.
+- **Authenticated Integrity & Tamper Detection:** AES-256-GCM generates a 128-bit authentication tag for every payload. Any tampering or corrupted ciphertext is rejected immediately with HTTP 400.
 
 ---
 

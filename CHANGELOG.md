@@ -7,14 +7,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.7.3] - 2026-11-18
+## [1.9.4] - 2026-11-27
 
-### Maintenance & Release
+### Fixed & Enhanced (Laravel 13 & Operations Dashboard)
+- **LogStream Live Sync Handshake & Self-Healing Reconnect:** Fixed LogStream remaining in "Disconnected" status in Laravel. `TracerNestController::streamLogs()` now immediately dispatches an initial `event: ready` SSE handshake upon connection, verifies single-use stream tickets in `authenticate()`, and emits periodic `event: ping` keepalives every 10 seconds. In `dashboard-html.ts`, added `onopen` and `ready` event bindings and automated self-healing reconnection with fresh ticket acquisition when connections close.
+- **Admin RBAC Full Feature Visibility:** Fixed missing dashboard tabs for administrators in Laravel (`Manage Users`, `Alert Integrations`, `TTL & Retention`, `Security Audit`, `Skip Sensitive APIs`, buffer clear, and export telemetry). Enhanced `applyRBAC()` in `dashboard-html.ts` to grant full administrative feature access to users with `admin` role, `root` role, or `'*'` wildcard permission. In `TracerNestController.php`, implemented `getPermissions()` to return explicit granular permission arrays on `setup()`, `login()`, and `me()`.
+- **API Prefix Harmonization & Subroute Registration:**
+  - Registered missing SPA views (`/apis`, `/exclusions`, `/ttl`) in `integrations/laravel/routes.php` and included them in client-side `BASE_PATH` detection, preventing 404s when refreshing or navigating to these pages.
+  - Normalized root base path from `'/'` to `''` in client JavaScript, eliminating protocol-relative `//api/...` URL formatting bugs.
+  - Added simulated API endpoint (`POST /api/orders`) in Laravel controller and routes, ensuring "Simulate API Call" in the dashboard executes with 200 OK and generates captured telemetry.
+  - Upgraded `health()` endpoint in Laravel to return full subsystem diagnostics (database dialect, process PID, PHP version, memory percentage, log buffer metrics, uptime), fully hydrating the Server Health & Telemetry Diagnostic modal.
+  - Dynamically excluded TracerNest's own internal controller in `TracerNestMiddleware` via route controller inspection, preventing self-telemetry capture loops under custom or nested route group prefixes.
+  - Automatically scaffolds `app/Http/Controllers/dashboard.html` in `TracerNestInstaller` and `npx tracernest-install-laravel` CLI to guarantee local asset availability.
 
-- **Synchronized Manifests:** Aligned root package manifests, issue templates, and documentation to release version `1.7.3`.
-- **Repository URL Normalization:** Normalized git repository endpoint in package configuration.
+---
 
-## [1.7.2] - 2026-11-18
+## [1.9.3] - 2026-11-27
+
+### Security & Hardening
+- **SQL Identifier Validation:** Enforced strict regex validation (`/^[a-zA-Z0-9_]{1,32}$/`) for `tablePrefix` to prevent SQL identifier tampering and injection into internal DDL/DML queries.
+- **Safe Parameterized SQL Export Restoration:** Replaced raw `db.exec(sqlContent)` on SQL file restoration with a secure, linear parser and prepared statements (`safeRestoreFromSqlFile`). Only valid row values for authorized tables (`users`, `alert_configs`, `system_meta`) are extracted and bound as parameterized values (`?`); all dangerous/executable statements (`DROP`, `ALTER`, `ATTACH`, `PRAGMA`, `DELETE`) are strictly discarded.
+- **Sanitized SQL Export Values:** Implemented strict SQL string and numeric escaping helpers (`escapeSqlString`, `escapeSqlNumber`, `escapeSqlNullableNumber`) across user accounts, alert integrations, and metadata during `.sql` export generation in `syncSqlFile()`, preventing SQL syntax corruption or injection when storing or exporting records.
+- **Targeted Migration Cleanup (Restricted Filesystem Scope):** Completely removed broad directory traversal (`readdirSync`) during MySQL migration cleanup. Deletion is strictly restricted to TracerNest's configured file paths (`.sqlite`, `-wal`, `-shm`, `.sql`), protecting `.master.key` and ensuring adjacent host application or third-party database files (`.db`, `.sqlite`, `.sql`) are never touched.
+
+---
+
+## [1.9.2] - 2026-11-27
+
+### Added
+- **Automated Runtime File Scaffolding & Kernel Registration:** The PHP package now automatically scaffolds `config/tracernest.php`, `app/Http/Controllers/TracerNestController.php`, `app/Http/Middleware/TracerNestMiddleware.php`, and `app/Logging/TracerNestMonologHandler.php` on runtime if missing. Automatically registers `TracerNestMiddleware` in `app/Http/Kernel.php` (Laravel 9/10) or `bootstrap/app.php` (Laravel 11/12/13), and binds it in-memory via `$kernel->pushMiddleware(...)`. Also provides `TracerNestServiceProvider` with Laravel package auto-discovery, `php artisan tracernest:install` Artisan command, and `npx tracernest-install-laravel` CLI.
+- **Dynamic Route Prefix Synchronization for Laravel 13:** `integrations/laravel/routes.php` and `TracerNestController` now automatically synchronize the routing prefix from `config('tracernest.endpoint')` when `TRACERNEST_ENDPOINT` is configured with a custom subpath (e.g., `http://localhost:8000/telemetry`), preventing 404 routing errors.
+- **SPA Runtime Base Path Injection (`window.__TRACERNEST_BASE_PATH__`):** `TracerNestController::dashboard()` injects the runtime base path directly into the dashboard HTML head, ensuring that the Single-Page Application (SPA) dashboard consistently issues AJAX requests (`/api/auth/status`, `/api/logs`, `/api/health`) to the correct prefix even when mounted under nested Laravel route groups (`Route::prefix('admin')->group(...)`).
+- **Trailing Slash & SPA Subroute Resilience:** Added support for both `Route::get('')` and `Route::get('/')` to resolve trailing-slash mismatches, along with direct route registrations for all SPA views (`/login`, `/setup`, `/decryption`, `/logs`, `/settings`, `/alerts`, `/audit`, `/users`).
+- **HTTP Ingest Route Prefix Harmonization:** In `TracerNestMiddleware` and `TracerNestMonologHandler`, HTTP mode automatically appends the configured routing prefix to host-only endpoints (e.g. `http://127.0.0.1:8001` -> `http://127.0.0.1:8001/tracernest/api/logs/ingest`) and avoids double-appending paths, eliminating ingestion 404s.
+- **Direct Microservice Ingest Fallback:** Added root route aliases (`POST /api/logs/ingest` and `POST /api/ingest`) in both Laravel (`config('tracernest.expose_root_api', true)`) and the standalone Node.js server (`src/middleware/handler.ts`), allowing external log forwarders to ingest telemetry seamlessly even if they omit the route prefix.
+- **Self-Telemetry Exclusion:** `TracerNestMiddleware` automatically excludes TracerNest's own internal dashboard and API endpoints (`$tracernestPrefix`) from telemetry capture, eliminating recursive logging loops and telemetry noise.
+- **Client IP & Real IP Diagnostic Display:** Extracted both Client IP (socket/proxy peer) and Real IP (`X-Real-IP`, `CF-Connecting-IP`, `True-Client-IP`) across HTTP requests, displaying both in the inspector dialog box for transparent proxy auditing.
+- **Accessibility Statement (`ACCESSIBILITY.md`):** Added a project accessibility standard documenting WCAG 2.1 Level AA conformance, dark-mode high-contrast palettes, keyboard accessibility, and barrier reporting.
+
+### Fixed
+- **Laravel 13 Endpoint 404s:** Fixed 404 Not Found errors occurring when endpoints were requested under custom prefixes or when trailing slashes were omitted.
+- **Markdown Flowchart npmjs Compatibility:** Converted Mermaid diagrams in `README.md` to universal ASCII/Unicode text flowcharts that render reliably across npmjs.com, GitHub, and terminal previews.
+- **XSS & CSP Hardening:** Hardened dashboard HTML generation with context-appropriate escaping for `appTitle`, `customLogo`, and dynamic log fields, alongside hardened CSP policies.
+
+---
+
+## [1.8.6] - 2026-11-20
+
+### Security & Capability Hardening
+- **Strict Zero-Environment-Variable Policy (`envVars`):** Completely eradicated `process.env` from all runtime library modules, bin scripts, and demos. Environmental variables are never accessed even as a fallback; all settings are strictly passed via initialization options or CLI flags.
+- **SMTP TLS Certificate Verification:** Enforced strict TLS certificate verification (`rejectUnauthorized: true`) with SNI hostname validation. Insecure self-signed or unverified certificate bypasses are prohibited.
+- **Mandatory TLS for SMTP Authentication:** Eliminated plaintext credential transmission over unencrypted connections. When SMTP credentials are provided, STARTTLS negotiation or direct TLS (SMTPS) is mandatory prior to sending `AUTH LOGIN`.
+- **CRLF Injection & Dot-Stuffing Defense:** Added strict CRLF header validation (`validateNoCrlf`) across SMTP `From`, `To`, and `Subject` fields. Implemented RFC 5321 Section 4.5.2 dot-stuffing to prevent premature message termination or command injection.
+- **Teams Webhook SSRF & Domain Guard:** Restricted Microsoft Teams incoming webhooks to HTTPS and verified Microsoft/Office domains (`*.webhook.office.com`, `*.office.com`, `*.office365.com`, `*.microsoft.com`, `*.logic.azure.com`). Strictly prohibited loopback, private IPv4/IPv6, and cloud metadata destinations.
+- **Filesystem Access Reduction:** Removed `node:fs` imports from `src/middleware/handler.ts` to prevent middleware-level filesystem probing. Streamlined `sql-store.ts` file path resolution to prevent redundant disk probing.
+- **Socket.dev Configuration Update:** Updated `socket.yml` with comprehensive capability declarations for `filesystemAccess: false` and `envVars: false`.
+
+---
+
+## [1.8.5] - 2026-11-20
+
+### Added
+- **SQLite to MySQL Automatic Data Migration:** Seamlessly auto-migrates existing SQLite records (`users`, `alert_configs`, `audit_logs`, `logs`, `system_meta`) into MySQL when changing initialization dialect from `sqlite` to `mysql`.
+- **Schema Auto-Updates on Upgrade:** Non-destructive DDL migrations applied automatically on startup (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN ...`).
+- **SQLite File Cleanup with Master Key Preservation:** Automatically removes legacy `.sqlite`, `.sqlite-wal`, `.sqlite-shm`, and `.sql` dump files after successful migration to MySQL while strictly preserving `.master.key`.
+- **Configurable Storage Folder Options:** Added `folder`, `storageDir`, and `initFolder` as configuration aliases for `dataDir`.
+- **Persistent Telemetry Logs:** Persists terminal output and HTTP logs to the database until their TTL expiration (`expires_at`), surviving server restarts.
+- **Laravel 13 Compatibility (Zero Port Overhead):** Packaged native Laravel 13 bridge files (`TracerNestMiddleware.php`, `TracerNestController.php`, `routes.php`) allowing TracerNest to run directly inside Laravel on the exact same port without opening new ports.
+- **External Log Ingestion API:** Added `POST /api/logs/ingest` supporting single or batch log ingestion from Laravel, microservices, and external backends.
+- **Standalone CLI Runner:** Added `tracernest-server` / `tracenest-server` binary to launch the telemetry dashboard independently.
+
+### Changed
+- **Pure Library Configuration:** Removed internal fetching from `process.env` (`TRACERNEST_SECRET`, `TRACERNEST_ADMIN_USERNAME`). All configurations are passed directly via initialization options.
+
+---
+
+## [1.8.0] - 2026-11-20
+
+### Reverse Proxy & Gateway Tolerance
+- **Automatic Browser Path Detection (`window.location.pathname`):** The dashboard frontend now automatically detects the URL path used by the browser. When TracerNest is proxied behind Nginx rules with path stripping (e.g., `location /api/ { proxy_pass http://localhost:3000/; }`), all client API calls automatically include the `/api` prefix so they route through Nginx without needing special Nginx server blocks.
+- **Multi-Route & Candidate Path Matching:** TracerNest middleware concurrently recognizes both stripped routes (`/tracenest` / `/tracernest`) and prefixed routes (`/api/tracenest` / `/api/tracernest`), allowing seamless handling whether Nginx rewrites the path or forwards it verbatim.
+- **Public & Internal Path Decoupling (`publicPath` & `apiPrefix`):** Added optional `publicPath` and `apiPrefix` config options to explicitly declare external gateway paths while keeping internal Node.js routes completely standard.
+- **Typo-Tolerant Spelling Aliases:** Automatically accepts both `tracernest` and `tracenest` spellings across all HTTP routes and internal logger exclusions.
+- **Origin-Wide Session Cookie (`Path=/`):** Configured session cookies to root path (`Path=/`) to ensure authentication remains valid regardless of proxy prefix rewrites.
+
+## [1.7.8] - 2026-11-20
+
+### Security & Payload Protection
+- **Initial Administrator Auto-Provisioning (`initialAdmin`):** Added `initialAdmin: { username, password }` configuration parameter and environment variables (`TRACERNEST_ADMIN_USERNAME`, `TRACERNEST_ADMIN_PASSWORD`) to automatically provision the root administrator on container startup without requiring interactive web setup.
+- **Web Setup Route Lock (`disableSetupApi`):** Added `disableSetupApi: boolean` parameter to disable `POST /api/auth/setup` (returns 403 Forbidden) for hardened production environments behind reverse proxies.
+- **Default AES-256-GCM HTTP Payload Encryption:** Activated payload encryption by default whenever any master encryption key exists (`userEncryptionKey || this.secret`), ensuring intercepted request bodies and response bodies are securely encrypted with AES-256-GCM out of the box without requiring manual `encryptPayloads: true` flags. Added safe error logging to prevent silent payload drop.
+- **Dual Stream Interception (`req.on` & `req.addListener`):** Monkey-patched both `req.on` and `req.addListener` to guarantee streaming request body capture regardless of middleware registration order or framework stream consumer.
+- **GET/HEAD Empty Body Filter:** Filtered out synthetic empty object envelopes on body-less GET/HEAD requests to keep telemetry logs clean.
+
+### Resilience & Docker Support
+- **Container Volume Write Diagnostics:** Enhanced `POST /api/auth/setup` with actionable error diagnostics for SQLite permission failures (`SQLITE_READONLY`, `EACCES`), providing direct operational guidance for Docker containers running under non-root users (`node:node`) or read-only volume mounts.
+
+### Supply-Chain Hardening
+- **Zero-Dependency Demo & Lockfile Pruning:** Replaced legacy Express demo with pure Node.js native `node:http`, completely purged `express` from `devDependencies`, and pruned `package-lock.json` down to 55 lines, resolving Socket.dev supply chain warnings (`eval`, network access, and overrides) to zero.
+
+## [1.7.7] - 2026-11-20
+
+### Security & Supply-Chain Hardening
+- **Source Transparency & Obfuscation Defense:** Formatted embedded vector assets and barrel exports across clean, human-readable multi-line syntax, completely eliminating extreme line-length anomalies and heuristic packed-code triggers.
+- **Auditable Package Distribution:** Published original TypeScript source (`src/`) and complete source maps (`.map`) within the npm distribution bundle, enabling security scanners and auditors to verify compiled JavaScript directly against original TypeScript.
+- **Socket Policy Rules:** Updated `socket.yml` schema v2 with explicit project exclusions and transparency declarations.
+
+## [1.7.6] - 2026-11-19
+
+### Changed
+- **Zero Peer Dependencies:** Completely eliminated `peerDependencies` (`express`). TracerNest is strictly framework-agnostic, built on Node.js core HTTP primitives, and operates with zero runtime dependencies and zero peer dependencies across Express, Fastify, Connect, NestJS, and pure `node:http`.
+- **Supply-Chain Hardening & Socket.dev Verification:** Added root `socket.yml` configuration (v2 schema) and integrated `@socketregistry` overrides in development test runners to eliminate legacy dynamic eval shims from transitive devDependencies.
+- **Package Manifest Synchronization:** Synchronized `package.json` and `package-lock.json` manifests to guarantee clean, zero-peer installs for downstream consumers.
+
+## [1.7.4] - 2026-11-19
+
+### Added
+- **SQLite WAL Concurrency Mode:** Configured `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 5000;`, and `PRAGMA synchronous = NORMAL;` in SQLite storage to prevent database locked errors under multi-process or clustered container environments (PM2, Docker, Kubernetes).
+- **Reverse Proxy Host Header Tolerance:** Added sanitization for comma-separated or chained `Host` headers and resilient URL fallback extraction, eliminating `TypeError: Invalid URL` crashes behind cloud load balancers (AWS ALB, Nginx, Traefik).
+- **Cascading Header Guard:** Hardened `sendJson` against `res.headersSent` and `res.writableEnded` to prevent unhandled `ERR_HTTP_HEADERS_SENT` errors in complex Express middleware pipelines.
+- **Enriched Setup Diagnostics:** Added explicit server-side error logging for admin initialization and updated the dashboard setup dialog to surface specific root-cause details directly in the UI.
+
+## [1.7.2] - 2026-11-19
+
+### Added
+- **End-to-End HTTP Payload Encryption:** Added support for initialization parameter `encryptionKey` (and `encryptPayloads`). Automatically encrypts all intercepted `requestBody` and `responseBody` payloads using hardware-accelerated AES-256-GCM before storage or streaming.
+- **On-Demand Decryption API & UI:** Added `POST /api/logs/decrypt` and `?decrypt=true` query parameter for RBAC-authenticated operators (`logs:read`). Integrated inline one-click `[🔓 Decrypt]` buttons and encryption badges in the dashboard drawer and inspector modals.
 
 ### Documentation
 

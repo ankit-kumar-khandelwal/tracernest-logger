@@ -1,8 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { LogVaultConfig, Permission, UserProfile, ServerHealthInfo, ExcludedRouteRule } from '../types';
+import { LogVaultConfig, Permission, UserProfile, ServerHealthInfo, ExcludedRouteRule, LogEntry, LogLevel } from '../types';
 import { CryptoSecurity } from '../security/crypto';
 import { RBACManager } from '../security/rbac';
 import { UserStore } from '../security/user-store';
@@ -14,12 +13,14 @@ import { AuditLogger } from '../core/audit';
 import { AlertDispatcher } from '../alerts/alert-dispatcher';
 import { TTLManager } from '../core/ttl-manager';
 import { HttpLogger } from './http-logger';
-import { extractClientIp } from '../security/client-ip';
+import { extractClientIp, extractRealIp } from '../security/client-ip';
+import { FastCrypto } from '../security/fast-crypto';
 import { getDashboardHtml } from '../ui/dashboard-html';
 
 export class HttpHandler {
   private config: LogVaultConfig;
   private basePath: string;
+  private publicPath?: string;
   private secret: string;
   private userStore: UserStore;
   private sqlStore: SqlStore;
@@ -61,30 +62,86 @@ export class HttpHandler {
     this.secret = dependencies.secret;
     this.httpLogger = dependencies.httpLogger;
 
-    let p = dependencies.config.path || '/logvault';
+    let p = dependencies.config.path || dependencies.config.basePath || '/logvault';
     if (!p.startsWith('/')) p = '/' + p;
     if (p.endsWith('/') && p.length > 1) p = p.slice(0, -1);
     this.basePath = p;
 
+    let pub = dependencies.config.publicPath;
+    if (!pub && dependencies.config.apiPrefix) {
+      const pfx = dependencies.config.apiPrefix.startsWith('/') ? dependencies.config.apiPrefix : '/' + dependencies.config.apiPrefix;
+      const cleanPfx = pfx.replace(/\/+$/, '');
+      pub = `${cleanPfx}/${this.basePath.replace(/^\/+/, '')}`;
+    }
+    this.publicPath = pub ? (pub.startsWith('/') ? pub : '/' + pub).replace(/\/+$/, '') : undefined;
+
     this.sessionDurationSeconds = dependencies.config.sessionDurationSeconds ?? 86400;
+  }
+
+  /**
+   * Return candidate base path prefixes to match against.
+   * Enables seamless support for Nginx reverse proxies with rewrite rules
+   * (e.g. location /api/ { proxy_pass http://localhost:3000/; }), subpath mounting,
+   * and both 'tracernest' and 'tracenest' spellings.
+   */
+  public getCandidateBasePaths(): string[] {
+    const paths = new Set<string>();
+    const add = (candidate?: string) => {
+      if (!candidate) return;
+      let clean = candidate.trim();
+      if (!clean.startsWith('/')) clean = '/' + clean;
+      if (clean.endsWith('/') && clean.length > 1) clean = clean.slice(0, -1);
+      paths.add(clean);
+    };
+
+    add(this.basePath);
+    if (this.publicPath) add(this.publicPath);
+
+    // If basePath doesn't start with /api, also register /api/basePath
+    if (!this.basePath.startsWith('/api/') && this.basePath !== '/api') {
+      add(`/api${this.basePath}`);
+    } else {
+      // If basePath starts with /api/, also register without /api/ for Nginx prefix stripping
+      const withoutApi = this.basePath.replace(/^\/api(\/|$)/, '/').replace(/\/+$/, '');
+      if (withoutApi) add(withoutApi);
+    }
+
+    // Support both 'tracernest' and 'tracenest' spellings
+    for (const item of Array.from(paths)) {
+      if (item.includes('tracernest')) {
+        add(item.replace(/tracernest/g, 'tracenest'));
+      } else if (item.includes('tracenest')) {
+        add(item.replace(/tracenest/g, 'tracernest'));
+      }
+    }
+
+    return Array.from(paths).sort((a, b) => b.length - a.length);
+  }
+
+  /**
+   * Check if an incoming request matches any candidate TracerNest route
+   */
+  public isMatch(req: IncomingMessage): boolean {
+    const expressBaseUrl = (req as any).baseUrl || '';
+    const originalUrl = (req as any).originalUrl || req.url || '/';
+    const url = req.url || '/';
+
+    const candidates = this.getCandidateBasePaths();
+    return candidates.some(bp =>
+      (expressBaseUrl === bp || expressBaseUrl.endsWith(bp)) ||
+      (url === bp || url.startsWith(bp + '/') || url.startsWith(bp + '?')) ||
+      (originalUrl === bp || originalUrl.startsWith(bp + '/') || originalUrl.startsWith(bp + '?'))
+    );
   }
 
   public middleware(): (req: IncomingMessage, res: ServerResponse, next: (err?: any) => void) => void {
     return (req, res, next) => {
-      const expressBaseUrl = (req as any).baseUrl || '';
-      const originalUrl = (req as any).originalUrl || req.url || '/';
-      const url = req.url || '/';
-
-      const isLogVaultRoute =
-        (expressBaseUrl === this.basePath || expressBaseUrl.endsWith(this.basePath)) ||
-        (url === this.basePath || url.startsWith(this.basePath + '/') || url.startsWith(this.basePath + '?')) ||
-        (originalUrl === this.basePath || originalUrl.startsWith(this.basePath + '/') || originalUrl.startsWith(this.basePath + '?'));
-
-      if (isLogVaultRoute) {
+      if (this.isMatch(req)) {
         this.handleRequest(req, res).then(handled => {
           if (!handled) next();
         }).catch(err => {
-          this.sendJson(res, 500, { error: 'Internal LogVault error', details: err?.message });
+          console.error('[TracerNest-Logger] Internal Handler Error:', err);
+          this.sendJson(res, 500, { error: 'Internal server error', details: err?.message || String(err) });
         });
       } else {
         next();
@@ -96,44 +153,94 @@ export class HttpHandler {
     const expressBaseUrl = (req as any).baseUrl || '';
     const originalUrl = (req as any).originalUrl || req.url || '/';
     const rawUrl = req.url || '/';
-    const host = req.headers.host || 'localhost';
+    const rawHost = (req.headers.host || 'localhost').split(',')[0].trim();
+    const host = rawHost || 'localhost';
 
     let subPath = '';
-    if (expressBaseUrl === this.basePath || expressBaseUrl.endsWith(this.basePath)) {
-      // Express router stripped basePath from req.url
-      const parsed = new URL(rawUrl, `http://${host}`);
-      subPath = parsed.pathname;
-    } else if (rawUrl === this.basePath || rawUrl.startsWith(this.basePath + '/') || rawUrl.startsWith(this.basePath + '?')) {
-      const parsed = new URL(rawUrl, `http://${host}`);
-      subPath = parsed.pathname.slice(this.basePath.length);
-    } else if (originalUrl === this.basePath || originalUrl.startsWith(this.basePath + '/') || originalUrl.startsWith(this.basePath + '?')) {
-      const parsed = new URL(originalUrl, `http://${host}`);
-      subPath = parsed.pathname.slice(this.basePath.length);
-    } else {
-      return false;
+    const candidates = this.getCandidateBasePaths();
+    let matchedPrefix = '';
+
+    for (const bp of candidates) {
+      if (expressBaseUrl === bp || expressBaseUrl.endsWith(bp)) {
+        try {
+          const parsed = new URL(rawUrl, `http://${host}`);
+          subPath = parsed.pathname;
+        } catch {
+          subPath = rawUrl.split('?')[0];
+        }
+        matchedPrefix = bp;
+        break;
+      } else if (rawUrl === bp || rawUrl.startsWith(bp + '/') || rawUrl.startsWith(bp + '?')) {
+        try {
+          const parsed = new URL(rawUrl, `http://${host}`);
+          subPath = parsed.pathname.slice(bp.length);
+        } catch {
+          subPath = rawUrl.split('?')[0].slice(bp.length);
+        }
+        matchedPrefix = bp;
+        break;
+      } else if (originalUrl === bp || originalUrl.startsWith(bp + '/') || originalUrl.startsWith(bp + '?')) {
+        try {
+          const parsed = new URL(originalUrl, `http://${host}`);
+          subPath = parsed.pathname.slice(bp.length);
+        } catch {
+          subPath = originalUrl.split('?')[0].slice(bp.length);
+        }
+        matchedPrefix = bp;
+        break;
+      }
+    }
+
+    if (!matchedPrefix) {
+      // Direct root microservice ingest fallback (e.g. POST /api/logs/ingest or /api/ingest)
+      // Allows callers without basePath prefix to successfully ingest logs without 404
+      const testPath = rawUrl.split('?')[0];
+      if (req.method === 'POST' && (testPath === '/api/logs/ingest' || testPath === '/api/ingest')) {
+        matchedPrefix = '';
+        subPath = testPath;
+      } else {
+        return false;
+      }
     }
 
     if (!subPath || !subPath.startsWith('/')) {
       subPath = '/' + (subPath || '');
     }
 
-    const parsedUrl = new URL(rawUrl, `http://${host}`);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl, `http://${host}`);
+    } catch {
+      parsedUrl = new URL('/', 'http://localhost');
+    }
     const method = (req.method || 'GET').toUpperCase();
 
     this.setSecurityHeaders(res);
+
+    // Compute effective base path for client-side assets & API fetches (supporting Express sub-mounting and Nginx reverse proxy prefixes)
+    const forwardedPrefix = (req.headers['x-forwarded-prefix'] as string || '').trim().replace(/\/+$/, '');
+    let effectiveBasePath = matchedPrefix || this.publicPath || this.basePath;
+    if (expressBaseUrl && expressBaseUrl.endsWith(this.basePath)) {
+      effectiveBasePath = expressBaseUrl;
+    } else if (expressBaseUrl && !this.basePath.startsWith(expressBaseUrl)) {
+      effectiveBasePath = `${expressBaseUrl.replace(/\/+$/, '')}/${this.basePath.replace(/^\/+/, '')}`;
+    } else if (forwardedPrefix && !effectiveBasePath.startsWith(forwardedPrefix)) {
+      effectiveBasePath = `${forwardedPrefix}/${effectiveBasePath.replace(/^\/+/, '')}`;
+    }
 
     // 1. Dashboard UI Root & Direct Auth Pages
     if (method === 'GET' && (subPath === '/' || subPath === '' || subPath === '/login' || subPath === '/setup')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       const logoUri = this.resolveLogo(this.config.logo);
-      res.end(getDashboardHtml(this.basePath, this.config.title, logoUri));
+      res.end(getDashboardHtml(effectiveBasePath, this.config.title, logoUri));
       return true;
     }
 
     // 2. Auth Status: Checks if system has users (first-time setup detection)
     if (method === 'GET' && subPath === '/api/auth/status') {
       const initialized = this.userStore.hasUsers();
-      this.sendJson(res, 200, { initialized });
+      const setupDisabled = Boolean(this.config.disableSetupApi);
+      this.sendJson(res, 200, { initialized, setupDisabled });
       return true;
     }
 
@@ -149,23 +256,28 @@ export class HttpHandler {
     }
 
     // 3. First-Time Setup: Create Root Administrator
-    if (method === 'POST' && subPath === '/api/auth/setup') {
-      if (this.userStore.hasUsers()) {
-        this.sendJson(res, 400, { error: 'System is already initialized. Please sign in or use reset.' });
-        return true;
-      }
-
-      const body = await this.readJsonBody(req, res);
-      if (body === null) return true;
-      const username = body?.username;
-      const password = body?.password;
-
-      if (!username || !password) {
-        this.sendJson(res, 400, { error: 'Username and password are required' });
+    if (method === 'POST' && (subPath === '/api/auth/setup' || subPath === '/api/auth/setup/')) {
+      if (this.config.disableSetupApi) {
+        this.sendJson(res, 403, { error: 'Web administrator setup is disabled. Please configure initialAdmin or use the CLI reset utility.' });
         return true;
       }
 
       try {
+        if (this.userStore.hasUsers()) {
+          this.sendJson(res, 400, { error: 'System is already initialized. Please sign in or use reset.' });
+          return true;
+        }
+
+        const body = await this.readJsonBody(req, res);
+        if (body === null) return true;
+        const username = body?.username;
+        const password = body?.password;
+
+        if (!username || !password) {
+          this.sendJson(res, 400, { error: 'Username and password are required' });
+          return true;
+        }
+
         const adminProfile = this.userStore.createUser(username, password, 'admin');
         const token = CryptoSecurity.createToken(
           {
@@ -186,18 +298,34 @@ export class HttpHandler {
           details: { message: 'First-time setup completed in encrypted SQL store' }
         });
 
-        const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
-        res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(token)}; Path=${this.basePath || '/'}; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
+        if (!res.headersSent) {
+          const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
+          res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
 
-        this.sendJson(res, 201, {
-          token,
-          user: {
-            ...adminProfile,
-            permissions: this.rbac.getPermissions('admin')
-          }
-        });
+          this.sendJson(res, 201, {
+            token,
+            user: {
+              ...adminProfile,
+              permissions: this.rbac.getPermissions('admin')
+            }
+          });
+        }
       } catch (err: any) {
-        this.sendJson(res, 400, { error: err.message });
+        console.error('[TracerNest-Logger] Setup error creating admin user:', err?.stack || err?.message || err);
+        const errMsg = String(err?.message || err || '');
+        let userFacingError = errMsg || 'Failed to create root administrator';
+
+        // Detect SQLite directory permission or readonly database issues in Docker
+        if (errMsg.includes('readonly') || errMsg.includes('EACCES') || errMsg.includes('permission denied')) {
+          userFacingError = `Storage permission error: Unable to write SQLite database file in directory '${this.config.dataDir || './.tracernest'}'. In Docker, verify volume ownership (e.g., 'chown -R node:node /app/.tracernest') or configure 'dataDir: "/tmp/.tracernest"'. Original: ${errMsg}`;
+        } else if (errMsg.includes('locked') || errMsg.includes('busy')) {
+          userFacingError = `Database locked: Concurrent write conflict in SQLite. In clustered containers, ensure WAL mode is enabled or use MySQL dialect. Original: ${errMsg}`;
+        }
+
+        this.sendJson(res, 500, {
+          error: 'Administrator Setup Failed',
+          details: userFacingError
+        });
       }
       return true;
     }
@@ -269,7 +397,7 @@ export class HttpHandler {
       });
 
       const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
-      res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(token)}; Path=${this.basePath || '/'}; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
+      res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
 
       this.sendJson(res, 200, {
         token,
@@ -290,6 +418,95 @@ export class HttpHandler {
       this.sendJson(res, 403, {
         error: 'Web reset is disabled for security. Run "npm run reset--admin--user" in your server terminal to reset credentials.'
       });
+      return true;
+    }
+
+    // 4.2 External Telemetry Ingest API (Laravel 13, Monolog, Microservices, Python, Go)
+    if (method === 'POST' && (subPath === '/api/logs/ingest' || subPath === '/api/ingest')) {
+      const authHeader = req.headers['authorization'];
+      const apiKeyHeader = req.headers['x-api-key'] || req.headers['x-tracernest-key'] || req.headers['x-tracenest-key'];
+      const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+
+      let isAuthorized = false;
+
+      if (apiKeyHeader && apiKeyHeader === this.secret) {
+        isAuthorized = true;
+      } else if (bearerToken && bearerToken === this.secret) {
+        isAuthorized = true;
+      } else {
+        const authedUser = this.authenticateRequest(req, parsedUrl);
+        if (authedUser) {
+          isAuthorized = true;
+        }
+      }
+
+      if (!isAuthorized) {
+        this.sendJson(res, 401, { error: 'Unauthorized: Valid API key (x-tracernest-key) or Bearer token required for log ingestion' });
+        return true;
+      }
+
+      const body = await this.readJsonBody(req, res);
+      if (!body) return true;
+
+      const rawEntries = Array.isArray(body) ? body : (Array.isArray(body.logs) ? body.logs : [body]);
+      const ingested: LogEntry[] = [];
+
+      for (const item of rawEntries) {
+        if (!item || typeof item !== 'object') continue;
+        const entryId = item.id || `log_ing_${Date.now()}_${randomBytes(4).toString('hex')}`;
+        const level: LogLevel = (['error', 'warn', 'info', 'debug'].includes(item.level) ? item.level : 'info') as LogLevel;
+        const source = item.source || 'laravel';
+        const message = String(item.message || item.msg || item.raw || 'Telemetry event');
+        const timestamp = typeof item.timestamp === 'number' ? item.timestamp : Date.now();
+        const metadata = item.metadata && typeof item.metadata === 'object' ? item.metadata : (item.context || undefined);
+        const tags = Array.isArray(item.tags) ? item.tags : (item.framework ? [String(item.framework)] : ['laravel', 'external']);
+
+        // Encrypt request/response payloads if payload encryption is enabled
+        let processedMeta = metadata;
+        const shouldEncrypt = this.config.encryptPayloads !== false && Boolean(this.secret);
+        if (shouldEncrypt && processedMeta?.http) {
+          if (processedMeta.http.requestBody && typeof processedMeta.http.requestBody === 'object' && !processedMeta.http.requestBody.__encrypted) {
+            const enc = FastCrypto.encrypt(JSON.stringify(processedMeta.http.requestBody), this.secret);
+            processedMeta.http.requestBody = {
+              __encrypted: true,
+              encrypted: true,
+              algorithm: 'aes-256-gcm',
+              ...enc
+            };
+          }
+          if (processedMeta.http.responseBody && typeof processedMeta.http.responseBody === 'object' && !processedMeta.http.responseBody.__encrypted) {
+            const enc = FastCrypto.encrypt(JSON.stringify(processedMeta.http.responseBody), this.secret);
+            processedMeta.http.responseBody = {
+              __encrypted: true,
+              encrypted: true,
+              algorithm: 'aes-256-gcm',
+              ...enc
+            };
+          }
+        }
+
+        const logEntry: LogEntry = {
+          id: entryId,
+          timestamp,
+          level,
+          source,
+          message,
+          raw: item.raw || message,
+          metadata: processedMeta,
+          tags
+        };
+
+        // Apply active TTL rules if matching
+        this.ttlManager.applyTTL(logEntry);
+
+        this.ringBuffer.push(logEntry);
+        this.sqlStore.saveLog(logEntry);
+        this.alertDispatcher.dispatch(logEntry);
+        this.streamManager.broadcast(logEntry);
+        ingested.push(logEntry);
+      }
+
+      this.sendJson(res, 200, { success: true, count: ingested.length, ids: ingested.map(i => i.id) });
       return true;
     }
 
@@ -373,7 +590,7 @@ export class HttpHandler {
         );
 
         const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
-        res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(freshToken)}; Path=${this.basePath || '/'}; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
+        res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(freshToken)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
 
         this.sendJson(res, 200, {
           success: true,
@@ -388,7 +605,7 @@ export class HttpHandler {
 
     // 5.2 Logout (Clear session cookie)
     if (method === 'POST' && subPath === '/api/auth/logout') {
-      res.setHeader('Set-Cookie', `tracernest_token=; Path=${this.basePath || '/'}; Expires=Thu, 01 Jan 1970 00:00:01 GMT; HttpOnly; SameSite=Lax`);
+      res.setHeader('Set-Cookie', `tracernest_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; HttpOnly; SameSite=Lax`);
       this.sendJson(res, 200, { success: true, message: 'Logged out successfully' });
       return true;
     }
@@ -430,7 +647,28 @@ export class HttpHandler {
         sortBy
       });
 
+      if (parsedUrl.searchParams.get('decrypt') === 'true') {
+        result.logs = result.logs.map(l => this.decryptLogEntry(l));
+      }
+
       this.sendJson(res, 200, result);
+      return true;
+    }
+
+    // 6.1 On-Demand Payload Decryption Endpoint
+    if (method === 'POST' && (subPath === '/api/logs/decrypt' || subPath === '/api/logs/decrypt-payload')) {
+      if (!this.checkPermission(res, user.role, 'logs:read')) return true;
+      const body = await this.readJsonBody(req, res);
+      if (!body) return true;
+
+      const payload = body.payload || body;
+      const key = body.key || this.secret;
+      try {
+        const decrypted = FastCrypto.decryptPayload(payload, key);
+        this.sendJson(res, 200, { success: true, decrypted });
+      } catch (err: any) {
+        this.sendJson(res, 400, { success: false, error: err.message || 'Decryption failed' });
+      }
       return true;
     }
 
@@ -479,6 +717,9 @@ export class HttpHandler {
       const to = parsedUrl.searchParams.get('to') ? parseInt(parsedUrl.searchParams.get('to')!, 10) : undefined;
 
       const result = this.ringBuffer.query({ search, isRegex, level, source, from, to, limit: 10000 });
+      if (parsedUrl.searchParams.get('decrypt') === 'true') {
+        result.logs = result.logs.map(l => this.decryptLogEntry(l));
+      }
       const filename = `tracernest-export-${Date.now()}.${format}`;
 
       this.auditLogger.log({
@@ -975,7 +1216,10 @@ export class HttpHandler {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
       "font-src 'self' data: https://fonts.gstatic.com; " +
       "img-src 'self' data:; " +
-      "connect-src 'self'"
+      "connect-src 'self'; " +
+      "object-src 'none'; " +
+      "base-uri 'self'; " +
+      "frame-ancestors 'none'"
     );
   }
 
@@ -1036,17 +1280,60 @@ export class HttpHandler {
     };
   }
 
+  private decryptLogEntry(entry: any): any {
+    if (!entry.metadata?.http) return entry;
+    const http = entry.metadata.http;
+    const key = this.secret;
+    if (!key) return entry;
+
+    let decryptedReq = http.requestBody;
+    if (http.requestBody && (http.requestBody.encrypted || http.requestBody.__encrypted)) {
+      try {
+        decryptedReq = FastCrypto.decryptPayload(http.requestBody, key);
+      } catch {}
+    }
+
+    let decryptedRes = http.responseBody;
+    if (http.responseBody && (http.responseBody.encrypted || http.responseBody.__encrypted)) {
+      try {
+        decryptedRes = FastCrypto.decryptPayload(http.responseBody, key);
+      } catch {}
+    }
+
+    return {
+      ...entry,
+      metadata: {
+        ...entry.metadata,
+        http: {
+          ...http,
+          requestBody: decryptedReq,
+          responseBody: decryptedRes,
+          decrypted: true
+        }
+      }
+    };
+  }
+
   private getClientIp(req: IncomingMessage): string {
     return extractClientIp(req, this.config.trustProxy);
   }
 
+  private getRealIp(req: IncomingMessage): string {
+    return extractRealIp(req);
+  }
+
   private sendJson(res: ServerResponse, statusCode: number, data: any): void {
-    const payload = JSON.stringify(data);
-    res.writeHead(statusCode, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Length': Buffer.byteLength(payload)
-    });
-    res.end(payload);
+    if (res.headersSent || (res as any).writableEnded) return;
+    try {
+      const payload = JSON.stringify(data);
+      res.writeHead(statusCode, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(payload)
+      });
+      res.end(payload);
+    } catch (err: any) {
+      console.error('[TracerNest-Logger] sendJson failure:', err?.message || err);
+    }
   }
 
   /**
@@ -1206,14 +1493,6 @@ export class HttpHandler {
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
       return trimmed;
     }
-    try {
-      if (existsSync(trimmed)) {
-        const ext = trimmed.split('.').pop()?.toLowerCase();
-        const mimeType = ext === 'svg' ? 'image/svg+xml' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
-        const fileContent = readFileSync(trimmed);
-        return `data:${mimeType};base64,${fileContent.toString('base64')}`;
-      }
-    } catch {}
     return trimmed;
   }
 }

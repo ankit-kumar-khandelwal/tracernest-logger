@@ -2,11 +2,12 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { LogEntry, LogLevel, HttpLogMetadata, RouteFilterRule, ExcludedRouteRule, TrustProxyOption } from '../types';
 import { Sanitizer } from '../security/sanitizer';
+import { FastCrypto } from '../security/fast-crypto';
 import { RingBuffer } from '../core/ring-buffer';
 import { StreamManager } from '../core/stream-manager';
 import { TTLManager } from '../core/ttl-manager';
 import { AlertDispatcher } from '../alerts/alert-dispatcher';
-import { extractClientIp } from '../security/client-ip';
+import { extractClientIp, extractRealIp } from '../security/client-ip';
 
 export class HttpLogger {
   private ringBuffer: RingBuffer;
@@ -21,6 +22,8 @@ export class HttpLogger {
   private dynamicExcludedRules: ExcludedRouteRule[] = [];
   private customPatterns?: RegExp[];
   private trustProxy?: TrustProxyOption;
+  private encryptionKey?: string;
+  private encryptPayloads: boolean;
 
   constructor(options: {
     ringBuffer: RingBuffer;
@@ -34,6 +37,8 @@ export class HttpLogger {
     sensitiveFieldKeys?: string[];
     excludeRoutes?: RouteFilterRule[];
     customPatterns?: RegExp[];
+    encryptionKey?: string;
+    encryptPayloads?: boolean;
   }) {
     this.ringBuffer = options.ringBuffer;
     this.streamManager = options.streamManager;
@@ -44,6 +49,8 @@ export class HttpLogger {
     this.maxBodyBytes = options.maxBodyBytes ?? 512 * 1024; // 512 KB
     this.excludeRoutes = options.excludeRoutes || [];
     this.customPatterns = options.customPatterns;
+    this.encryptionKey = options.encryptionKey;
+    this.encryptPayloads = options.encryptPayloads ?? Boolean(options.encryptionKey);
 
     const defaultSensitiveHeaders = [
       'authorization',
@@ -101,6 +108,38 @@ export class HttpLogger {
     return this.dynamicExcludedRules;
   }
 
+  /**
+   * Encrypts an HTTP request or response payload with AES-256-GCM using the initialization key
+   */
+  public encryptPayload(data: any): any {
+    if (!this.encryptionKey) return data;
+    try {
+      const plaintext = typeof data === 'string' ? data : JSON.stringify(data);
+      const enc = FastCrypto.encrypt(plaintext, this.encryptionKey);
+      return {
+        __encrypted: true,
+        encrypted: true,
+        algorithm: 'aes-256-gcm',
+        ciphertext: enc.ciphertext,
+        iv: enc.iv,
+        authTag: enc.authTag,
+        salt: enc.salt
+      };
+    } catch (err: any) {
+      console.error('[TracerNest-Logger] Payload encryption error:', err?.message || err);
+      return data;
+    }
+  }
+
+  /**
+   * Decrypts an encrypted payload with AES-256-GCM using the initialization key
+   */
+  public decryptPayload(payload: any, keyOverride?: string): any {
+    const key = keyOverride || this.encryptionKey;
+    if (!key) return payload;
+    return FastCrypto.decryptPayload(payload, key);
+  }
+
   public middleware(): (req: IncomingMessage, res: ServerResponse, next: (err?: any) => void) => void {
     return (req, res, next) => {
       const expressBaseUrl = (req as any).baseUrl || '';
@@ -108,16 +147,24 @@ export class HttpLogger {
       const rawUrl = req.url || '/';
       const url = originalUrl;
 
-      // Skip internal TraceNest dashboard and API requests
-      const isInternalTraceNest =
-        expressBaseUrl === this.basePath ||
-        expressBaseUrl.endsWith(this.basePath) ||
-        rawUrl === this.basePath ||
-        rawUrl.startsWith(this.basePath + '/') ||
-        rawUrl.startsWith(this.basePath + '?') ||
-        originalUrl === this.basePath ||
-        originalUrl.startsWith(this.basePath + '/') ||
-        originalUrl.startsWith(this.basePath + '?');
+      // Skip internal TraceNest dashboard and API requests (matching base path, /api prefix, and alternate spellings)
+      const candidatePaths = [
+        this.basePath,
+        this.basePath.startsWith('/api') ? this.basePath.replace(/^\/api(\/|$)/, '/') : `/api${this.basePath}`,
+        this.basePath.replace(/tracernest/g, 'tracenest'),
+        this.basePath.replace(/tracenest/g, 'tracernest')
+      ].filter(Boolean);
+
+      const isInternalTraceNest = candidatePaths.some(bp =>
+        expressBaseUrl === bp ||
+        expressBaseUrl.endsWith(bp) ||
+        rawUrl === bp ||
+        rawUrl.startsWith(bp + '/') ||
+        rawUrl.startsWith(bp + '?') ||
+        originalUrl === bp ||
+        originalUrl.startsWith(bp + '/') ||
+        originalUrl.startsWith(bp + '?')
+      );
 
       if (isInternalTraceNest || this.isRouteExcluded(req, url)) {
         return next();
@@ -126,6 +173,7 @@ export class HttpLogger {
       const startTime = Date.now();
       const method = (req.method || 'GET').toUpperCase();
       const clientIp = this.getClientIp(req);
+      const realIp = this.getRealIp(req);
       const safeHeaders = this.sanitizeHeaders(req.headers);
 
       // 1. Capture Request Body
@@ -135,9 +183,9 @@ export class HttpLogger {
 
       if (!existingBody && req.readable) {
         const originalOn = req.on.bind(req);
-        req.on = function (event: string, listener: (...args: any[]) => void): any {
+        const wrappedListener = function (this: any, event: string, listener: (...args: any[]) => void): any {
           if (event === 'data') {
-            const wrappedListener = (chunk: any) => {
+            const dataWrapper = (chunk: any) => {
               if (!reqBodyExceeded && chunk) {
                 const chunkStr = typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
                 if (reqBodyBuffer.length + chunkStr.length <= 512 * 1024) {
@@ -148,10 +196,12 @@ export class HttpLogger {
               }
               listener(chunk);
             };
-            return originalOn('data', wrappedListener);
+            return originalOn('data', dataWrapper);
           }
           return originalOn(event, listener);
         };
+        req.on = wrappedListener;
+        req.addListener = wrappedListener;
       }
 
       // 2. Intercept Response Body & Status Code (handling Express res.json, res.send, and native res.write/res.end)
@@ -215,7 +265,11 @@ export class HttpLogger {
         let parsedReqBody: any = undefined;
         const currentReqBody = (req as any).body !== undefined ? (req as any).body : existingBody;
         if (currentReqBody !== undefined && currentReqBody !== null) {
-          parsedReqBody = this.sanitizeObject(currentReqBody);
+          const isGetOrHead = method === 'GET' || method === 'HEAD';
+          const isEmptyObj = typeof currentReqBody === 'object' && Object.keys(currentReqBody).length === 0;
+          if (!(isGetOrHead && isEmptyObj && reqBodyBuffer.trim().length === 0)) {
+            parsedReqBody = this.sanitizeObject(currentReqBody);
+          }
         } else if (reqBodyBuffer.trim().length > 0) {
           try {
             parsedReqBody = this.sanitizeObject(JSON.parse(reqBodyBuffer));
@@ -256,6 +310,22 @@ export class HttpLogger {
 
         const safeUrl = this.sanitizeUrl(url);
 
+        let finalReqBody = parsedReqBody;
+        if (this.encryptPayloads && this.encryptionKey && parsedReqBody !== undefined && parsedReqBody !== null) {
+          finalReqBody = this.encryptPayload(parsedReqBody);
+        }
+
+        let finalResBody = parsedResBody;
+        if (this.encryptPayloads && this.encryptionKey && parsedResBody !== undefined && parsedResBody !== null) {
+          finalResBody = this.encryptPayload(parsedResBody);
+        }
+
+        const isEncrypted = Boolean(
+          this.encryptPayloads &&
+          this.encryptionKey &&
+          ((finalReqBody && finalReqBody.encrypted) || (finalResBody && finalResBody.encrypted))
+        );
+
         const httpMeta: HttpLogMetadata = {
           method,
           url: safeUrl,
@@ -263,9 +333,11 @@ export class HttpLogger {
           statusCode,
           durationMs,
           clientIp,
+          realIp,
           headers: safeHeaders,
-          requestBody: parsedReqBody,
-          responseBody: parsedResBody
+          requestBody: finalReqBody,
+          responseBody: finalResBody,
+          encrypted: isEncrypted
         };
 
         const message = `HTTP [${method}] ${safeUrl} - ${statusCode} (${durationMs}ms)`;
@@ -634,6 +706,10 @@ export class HttpLogger {
 
   private getClientIp(req: IncomingMessage): string {
     return extractClientIp(req, this.trustProxy);
+  }
+
+  private getRealIp(req: IncomingMessage): string {
+    return extractRealIp(req);
   }
 }
 
