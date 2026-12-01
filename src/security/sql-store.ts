@@ -26,7 +26,7 @@ try {
 } catch {
   // node:sqlite was introduced in Node.js v22.5.0
 }
-import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, Role, TTLRule, User, UserProfile } from '../types';
+import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
 import { FastCrypto, EncryptedPayload } from './fast-crypto';
 import { CryptoSecurity } from './crypto';
 import { SafeRegex } from './safe-regex';
@@ -903,6 +903,12 @@ export class SqlStore {
           }
 
           this.deleteSqliteFilesPreservingKey();
+          if (!NativeDatabaseSync) {
+            throw new Error(
+              'TracerNest built-in SQLite engine requires Node.js >= 22.5.0 with native node:sqlite. ' +
+              'Please upgrade your Node.js runtime to >= 22.5.0 or configure dialect: "mysql".'
+            );
+          }
 
           try {
             this.db.close();
