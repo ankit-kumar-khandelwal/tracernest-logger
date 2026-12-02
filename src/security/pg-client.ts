@@ -280,6 +280,7 @@ function xorBuffers(a: Buffer, b: Buffer): Buffer {
 
 /**
  * Zero-dependency native PostgreSQL wire protocol v3 connection over node:tls.
+ * Zero-dependency native PostgreSQL wire protocol v3 connection over node:tls.
  */
 export class PgNativeConnection {
   private socket: tls.TLSSocket | null = null;
@@ -289,7 +290,7 @@ export class PgNativeConnection {
   private messageHandler: ((type: string, body: Buffer) => void) | null = null;
   private errorHandler: ((err: Error) => void) | null = null;
 
-  constructor(private readonly config: ParsedPostgresConfig) {}
+  constructor(private readonly config: ParsedPostgresConfig) { }
 
   public async connect(): Promise<void> {
     if (this.config.ssl === false && this.config.sslMode === 'disable') {
@@ -309,6 +310,7 @@ export class PgNativeConnection {
       });
       const timer = setTimeout(() => {
         sock.destroy();
+        reject(new Error(`PostgreSQL TLS connection timeout after ${this.config.connectionTimeoutMillis}ms`));
         reject(new Error(`PostgreSQL TLS connection timeout after ${this.config.connectionTimeoutMillis}ms`));
       }, this.config.connectionTimeoutMillis);
 
@@ -647,7 +649,7 @@ export class PgPool implements PgQueryable {
     this.activeCount = Math.max(0, this.activeCount - 1);
 
     if (this.ended || destroy || conn.isClosed()) {
-      conn.end().catch(() => {});
+      conn.end().catch(() => { });
       this.drainWaiters();
       return;
     }
@@ -661,12 +663,12 @@ export class PgPool implements PgQueryable {
 
     const timer = this.config.idleTimeoutMillis > 0
       ? setTimeout(() => {
-          const idx = this.idle.findIndex(i => i.conn === conn);
-          if (idx !== -1) {
-            this.idle.splice(idx, 1);
-            conn.end().catch(() => {});
-          }
-        }, this.config.idleTimeoutMillis)
+        const idx = this.idle.findIndex(i => i.conn === conn);
+        if (idx !== -1) {
+          this.idle.splice(idx, 1);
+          conn.end().catch(() => { });
+        }
+      }, this.config.idleTimeoutMillis)
       : undefined;
     if (timer && typeof timer.unref === 'function') timer.unref();
 
@@ -713,7 +715,7 @@ export class PgPool implements PgQueryable {
     const toClose = this.idle.splice(0, this.idle.length);
     await Promise.all(toClose.map(entry => {
       if (entry.timer) clearTimeout(entry.timer);
-      return entry.conn.end().catch(() => {});
+      return entry.conn.end().catch(() => { });
     }));
   }
 }

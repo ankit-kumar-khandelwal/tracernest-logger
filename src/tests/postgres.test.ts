@@ -246,6 +246,7 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
     await pool.end();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
+    if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
   }
 });
 
