@@ -6,14 +6,6 @@ on:
       - main
     paths:
       - 'package.json'
-name: Publish Package with Provenance
-
-on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'package.json'
 
   workflow_dispatch:
 
@@ -28,6 +20,7 @@ jobs:
   check-version:
     name: Detect Package Version Change
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     outputs:
       version_changed: ${{ steps.version-check.outputs.changed }}
@@ -46,6 +39,7 @@ jobs:
 
       - name: Check Package Version
         id: version-check
+        shell: bash
         env:
           BEFORE_SHA: ${{ github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
@@ -60,16 +54,18 @@ jobs:
             exit 0
           fi
 
-          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE_SHA}:package.json" 2>/dev/null; then
-            echo "No previous commit package.json found. Proceeding with publish check."
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -z "$BEFORE_SHA" ] || \
+             [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || \
+             ! git cat-file -e "${BEFORE_SHA}:package.json" 2>/dev/null; then
+            echo "::error::Unable to determine previous package version."
+            exit 1
           fi
 
           PREVIOUS_VERSION=$(git show "${BEFORE_SHA}:package.json" | \
             node -e "console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).version)")
 
           echo "Previous Version: $PREVIOUS_VERSION"
+          echo "Current Version: $CURRENT_VERSION"
 
           if [ "$PREVIOUS_VERSION" != "$CURRENT_VERSION" ]; then
             echo "Package version changed."
@@ -83,22 +79,10 @@ jobs:
     name: Verify, Build & Publish to npm
     needs: check-version
 
-    if: needs.check-version.outputs.version_changed == 'true'
-
-    needs: check-version
-
-    if: needs.check-version.outputs.version_changed == 'true'
+    if: needs.check-version.outputs.version_changed == 'true' && github.ref == 'refs/heads/main'
 
     runs-on: ubuntu-latest
     timeout-minutes: 15
-
-    environment:
-      name: NPM_PACKAGE_PUBLISH
-      url: https://www.npmjs.com/package/tracernest-logger
-
-    permissions:
-      contents: read
-      id-token: write
 
     environment:
       name: NPM_PACKAGE_PUBLISH
@@ -116,8 +100,6 @@ jobs:
         uses: actions/checkout@v5
         with:
           persist-credentials: false
-        with:
-          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -129,7 +111,6 @@ jobs:
         run: npm install -g npm@latest
 
       - name: Verify Publishing Environment
-      - name: Verify Publishing Environment
         run: |
           echo "Node.js Version:"
           node --version
@@ -139,9 +120,11 @@ jobs:
 
           echo "NPM Registry:"
           npm config get registry
+
           echo "Repository: $GITHUB_REPOSITORY"
           echo "Workflow: $GITHUB_WORKFLOW_REF"
           echo "Reference: $GITHUB_REF"
+
           npm pkg get name version repository publishConfig
 
       - name: Install Dependencies
@@ -150,6 +133,20 @@ jobs:
       - name: Build Project
         run: npm run build
 
+      - name: Verify Compiled Test Files
+        shell: bash
+        run: |
+          TEST_COUNT=$(find dist -type f -name "*.test.js" | wc -l)
+
+          echo "Discovered test files: $TEST_COUNT"
+
+          if [ "$TEST_COUNT" -eq 0 ]; then
+            echo "::error::No compiled test files found."
+            exit 1
+          fi
+
+          find dist -type f -name "*.test.js"
+
       - name: Run Security & Integration Tests
         run: npm test
 
@@ -157,32 +154,29 @@ jobs:
         run: npm pack --dry-run
 
       - name: Verify Package Version Availability
+        shell: bash
         run: |
           PACKAGE_NAME=$(node -p "require('./package.json').name")
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
 
           echo "Preparing to publish ${PACKAGE_NAME}@${PACKAGE_VERSION}"
 
-          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version \
-            --registry=https://registry.npmjs.org/ > /dev/null 2>&1; then
+          if RESULT=$(npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version \
+            --registry=https://registry.npmjs.org/ 2>&1); then
+
             echo "::error::Package version already exists."
             exit 1
-          fi
 
-      - name: Verify Package Contents
-        run: npm pack --dry-run
+          elif echo "$RESULT" | grep -q "E404"; then
 
-      - name: Verify Package Version Availability
-        run: |
-          PACKAGE_NAME=$(node -p "require('./package.json').name")
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+            echo "Package version is available for publishing."
 
-          echo "Preparing to publish ${PACKAGE_NAME}@${PACKAGE_VERSION}"
+          else
 
-          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version \
-            --registry=https://registry.npmjs.org/ > /dev/null 2>&1; then
-            echo "::error::Package version already exists."
+            echo "$RESULT"
+            echo "::error::Unable to verify package version availability."
             exit 1
+
           fi
 
       - name: Publish to npm with Cryptographic Provenance
@@ -198,6 +192,7 @@ jobs:
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
 
           echo "## NPM Publishing Successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- Package: ${PACKAGE_NAME}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Version: ${PACKAGE_VERSION}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Authentication: OIDC Trusted Publishing" >> "$GITHUB_STEP_SUMMARY"
