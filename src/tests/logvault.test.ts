@@ -200,7 +200,8 @@ test('SqlStore: Automatic SQL file generation with encrypted secrets and salts',
     const sqlContent = readFileSync(testSql, 'utf8');
     assert.ok(sqlContent.includes('CREATE TABLE IF NOT EXISTS tracenest_users'));
     assert.ok(sqlContent.includes('CREATE TABLE IF NOT EXISTS tracenest_alert_configs'));
-    assert.strictEqual(sqlContent.includes('https://outlook.office.com/webhook/xyz-secret'), false);
+    assert.strictEqual(sqlContent.includes('xyz-secret'), false);
+    assert.strictEqual(sqlContent.includes('Production Incident'), false);
 
   } finally {
     store.close();

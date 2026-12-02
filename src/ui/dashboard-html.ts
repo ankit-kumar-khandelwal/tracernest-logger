@@ -14,7 +14,7 @@ function escapeHtmlServer(val: string): string {
 function sanitizeSvg(svg: string): string {
   if (/<script\b/i.test(svg) ||
     /javascript:/i.test(svg) ||
-    /on\w+\s*=/i.test(svg) ||
+    /\bon[a-z]{1,32}[ \t\r\n]*=/i.test(svg) ||
     /<iframe\b/i.test(svg) ||
     /<object\b/i.test(svg) ||
     /<embed\b/i.test(svg)) {

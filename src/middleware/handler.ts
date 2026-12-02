@@ -69,10 +69,19 @@ export class HttpHandler {
     let pub = dependencies.config.publicPath;
     if (!pub && dependencies.config.apiPrefix) {
       const pfx = dependencies.config.apiPrefix.startsWith('/') ? dependencies.config.apiPrefix : '/' + dependencies.config.apiPrefix;
-      const cleanPfx = pfx.replace(/\/+$/, '');
-      pub = `${cleanPfx}/${this.basePath.replace(/^\/+/, '')}`;
+      let cleanPfx = pfx;
+      while (cleanPfx.endsWith('/')) cleanPfx = cleanPfx.slice(0, -1);
+      let cleanBase = this.basePath;
+      while (cleanBase.startsWith('/')) cleanBase = cleanBase.slice(1);
+      pub = `${cleanPfx}/${cleanBase}`;
     }
-    this.publicPath = pub ? (pub.startsWith('/') ? pub : '/' + pub).replace(/\/+$/, '') : undefined;
+    if (pub) {
+      let cleanPub = pub.startsWith('/') ? pub : '/' + pub;
+      while (cleanPub.endsWith('/')) cleanPub = cleanPub.slice(0, -1);
+      this.publicPath = cleanPub;
+    } else {
+      this.publicPath = undefined;
+    }
 
     this.sessionDurationSeconds = dependencies.config.sessionDurationSeconds ?? 86400;
   }
@@ -140,7 +149,7 @@ export class HttpHandler {
           if (!handled) next();
         }).catch(err => {
           console.error('[TracerNest-Logger] Internal Handler Error:', err);
-          this.sendJson(res, 500, { error: 'Internal server error', details: err?.message || String(err) });
+          this.sendJson(res, 500, { error: 'Internal server error' });
         });
       } else {
         next();
@@ -213,14 +222,21 @@ export class HttpHandler {
     this.setSecurityHeaders(res);
 
     // Compute effective base path for client-side assets & API fetches (supporting Express sub-mounting and Nginx reverse proxy prefixes)
-    const forwardedPrefix = (req.headers['x-forwarded-prefix'] as string || '').trim().replace(/\/+$/, '');
+    let forwardedPrefix = (req.headers['x-forwarded-prefix'] as string || '').trim();
+    while (forwardedPrefix.endsWith('/')) forwardedPrefix = forwardedPrefix.slice(0, -1);
     let effectiveBasePath = matchedPrefix || this.publicPath || this.basePath;
     if (expressBaseUrl && expressBaseUrl.endsWith(this.basePath)) {
       effectiveBasePath = expressBaseUrl;
     } else if (expressBaseUrl && !this.basePath.startsWith(expressBaseUrl)) {
-      effectiveBasePath = `${expressBaseUrl.replace(/\/+$/, '')}/${this.basePath.replace(/^\/+/, '')}`;
+      let cleanExpressBase = expressBaseUrl;
+      while (cleanExpressBase.endsWith('/')) cleanExpressBase = cleanExpressBase.slice(0, -1);
+      let cleanBase = this.basePath;
+      while (cleanBase.startsWith('/')) cleanBase = cleanBase.slice(1);
+      effectiveBasePath = `${cleanExpressBase}/${cleanBase}`;
     } else if (forwardedPrefix && !effectiveBasePath.startsWith(forwardedPrefix)) {
-      effectiveBasePath = `${forwardedPrefix}/${effectiveBasePath.replace(/^\/+/, '')}`;
+      let cleanEffective = effectiveBasePath;
+      while (cleanEffective.startsWith('/')) cleanEffective = cleanEffective.slice(1);
+      effectiveBasePath = `${forwardedPrefix}/${cleanEffective}`;
     }
 
     // 1. Dashboard UI Root & Direct Auth Pages
@@ -307,14 +323,14 @@ export class HttpHandler {
         }
       } catch (err: any) {
         console.error('[TracerNest-Logger] Setup error creating admin user:', err?.stack || err?.message || err);
-        const errMsg = String(err?.message || err || '');
-        let userFacingError = errMsg || 'Failed to create root administrator';
+        const errMsg = String(err?.message || '');
+        let userFacingError = 'Failed to create root administrator';
 
         // Detect SQLite directory permission or readonly database issues in Docker
         if (errMsg.includes('readonly') || errMsg.includes('EACCES') || errMsg.includes('permission denied')) {
-          userFacingError = `Storage permission error: Unable to write SQLite database file in directory '${this.config.dataDir || './.tracernest'}'. In Docker, verify volume ownership (e.g., 'chown -R node:node /app/.tracernest') or configure 'dataDir: "/tmp/.tracernest"'. Original: ${errMsg}`;
+          userFacingError = 'Storage permission error: Unable to write SQLite database file in the configured data directory.';
         } else if (errMsg.includes('locked') || errMsg.includes('busy')) {
-          userFacingError = `Database locked: Concurrent write conflict in SQLite. In clustered containers, ensure WAL mode is enabled or use MySQL dialect. Original: ${errMsg}`;
+          userFacingError = 'Database locked: Concurrent write conflict in SQLite. Enable WAL mode or use MySQL/PostgreSQL dialect.';
         }
 
         this.sendJson(res, 500, {

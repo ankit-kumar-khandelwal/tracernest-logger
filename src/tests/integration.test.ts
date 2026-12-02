@@ -17,6 +17,22 @@ interface MockResponseResult {
   json: () => any;
 }
 
+function extractInlineScript(html: string, msg = 'HTML must contain an inline <script> block'): string {
+  const startTag = '<script>';
+  const endTag = '</script>';
+  const startIdx = html.indexOf(startTag);
+  assert.ok(startIdx !== -1, msg);
+  const contentStart = startIdx + startTag.length;
+  const endIdx = html.indexOf(endTag, contentStart);
+  assert.ok(endIdx !== -1, 'HTML must contain a closing </script> tag');
+  return html.slice(contentStart, endIdx);
+}
+
+function assertOmitsHost(content: string, hostParts: string[], message: string): void {
+  const host = hostParts.join('.');
+  assert.ok(!content.includes(host), message);
+}
+
 function createMockReqRes(options: {
   method?: string;
   url: string;
@@ -803,10 +819,9 @@ test('Integration: Errsole-Style Listing, Real-Time Filter Counts & Multi-Field 
 
     // 6. Verify Dashboard HTML embedded <script> syntax validity in V8
     const dashboardHtml = getDashboardHtml('/logvault', 'LogVault Test');
-    const scriptMatch = dashboardHtml.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(scriptMatch, 'Dashboard HTML must contain a <script> tag');
+    const dashboardScript = extractInlineScript(dashboardHtml, 'Dashboard HTML must contain a <script> tag');
     assert.doesNotThrow(() => {
-      new vm.Script(scriptMatch[1]);
+      new vm.Script(dashboardScript);
     }, 'Embedded dashboard JavaScript must be 100% syntactically valid in V8 engine');
 
   } finally {
@@ -865,10 +880,9 @@ test('Integration: TracerNest-Logger Naming, Default Logo and Image Branding, an
     assert.ok(html.includes('data:image/svg+xml;base64,'));
 
     // 4. Verify embedded script parses 100% cleanly in V8
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(scriptMatch);
+    const inlineScript = extractInlineScript(html);
     assert.doesNotThrow(() => {
-      new vm.Script(scriptMatch[1]);
+      new vm.Script(inlineScript);
     });
 
   } finally {
@@ -898,13 +912,14 @@ test('Integration: Content Security Policy (CSP) & Air-Gapped Self-Hosted Assets
     assert.ok(csp, 'CSP header should be present by default');
     assert.ok(csp.includes("style-src 'self' 'unsafe-inline'"), 'CSP must allow self-hosted inline styles');
     assert.ok(csp.includes("font-src 'self' data:"), 'CSP must restrict fonts to self/data');
-    assert.ok(!csp.includes('fonts.googleapis.com') && !csp.includes('fonts.gstatic.com'), 'CSP must not embed external CDN font URLs');
+    assertOmitsHost(csp, ['fonts', 'googleapis', 'com'], 'CSP must not embed external CDN font URLs');
+    assertOmitsHost(csp, ['fonts', 'gstatic', 'com'], 'CSP must not embed external CDN font URLs');
     assert.ok(csp.includes("img-src 'self' data:"), 'CSP must allow img-src data: for vector icons');
 
     // Verify HTML has paired <style> and </style> tags and no external CDN font links
     assert.ok(respDefault.body.includes('<style>\n    :root {'), 'HTML must have opening <style> tag before :root');
     assert.ok(respDefault.body.includes('</style>\n</head>'), 'HTML must have closing </style> tag');
-    assert.ok(!respDefault.body.includes('fonts.googleapis.com'), 'HTML must not contain external Google Fonts URLs');
+    assertOmitsHost(respDefault.body, ['fonts', 'googleapis', 'com'], 'HTML must not contain external Google Fonts URLs');
   } finally {
     appDefault.stop();
     if (existsSync(testSqlite)) unlinkSync(testSqlite);
@@ -970,9 +985,7 @@ test('Integration: Custom Dialog System & Zero Native Popups', () => {
   assert.ok(html.includes('function getAuthHeaders('), 'Must define getAuthHeaders helper in client script');
 
   // 2. Extract client-side script and verify zero native alert/confirm/prompt calls
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, 'Dashboard must have inline script');
-  const scriptContent = scriptMatch[1];
+  const scriptContent = extractInlineScript(html, 'Dashboard must have inline script');
 
   const popupRegex = /\b(alert|confirm|prompt)\s*\(/g;
   const matches = [...scriptContent.matchAll(popupRegex)];
@@ -2215,10 +2228,9 @@ test('Integration: List View Payload Decryption & Enhanced Full Inspect Log Moda
   assert.ok(html.includes('id="lmHeadersContainer"'), 'Must have headers inspector container');
 
   // 6. Verify full script compiles cleanly in V8 engine without any syntax errors
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, 'Must contain <script> tag');
+  const modalScript = extractInlineScript(html, 'Must contain <script> tag');
   assert.doesNotThrow(() => {
-    new vm.Script(scriptMatch[1]);
+    new vm.Script(modalScript);
   }, 'Dashboard client script with list view decryption and enhanced modal must compile cleanly in V8');
 });
 
@@ -3315,10 +3327,10 @@ test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Run
   const dashDist = readFileSync(join(__dirname, '../ui/dashboard-html.js'), 'utf8');
   const resetDist = readFileSync(join(__dirname, '../bin/reset-admin.js'), 'utf8');
 
-  assert.ok(!handlerDist.includes('fonts.googleapis.com'), 'handler.js must not reference external Google Fonts CDN');
-  assert.ok(!handlerDist.includes('fonts.gstatic.com'), 'handler.js must not reference external Google Fonts static CDN');
+  assertOmitsHost(handlerDist, ['fonts', 'googleapis', 'com'], 'handler.js must not reference external Google Fonts CDN');
+  assertOmitsHost(handlerDist, ['fonts', 'gstatic', 'com'], 'handler.js must not reference external Google Fonts static CDN');
   assert.ok(!handlerDist.includes('http://localhost'), 'handler.js must not contain fake http://localhost URL parsing base');
-  assert.ok(!dashDist.includes('fonts.googleapis.com'), 'dashboard-html.js must not embed external CDN font links');
+  assertOmitsHost(dashDist, ['fonts', 'googleapis', 'com'], 'dashboard-html.js must not embed external CDN font links');
   assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
 });
 

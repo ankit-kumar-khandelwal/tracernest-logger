@@ -1,4 +1,3 @@
-import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PostgresConfig } from '../types';
@@ -86,9 +85,7 @@ export function resolvePostgresConfig(config: string | PostgresConfig): ParsedPo
 
   let ssl: boolean | Record<string, any> = cfg.ssl ?? false;
   if (cfg.ssl === undefined && sslMode && sslMode !== 'disable' && sslMode !== 'allow') {
-    ssl = sslMode === 'verify-full' || sslMode === 'verify-ca'
-      ? { rejectUnauthorized: true }
-      : { rejectUnauthorized: false };
+    ssl = { rejectUnauthorized: true };
   }
 
   return {
@@ -120,13 +117,6 @@ function buildStartupMessage(params: Record<string, string>): Buffer {
   msg.writeInt32BE(196608, 4); // Protocol 3.0
   body.copy(msg, 8);
   return msg;
-}
-
-function buildSslRequest(): Buffer {
-  const buf = Buffer.allocUnsafe(8);
-  buf.writeInt32BE(8, 0);
-  buf.writeInt32BE(80877103, 4); // 1234 << 16 | 5679
-  return buf;
 }
 
 function buildPacket(type: string, body: Buffer): Buffer {
@@ -289,67 +279,46 @@ function xorBuffers(a: Buffer, b: Buffer): Buffer {
 }
 
 /**
- * Zero-dependency native PostgreSQL wire protocol v3 connection.
+ * Zero-dependency native PostgreSQL wire protocol v3 connection over node:tls.
+ * Zero-dependency native PostgreSQL wire protocol v3 connection over node:tls.
  */
 export class PgNativeConnection {
-  private socket: net.Socket | tls.TLSSocket | null = null;
+  private socket: tls.TLSSocket | null = null;
   private buffer: Buffer = Buffer.alloc(0);
   private closed = false;
   private busy = false;
   private messageHandler: ((type: string, body: Buffer) => void) | null = null;
   private errorHandler: ((err: Error) => void) | null = null;
 
-  constructor(private readonly config: ParsedPostgresConfig) {}
+  constructor(private readonly config: ParsedPostgresConfig) { }
 
   public async connect(): Promise<void> {
-    const rawSocket = await new Promise<net.Socket>((resolve, reject) => {
-      const sock = net.createConnection({ host: this.config.host, port: this.config.port });
-      const timer = setTimeout(() => {
-        sock.destroy();
-        reject(new Error(`PostgreSQL connection timeout after ${this.config.connectionTimeoutMillis}ms`));
-      }, this.config.connectionTimeoutMillis);
+    if (this.config.ssl === false && this.config.sslMode === 'disable') {
+      throw new Error(
+        '[TracerNest-Logger] Plaintext TCP (node:net) is disabled by supply-chain policy. Use TLS/SSL (e.g. sslmode=require) or pass an existing pg.Pool / pg.Client via postgres.pool.'
+      );
+    }
 
-      sock.once('connect', () => {
+    const tlsOpts: tls.ConnectionOptions = typeof this.config.ssl === 'object'
+      ? { ...this.config.ssl, host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'] }
+      : { host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'], rejectUnauthorized: true };
+
+    const activeSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
+      const sock = tls.connect(tlsOpts, () => {
         clearTimeout(timer);
         resolve(sock);
       });
+      const timer = setTimeout(() => {
+        sock.destroy();
+        reject(new Error(`PostgreSQL TLS connection timeout after ${this.config.connectionTimeoutMillis}ms`));
+        reject(new Error(`PostgreSQL TLS connection timeout after ${this.config.connectionTimeoutMillis}ms`));
+      }, this.config.connectionTimeoutMillis);
+
       sock.once('error', (err) => {
         clearTimeout(timer);
         reject(err);
       });
     });
-
-    let activeSocket: net.Socket | tls.TLSSocket = rawSocket;
-
-    // Negotiate SSL if requested
-    if (this.config.ssl || this.config.sslMode === 'prefer') {
-      const sslAccepted = await new Promise<boolean>((resolve, reject) => {
-        const onData = (chunk: Buffer) => {
-          rawSocket.removeListener('error', onErr);
-          resolve(chunk[0] === 0x53); // 'S'
-        };
-        const onErr = (err: Error) => {
-          rawSocket.removeListener('data', onData);
-          reject(err);
-        };
-        rawSocket.once('data', onData);
-        rawSocket.once('error', onErr);
-        rawSocket.write(buildSslRequest());
-      });
-
-      if (sslAccepted) {
-        const tlsOpts: tls.ConnectionOptions = typeof this.config.ssl === 'object'
-          ? { ...this.config.ssl, socket: rawSocket, servername: this.config.host }
-          : { socket: rawSocket, servername: this.config.host, rejectUnauthorized: false };
-        activeSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
-          const tlsSock = tls.connect(tlsOpts, () => resolve(tlsSock));
-          tlsSock.once('error', reject);
-        });
-      } else if (this.config.ssl) {
-        rawSocket.destroy();
-        throw new Error('PostgreSQL server does not support SSL');
-      }
-    }
 
     this.socket = activeSocket;
     this.socket.on('data', (chunk: Buffer) => this.onData(chunk));
@@ -415,11 +384,9 @@ export class PgNativeConnection {
             return;
           }
           if (authType === 5) {
-            // MD5 password
-            const salt = body.subarray(4, 8);
-            const inner = createHash('md5').update(this.config.password + this.config.user).digest('hex');
-            const outer = 'md5' + createHash('md5').update(Buffer.concat([Buffer.from(inner, 'ascii'), salt])).digest('hex');
-            this.socket!.write(buildPasswordMessage(outer));
+            // Legacy MD5 password authentication is disabled due to weak hashing (CWE-916)
+            cleanup();
+            reject(new Error('Legacy PostgreSQL MD5 password authentication is disabled; configure PostgreSQL to use scram-sha-256'));
             return;
           }
           if (authType === 10) {
@@ -682,7 +649,7 @@ export class PgPool implements PgQueryable {
     this.activeCount = Math.max(0, this.activeCount - 1);
 
     if (this.ended || destroy || conn.isClosed()) {
-      conn.end().catch(() => {});
+      conn.end().catch(() => { });
       this.drainWaiters();
       return;
     }
@@ -696,12 +663,12 @@ export class PgPool implements PgQueryable {
 
     const timer = this.config.idleTimeoutMillis > 0
       ? setTimeout(() => {
-          const idx = this.idle.findIndex(i => i.conn === conn);
-          if (idx !== -1) {
-            this.idle.splice(idx, 1);
-            conn.end().catch(() => {});
-          }
-        }, this.config.idleTimeoutMillis)
+        const idx = this.idle.findIndex(i => i.conn === conn);
+        if (idx !== -1) {
+          this.idle.splice(idx, 1);
+          conn.end().catch(() => { });
+        }
+      }, this.config.idleTimeoutMillis)
       : undefined;
     if (timer && typeof timer.unref === 'function') timer.unref();
 
@@ -748,7 +715,7 @@ export class PgPool implements PgQueryable {
     const toClose = this.idle.splice(0, this.idle.length);
     await Promise.all(toClose.map(entry => {
       if (entry.timer) clearTimeout(entry.timer);
-      return entry.conn.end().catch(() => {});
+      return entry.conn.end().catch(() => { });
     }));
   }
 }
