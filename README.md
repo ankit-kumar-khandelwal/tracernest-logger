@@ -650,7 +650,7 @@ const tracer = new TracerNestLogger({
 
 ### 7. PostgreSQL & TimescaleDB Integration
 
-TracerNest supports **PostgreSQL** and **TimescaleDB** with zero runtime dependencies, using either its built-in native PostgreSQL wire-protocol v3 connection pool (`SCRAM-SHA-256`, `MD5`, TLS/SSL) or an externally supplied `pg.Pool` / `pg.Client`.
+TracerNest supports **PostgreSQL** and **TimescaleDB** with zero runtime dependencies, using either its built-in native PostgreSQL wire-protocol v3 connection pool (`SCRAM-SHA-256`, TLS/SSL) or an externally supplied `pg.Pool` / `pg.Client`.
 
 #### Option A: Connection String (`postgres://` or `postgresql://`)
 
@@ -1139,7 +1139,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`2.0.1`** (Next Provenance Release Prepared)
+Current Release: **`2.0.2`**
 
 ---
 
