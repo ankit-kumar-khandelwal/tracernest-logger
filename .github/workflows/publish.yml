@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish Package with Provenance
 
 on:
   release:
@@ -14,7 +14,9 @@ permissions:
 
 jobs:
   publish:
+    name: Verify, Build & Publish to npm (Provenance)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout Repository
@@ -25,17 +27,20 @@ jobs:
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
+          cache: npm
 
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Tests
-        run: npm test
-
-      - name: Build Package
+      - name: Build Project
         run: npm run build
 
-      - name: Publish to npm
+      - name: Run Security & Integration Tests
+        run: npm test
+        env:
+          CI: true
+
+      - name: Publish to npm with Cryptographic Provenance
         run: npm publish --provenance --access public
         env:
           # Note: The repository secret NPM_TOKEN is configured with npm's maximum 90-day

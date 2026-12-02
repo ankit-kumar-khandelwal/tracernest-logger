@@ -78,6 +78,10 @@
   ],
   "author": "TracerNest-Logger Contributors <ankitkhandelwal0003@gmail.com>",
   "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "typescript": "^5.9.3"

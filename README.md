@@ -1077,21 +1077,30 @@ TracerNest is hardened against common web and API attack vectors:
 
 ### Socket.dev & Supply-Chain Security Verification
 
-TracerNest maintains a top-tier security rating on [Socket.dev](https://socket.dev/npm/package/tracernest-logger):
+TracerNest is architected for strict static supply-chain verification on [Socket.dev](https://socket.dev/npm/package/tracernest-logger):
 - **Zero Runtime Dependencies (`dependencies: {}`):** Zero attack surface for nested dependency takeovers, malicious typosquats, or prototype pollutions.
 - **Zero Telemetry / No Phone-Home:** TracerNest transmits zero telemetry, metrics, or diagnostic data to third-party cloud servers. All logs remain 100% on your host machine.
-- **Declared Capabilities:** Static scanners flag `networkAccess` and `fsAccess`. These are core, intentional architectural primitives:
-  - `networkAccess`: Required for passive HTTP request/response interception (`node:http`), mounting the local `/tracernest` router, and dispatching operator-configured incident alerts (webhooks / SMTP).
-  - `fsAccess`: Required for local encrypted SQLite database storage and WAL journal locking.
+- **Verified Release Ownership & Provenance (`2.0.1+`):** Package releases published by an added collaborator (`2.0.1` onward) are from an **authenticated, authorized maintainer** explicitly granted publish permissions on npm and GitHub. All releases enforce 2FA and CI/CD cryptographic **npm Provenance** (`npm publish --provenance` via [`.github/workflows/publish.yml`](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/.github/workflows/publish.yml)) verifiable via `npm audit signatures`.
 
-For organizations running **Socket.dev CI** gates, whitelist TracerNest in your root `socket.yml`:
+#### Detailed Capability & Static Alert Analysis (Network Access, Filesystem Access, URL Strings)
+
+| Socket Capability | Modules Involved | Architectural Purpose & Safeguards |
+| :--- | :--- | :--- |
+| **`networkAccess`** (`node:http`, `node:tls`, `fetch`) | `logvault.ts`, `handler.ts`, `http-logger.ts`, `server.ts`, `pg-client.ts`, `alert-dispatcher.ts` | Mounts the local dashboard/API server and intercepts host HTTP traffic (`node:http`). Optional remote PostgreSQL/TimescaleDB storage and SMTP alerting enforce strict `node:tls` (`rejectUnauthorized: true`, zero raw `node:net`). Microsoft Teams webhooks enforce `https:`, verified Microsoft/Office domains, and SSRF IP/IMDS blocking. **Zero background network activity.** |
+| **`filesystemAccess`** (`node:fs`, `node:sqlite`) | `sql-store.ts`, `install-laravel.ts`, `server.ts` | Persists local encrypted SQLite WAL files, `.sql` exports, and restricted `0600` `.master.key` files inside the host-configured `dataDir` (cleaning obsolete SQLite files only after verified MySQL/PostgreSQL migration). CLI commands scaffold Laravel integration files and read explicit `--config` paths. |
+| **`urlStrings`** | `assets/*.svg`, `constants.ts` | Embedded dashboard UI is 100% air-gapped (`CSP default-src 'self'`). Microsoft Teams webhooks use Adaptive Card JSON without external `@context` URIs (`https://schema.org/extensions` removed). Only standard static SVG XML namespaces (`xmlns="http://www.w3.org/2000/svg"`) remain inside vector icon assets (never fetched over the network). |
+
+For organizations running **Socket.dev CI** gates, include TracerNest's declared observability capabilities in your root `socket.yml`:
 ```yaml
 # socket.yml
 project:
   ignore:
     - package: "tracernest-logger"
       issue: "networkAccess"
-      reason: "Self-hosted HTTP observability dashboard requiring local HTTP interception and dashboard routing."
+      reason: "Self-hosted HTTP observability, TLS PostgreSQL client, and operator-configured SMTP/Teams alerting."
+    - package: "tracernest-logger"
+      issue: "filesystemAccess"
+      reason: "Local SQLite WAL persistence, .sql backups, and 0600 .master.key storage inside configured dataDir."
 ```
 
 ### Production Security Checklist
@@ -1130,7 +1139,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`2.0.0`**
+Current Release: **`2.0.1`** (Next Provenance Release Prepared)
 
 ---
 

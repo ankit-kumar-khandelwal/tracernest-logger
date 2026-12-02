@@ -1,11 +1,66 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import * as tls from 'node:tls';
-import { execFileSync } from 'node:child_process';
-import { createHmac, pbkdf2Sync } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHmac, createSign, generateKeyPairSync, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { TracerNestLogger, PgPool, resolvePostgresConfig } from '../index';
+
+function derLen(len: number): Buffer {
+  if (len < 128) return Buffer.from([len]);
+  const bytes: number[] = [];
+  let n = len;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>= 8;
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derTag(tag: number, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  return Buffer.concat([Buffer.from([tag]), derLen(body.length), body]);
+}
+
+function derInt(val: Buffer): Buffer {
+  let buf = val;
+  while (buf.length > 1 && buf[0] === 0 && (buf[1] & 0x80) === 0) buf = buf.subarray(1);
+  if (buf[0] & 0x80) buf = Buffer.concat([Buffer.from([0]), buf]);
+  return derTag(0x02, buf);
+}
+
+function derUtc(d: Date): Buffer {
+  const p = (n: number) => String(n).padStart(2, '0');
+  const s = `${p(d.getUTCFullYear() % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+  return derTag(0x17, Buffer.from(s, 'ascii'));
+}
+
+/**
+ * Generates an ephemeral self-signed RSA-2048 X.509 v3 cert for 127.0.0.1 using only node:crypto
+ * so TLS tests do not depend on an external `openssl` binary.
+ */
+function createEphemeralLocalhostTlsCert(): { key: string; cert: string } {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'der' }
+  });
+  const sha256RsaAlg = derTag(0x30, Buffer.from([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00]));
+  const name = derTag(0x30, derTag(0x31, derTag(0x30, Buffer.from([0x06, 0x03, 0x55, 0x04, 0x03]), derTag(0x0c, Buffer.from('127.0.0.1', 'utf8')))));
+  const serial = derInt(Buffer.concat([Buffer.from([0x01]), randomBytes(7)]));
+  const now = Date.now();
+  const validity = derTag(0x30, derUtc(new Date(now - 3600_000)), derUtc(new Date(now + 86400_000)));
+  const bcExt = derTag(0x30, Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x13]), Buffer.from([0x01, 0x01, 0xff]), derTag(0x04, derTag(0x30, Buffer.from([0x01, 0x01, 0xff]))));
+  const sanExt = derTag(0x30, Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x11]), derTag(0x04, derTag(0x30, derTag(0x87, Buffer.from([127, 0, 0, 1])))));
+  const tbs = derTag(0x30,
+    derTag(0xa0, Buffer.from([0x02, 0x01, 0x02])),
+    serial, sha256RsaAlg, name, validity, name, publicKey,
+    derTag(0xa3, derTag(0x30, bcExt, sanExt))
+  );
+  const sig = createSign('SHA256').update(tbs).sign(privateKey);
+  const derCert = derTag(0x30, tbs, sha256RsaAlg, derTag(0x03, Buffer.concat([Buffer.from([0]), sig])));
+  const pem = `-----BEGIN CERTIFICATE-----\n${(derCert.toString('base64').match(/.{1,64}/g) || []).join('\n')}\n-----END CERTIFICATE-----\n`;
+  return { key: privateKey, cert: pem };
+}
 
 function buildBackendPacket(type: string, body: Buffer): Buffer {
   const buf = Buffer.allocUnsafe(5 + body.length);
@@ -104,20 +159,11 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   const password = 'super-secret-pg-password';
   const salt = Buffer.from('randomsalt123456', 'utf8');
   const iterations = 4096;
-  const certDir = `./test_pg_tls_${Date.now()}`;
-  mkdirSync(certDir, { recursive: true });
-  const keyFile = join(certDir, 'server.key');
-  const certFile = join(certDir, 'server.crt');
-  execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-    '-keyout', keyFile, '-out', certFile,
-    '-days', '1', '-subj', '/CN=127.0.0.1',
-    '-addext', 'subjectAltName=IP:127.0.0.1'
-  ], { stdio: 'ignore' });
+  const { key: serverKeyPem, cert: serverCertPem } = createEphemeralLocalhostTlsCert();
 
   const server = tls.createServer({
-    key: readFileSync(keyFile),
-    cert: readFileSync(certFile)
+    key: serverKeyPem,
+    cert: serverCertPem
   }, (socket) => {
     let buf: Buffer = Buffer.alloc(0);
     let authenticated = false;
@@ -224,7 +270,7 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
 
   const pool = new PgPool({
     connectionString: `postgresql://pguser:${encodeURIComponent(password)}@127.0.0.1:${addr.port}/testdb?sslmode=verify-full`,
-    ssl: { ca: readFileSync(certFile), rejectUnauthorized: true }
+    ssl: { ca: serverCertPem, rejectUnauthorized: true }
   });
   try {
     const res = await pool.query('SELECT id, ts, ok, meta FROM logs WHERE id = $1', [42]);
@@ -245,8 +291,6 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   } finally {
     await pool.end();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
-    if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
   }
 });
 
