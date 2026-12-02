@@ -9,19 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.1] - 2026-12-02
 
-### Security
-- **PostgreSQL TLS & Auth Hardening (`src/security/pg-client.ts`):**
-  - Enforced `rejectUnauthorized: true` by default for SSL-enabled PostgreSQL connections and boolean `ssl: true` configurations (explicit `ssl: { rejectUnauthorized: false }` or `ssl: { ca }` remains supported for self-signed certificates).
-  - Disabled legacy PostgreSQL MD5 password authentication (`authType === 5`) in favor of `SCRAM-SHA-256`.
-- **Linear-Time Regex Engine (`src/security/safe-regex.ts`):**
-  - Replaced `new RegExp(pattern, flags)` in `SafeRegex.safeCompile` with a zero-backtracking Thompson NFA (`LinearPatternMatcher`), eliminating `js/regex-injection` and guaranteeing $O(n \cdot m)$ ReDoS immunity.
-- **Polynomial Regex & Stack Trace Exposure Fixes (`src/core/logvault.ts`, `src/middleware/handler.ts`, `src/ui/dashboard-html.ts`):**
-  - Replaced `/\/+$/` and `/^\/+/` regex trimming with linear `while` + `slice` loops.
-  - Bounded the SVG event-handler attribute check in `sanitizeSvg` and rebuilt `integrations/laravel/dashboard.html`.
-  - Removed raw error/stack details from 500 JSON responses in `handler.ts` while preserving server-side `console.error` logging.
-- **Cryptographic Randomness & Test Hardening (`src/demo.ts`, `src/tests/logvault.test.ts`, `src/tests/integration.test.ts`, `src/tests/postgres.test.ts`):**
-  - Replaced `Math.random()` in `src/demo.ts` with `randomInt` and `randomBytes` from `node:crypto`.
-  - Replaced `<script>` regex extraction and URL-substring assertions in tests with `indexOf` slicing and host-part checks, and updated PostgreSQL TLS tests to verify with a SAN-enabled CA certificate.
+### Security & Supply-Chain Hardening
+- **Authorized Collaborator Publishing & Cryptographic Provenance (Socket.dev Ownership Signal):**
+  - Formally documented that npm releases from `2.0.1` onward include an authenticated, authorized project maintainer granted explicit repository and npm publish permissions.
+  - Added GitHub Actions OIDC provenance publishing workflow ([`.github/workflows/publish.yml`](.github/workflows/publish.yml)) and enabled `"publishConfig": { "access": "public", "provenance": true }` in `package.json` so releases carry cryptographically verifiable Sigstore/SLSA provenance (`npm audit signatures`).
+  - Updated [`SECURITY.md`](SECURITY.md) (`2.0.x` supported versions) and [`README.md`](README.md) with maintainer authorization and release verification instructions.
+- **Eliminated `https://schema.org/extensions` (`urlStrings` Alert):**
+  - Upgraded Microsoft Teams webhook payloads in `src/alerts/alert-dispatcher.ts` from legacy Office 365 `MessageCard` (`@context: 'https://schema.org/extensions'`) to standard Teams **Adaptive Card** attachment format (`application/vnd.microsoft.card.adaptive`), removing the `schema.org` external URL string from runtime artifacts.
+  - Added supply-chain regression test assertions confirming zero `schema.org` URLs in compiled `dist/alerts/alert-dispatcher.js`.
+- **Network Access & Filesystem Access Socket.dev Capability Analysis (`socket.yml`, `README.md`, `SECURITY.md`):**
+  - Added explicit per-module technical disclosures explaining why `networkAccess` (`node:http` local router/interception, `node:tls` PostgreSQL Wire v3 & implicit-TLS SMTP, HTTPS SSRF-guarded Teams webhooks) and `filesystemAccess` (`node:fs` for `SqlStore` SQLite WAL + `0600` `.master.key` persistence and CLI scaffolding) are intentionally required, with zero background telemetry.
+
+### Fixed
+- **Dashboard Theme, Dark Mode & Responsive Dialogs (`src/ui/dashboard-html.ts`, `integrations/laravel/dashboard.html`):**
+  - Applied Dark Midnight + Teal/Cyan Analogous palette across the console, modal headers/bodies/footers, auth cards, and mobile drawer navigation.
+  - Fixed variable scoping (`clientIpVal` / `realIpVal`) in `openLogModal()`, eliminated stale decrypted state bleed between inspected logs, synced decrypted UI state between modals and Inspect drawers, and added clear encrypted placeholder previews before decryption.
 
 ---
 

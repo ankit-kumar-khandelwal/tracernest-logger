@@ -5,14 +5,13 @@
 ### Stop guessing what's happening inside your backend. See it with TracerNest.
 
 **Self-hosted observability and operations dashboard for Node.js & Laravel 13 applications.**
-**Self-hosted observability and operations dashboard for Node.js & Laravel 13 applications.**
 
 *Centralized visibility into application logs, HTTP requests and responses, application health, operational diagnostics, and critical events through a configurable dashboard integrated directly into your existing backend.*
 
----
+<br />
 
-[![npm version](https://img.shields.io/npm/v/tracernest-logger)](https://www.npmjs.com/package/tracernest-logger)
-[![npm downloads](https://img.shields.io/npm/dm/tracernest-logger)](https://www.npmjs.com/package/tracernest-logger)
+[![npm version](https://img.shields.io/npm/v/tracernest-logger?style=flat-square)](https://www.npmjs.com/package/tracernest-logger)
+[![npm downloads](https://img.shields.io/npm/dm/tracernest-logger?style=flat-square)](https://www.npmjs.com/package/tracernest-logger)
 [![Socket Security](https://socket.dev/api/badge/npm/package/tracernest-logger)](https://socket.dev/npm/package/tracernest-logger)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-10B981.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-10B981.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/package.json)
@@ -21,7 +20,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/ankit-kumar-khandelwal/tracernest-logger?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/ankit-kumar-khandelwal/tracernest-logger?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/network/members)
 
-[**npm Package**](https://www.npmjs.com/package/tracernest-logger) &bull; [**GitHub Repository**](https://github.com/ankit-kumar-khandelwal/tracernest-logger) &bull; [**Documentation**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/introduction.md) &bull; [**Report an Issue**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues)
+[**npm Package**](https://www.npmjs.com/package/tracernest-logger) &bull; [**GitHub Repository**](https://github.com/ankit-kumar-khandelwal/tracernest-logger) &bull; [**Documentation**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/introduction.md) &bull; [**Security & Supply Chain**](#socketdev--supply-chain-security-verification) &bull; [**Report an Issue**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues)
 
 </div>
 
@@ -62,9 +61,7 @@ app.listen(3000, () => {
 
 ### Option B: Laravel 13 (PHP 8.2+)
 
-**Automated Setup (Zero Manual Copying)**:
-
-**Automated Setup (Zero Manual Copying)**:
+**Automated Setup (Zero Manual Copying):**
 
 ```bash
 # Method 1: Via Composer (Laravel Package Auto-Discovery)
@@ -83,6 +80,7 @@ npx tracernest-install-laravel
 
 ## Table of Contents
 
+- [⚡ Quick Start (30 Seconds)](#-quick-start-30-seconds)
 - [The Problem We Solve](#the-problem-we-solve)
 - [Why TracerNest?](#why-tracernest)
 - [Architecture & Topology](#architecture--topology)
@@ -104,13 +102,16 @@ npx tracernest-install-laravel
   - [6. MySQL Database & Connection Pool Integration](#6-mysql-database--connection-pool-integration)
   - [7. PostgreSQL & TimescaleDB Integration](#7-postgresql--timescaledb-integration)
   - [8. Laravel 13 Telemetry & Observability Integration](#8-laravel-13-telemetry--observability-integration-no-extra-ports-required)
-  - [9. PHP & Laravel Production Deployment (Zero node_modules Architecture)](#9-php--laravel-production-deployment-zero-nodemodules-architecture)
+  - [9. PHP & Laravel Production Deployment (Zero node_modules Architecture)](#9-php--laravel-production-deployment-zero-node_modules-architecture)
+- [Storage Folder Initialization Options](#storage-folder-initialization-options)
+- [Log Persistence & Restart Recovery](#log-persistence--restart-recovery)
 - [Configuration Reference](#configuration-reference)
 - [Security & Privacy](#security--privacy)
+  - [Socket.dev & Supply-Chain Security Verification](#socketdev--supply-chain-security-verification)
   - [Production Security Checklist](#production-security-checklist)
 - [Documentation Architecture](#documentation-architecture)
 - [Versioning Policy](#versioning-policy)
-- [Contributing & Community](#contributing--community)
+- [Community & Contributing](#community--contributing)
 - [License](#license)
 
 ---
@@ -281,7 +282,7 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 
 ### 5. Alerts & Integrations
 - **Zero-Dependency SMTP Email:** Pure Node.js TLS/TCP client for dispatching incident reports to team inboxes.
-- **Microsoft Teams Incoming Webhooks:** Formats and dispatches incident MessageCards directly to Teams channels.
+- **Microsoft Teams Incoming Webhooks:** Formats and dispatches incident Adaptive Cards directly to Teams channels.
 - **Automated Cooldown Throttling:** Built-in 30-second cooldown per channel prevents notification flooding during cascade failures.
 - **Interactive UI Testing:** Operators can trigger live test alerts directly from dashboard settings.
 
@@ -384,6 +385,8 @@ When a production-only bug occurs, TracerNest enables rapid triage:
 ---
 
 ## Integration Guides
+
+> Jump to: [Express.js](#1-expressjs) &bull; [Fastify](#2-fastify) &bull; [Native HTTP](#3-native-nodejs-http-server) &bull; [Standalone Port](#4-dedicated-standalone-port-optional) &bull; [Docker](#5-docker-container-deployment) &bull; [MySQL](#6-mysql-database--connection-pool-integration) &bull; [PostgreSQL / TimescaleDB](#7-postgresql--timescaledb-integration) &bull; [Laravel 13](#8-laravel-13-telemetry--observability-integration-no-extra-ports-required) &bull; [PHP Production](#9-php--laravel-production-deployment-zero-node_modules-architecture)
 
 ### 1. Express.js
 
@@ -759,7 +762,7 @@ php artisan tracernest:install
 ```
 
 #### Step 3: Register in Laravel 13
-If installed via Composer, routes are loaded automatically. If installed via npm, ensure `routes.php` is mounted in `routes/web.php`:
+1. **Routes Registration (`routes/web.php`):** If installed via Composer, routes are loaded automatically. If installed via npm, ensure `routes.php` is mounted in `routes/web.php`:
 ```php
 use Illuminate\Support\Facades\Route;
 
@@ -1077,21 +1080,30 @@ TracerNest is hardened against common web and API attack vectors:
 
 ### Socket.dev & Supply-Chain Security Verification
 
-TracerNest maintains a top-tier security rating on [Socket.dev](https://socket.dev/npm/package/tracernest-logger):
+TracerNest is architected for strict static supply-chain verification on [Socket.dev](https://socket.dev/npm/package/tracernest-logger):
 - **Zero Runtime Dependencies (`dependencies: {}`):** Zero attack surface for nested dependency takeovers, malicious typosquats, or prototype pollutions.
 - **Zero Telemetry / No Phone-Home:** TracerNest transmits zero telemetry, metrics, or diagnostic data to third-party cloud servers. All logs remain 100% on your host machine.
-- **Declared Capabilities:** Static scanners flag `networkAccess` and `fsAccess`. These are core, intentional architectural primitives:
-  - `networkAccess`: Required for passive HTTP request/response interception (`node:http`), mounting the local `/tracernest` router, and dispatching operator-configured incident alerts (webhooks / SMTP).
-  - `fsAccess`: Required for local encrypted SQLite database storage and WAL journal locking.
+- **Verified Release Ownership & Provenance (`2.0.1+`):** Package releases published by an added collaborator (`2.0.1` onward) are from an **authenticated, authorized maintainer** explicitly granted publish permissions on npm and GitHub. All releases enforce 2FA and CI/CD cryptographic **npm Provenance** (`npm publish --provenance` via [`.github/workflows/publish.yml`](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/.github/workflows/publish.yml)) verifiable via `npm audit signatures`.
 
-For organizations running **Socket.dev CI** gates, whitelist TracerNest in your root `socket.yml`:
+#### Detailed Capability & Static Alert Analysis (Network Access, Filesystem Access, URL Strings)
+
+| Socket Capability | Modules Involved | Architectural Purpose & Safeguards |
+| :--- | :--- | :--- |
+| **`networkAccess`** (`node:http`, `node:tls`, `fetch`) | `logvault.ts`, `handler.ts`, `http-logger.ts`, `server.ts`, `pg-client.ts`, `alert-dispatcher.ts` | Mounts the local dashboard/API server and intercepts host HTTP traffic (`node:http`). Optional remote PostgreSQL/TimescaleDB storage and SMTP alerting enforce strict `node:tls` (`rejectUnauthorized: true`, zero raw `node:net`). Microsoft Teams webhooks enforce `https:`, verified Microsoft/Office domains, and SSRF IP/IMDS blocking. **Zero background network activity.** |
+| **`filesystemAccess`** (`node:fs`, `node:sqlite`) | `sql-store.ts`, `install-laravel.ts`, `server.ts` | Persists local encrypted SQLite WAL files, `.sql` exports, and restricted `0600` `.master.key` files inside the host-configured `dataDir` (cleaning obsolete SQLite files only after verified MySQL/PostgreSQL migration). CLI commands scaffold Laravel integration files and read explicit `--config` paths. |
+| **`urlStrings`** | `assets/*.svg`, `constants.ts` | Embedded dashboard UI is 100% air-gapped (`CSP default-src 'self'`). Microsoft Teams webhooks use Adaptive Card JSON without external `@context` URIs (`https://schema.org/extensions` removed). Only standard static SVG XML namespaces (`xmlns="http://www.w3.org/2000/svg"`) remain inside vector icon assets (never fetched over the network). |
+
+For organizations running **Socket.dev CI** gates, include TracerNest's declared observability capabilities in your root `socket.yml`:
 ```yaml
 # socket.yml
 project:
   ignore:
     - package: "tracernest-logger"
       issue: "networkAccess"
-      reason: "Self-hosted HTTP observability dashboard requiring local HTTP interception and dashboard routing."
+      reason: "Self-hosted HTTP observability, TLS PostgreSQL client, and operator-configured SMTP/Teams alerting."
+    - package: "tracernest-logger"
+      issue: "filesystemAccess"
+      reason: "Local SQLite WAL persistence, .sql backups, and 0600 .master.key storage inside configured dataDir."
 ```
 
 ### Production Security Checklist
@@ -1108,18 +1120,20 @@ project:
 
 Complete architectural guides and deep dives are available in the [`docs/`](https://github.com/ankit-kumar-khandelwal/tracernest-logger/tree/main/docs) directory:
 
-- [**Introduction & Design Goals**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/introduction.md) &mdash; Design philosophy, problem context, and architecture.
-- [**Getting Started Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/getting-started.md) &mdash; Detailed installation and framework setup.
-- [**Configuration Reference**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/configuration.md) &mdash; Full options catalog and usage examples.
-- [**Application Logging**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/application-logging.md) &mdash; Console interception, framework support, and ring buffers.
-- [**API Observability**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/api-observability.md) &mdash; Request/response interception, circular safety, and exclusions.
-- [**Health & Diagnostics**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/health-monitoring.md) &mdash; Dual-tier health probes and system metrics.
-- [**Security & Privacy**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/security.md) &mdash; Threat models, remediations, and production checklists.
-- [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md) &mdash; Docker, Kubernetes, Nginx, and multi-instance clusters.
-- [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md) &mdash; Native telemetry flight recorder for Laravel 13, 12 & 11.
-- [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md) &mdash; Solutions to common operational edge cases.
-- [**Architecture Deep Dive**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md) &mdash; Internal component topology and memory lifecycles.
-- [**Production Debugging Playbook**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/production-debugging.md) &mdash; Step-by-step incident response playbook.
+| Guide | Topics Covered |
+| :--- | :--- |
+| [**Introduction & Design Goals**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/introduction.md) | Design philosophy, problem context, and architecture. |
+| [**Getting Started Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/getting-started.md) | Detailed installation and framework setup. |
+| [**Configuration Reference**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/configuration.md) | Full options catalog and usage examples. |
+| [**Application Logging**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/application-logging.md) | Console interception, framework support, and ring buffers. |
+| [**API Observability**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/api-observability.md) | Request/response interception, circular safety, and exclusions. |
+| [**Health & Diagnostics**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/health-monitoring.md) | Dual-tier health probes and system metrics. |
+| [**Security & Privacy**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/security.md) | Threat models, remediations, and production checklists. |
+| [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md) | Docker, Kubernetes, Nginx, and multi-instance clusters. |
+| [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md) | Native telemetry flight recorder for Laravel 13, 12 & 11. |
+| [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md) | Solutions to common operational edge cases. |
+| [**Architecture Deep Dive**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md) | Internal component topology and memory lifecycles. |
+| [**Production Debugging Playbook**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/production-debugging.md) | Step-by-step incident response playbook. |
 
 ---
 
@@ -1130,7 +1144,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`2.0.1`**
+Current Release: **`2.0.2`**
 
 ---
 

@@ -3326,12 +3326,14 @@ test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Run
   const handlerDist = readFileSync(join(__dirname, '../middleware/handler.js'), 'utf8');
   const dashDist = readFileSync(join(__dirname, '../ui/dashboard-html.js'), 'utf8');
   const resetDist = readFileSync(join(__dirname, '../bin/reset-admin.js'), 'utf8');
+  const alertDist = readFileSync(join(__dirname, '../alerts/alert-dispatcher.js'), 'utf8');
 
   assertOmitsHost(handlerDist, ['fonts', 'googleapis', 'com'], 'handler.js must not reference external Google Fonts CDN');
   assertOmitsHost(handlerDist, ['fonts', 'gstatic', 'com'], 'handler.js must not reference external Google Fonts static CDN');
   assert.ok(!handlerDist.includes('http://localhost'), 'handler.js must not contain fake http://localhost URL parsing base');
   assertOmitsHost(dashDist, ['fonts', 'googleapis', 'com'], 'dashboard-html.js must not embed external CDN font links');
   assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
+  assertOmitsHost(alertDist, ['schema', 'org'], 'alert-dispatcher.js must not reference legacy MessageCard context domain');
 });
 
 

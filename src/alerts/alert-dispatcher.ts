@@ -267,24 +267,51 @@ export class AlertDispatcher {
       throw new Error('Private or loopback IP addresses are strictly prohibited for webhooks');
     }
 
-    const themeColor = payload.level === 'error' ? 'ef4444' : 'f59e0b';
+    const accentColor = payload.level === 'error' ? 'Attention' : 'Warning';
     const isoTime = new Date(payload.timestamp).toISOString();
 
+    // Standard Microsoft Teams Adaptive Card envelope (omits external $schema URI cleanly)
     const teamsMessage = {
-      '@type': 'MessageCard',
-      '@context': 'https://schema.org/extensions',
+      type: 'message',
       summary: payload.title,
-      themeColor,
-      title: payload.title,
-      sections: [
+      attachments: [
         {
-          activityTitle: `TracerNest-Logger Incident Alert: [${payload.level.toUpperCase()}]`,
-          activitySubtitle: `Reported at ${isoTime}`,
-          facts: [
-            { name: 'Severity Level', value: payload.level.toUpperCase() },
-            { name: 'Stream Source', value: payload.source || 'TracerNest' }
-          ],
-          text: `\`\`\`\n${payload.message.slice(0, 1500)}\n\`\`\``
+          contentType: 'application/vnd.microsoft.card.adaptive',
+          contentUrl: null,
+          content: {
+            type: 'AdaptiveCard',
+            version: '1.4',
+            body: [
+              {
+                type: 'TextBlock',
+                text: payload.title,
+                weight: 'Bolder',
+                size: 'Medium',
+                color: accentColor,
+                wrap: true
+              },
+              {
+                type: 'TextBlock',
+                text: `TracerNest-Logger Incident Alert: [${payload.level.toUpperCase()}] • Reported at ${isoTime}`,
+                isSubtle: true,
+                spacing: 'Small',
+                wrap: true
+              },
+              {
+                type: 'FactSet',
+                facts: [
+                  { title: 'Severity Level', value: payload.level.toUpperCase() },
+                  { title: 'Stream Source', value: payload.source || 'TracerNest' }
+                ]
+              },
+              {
+                type: 'TextBlock',
+                text: `\`\`\`\n${payload.message.slice(0, 1500)}\n\`\`\``,
+                wrap: true,
+                fontType: 'Monospace'
+              }
+            ]
+          }
         }
       ]
     };
