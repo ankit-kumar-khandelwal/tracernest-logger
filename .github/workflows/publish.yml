@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish Package with Provenance
 
 on:
   release:
@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: npm-publish
@@ -20,28 +19,49 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    environment:
+      name: NPM_PACKAGE_PUBLISH
+      url: https://www.npmjs.com/package/tracernest-logger
+
+    permissions:
+      contents: read
+      id-token: write
+
     env:
       CI: true
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: 24
-          registry-url: 'https://registry.npmjs.org'
           cache: npm
 
       - name: Update npm
         run: npm install -g npm@latest
 
-      - name: Verify Environment
+      - name: Verify Publishing Environment
         run: |
+          echo "Node.js Version:"
           node --version
+
+          echo "NPM Version:"
           npm --version
+
+          echo "NPM Registry:"
           npm config get registry
+
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Workflow: $GITHUB_WORKFLOW_REF"
+          echo "Reference: $GITHUB_REF"
+
+          echo "Package Configuration:"
+          npm pkg get name version repository publishConfig
 
       - name: Install Dependencies
         run: npm ci
@@ -51,8 +71,40 @@ jobs:
 
       - name: Run Security & Integration Tests
         run: npm test
-        env:
-          CI: true
+
+      - name: Verify Package Contents
+        run: npm pack --dry-run
+
+      - name: Verify Package Version Availability
+        run: |
+          PACKAGE_NAME=$(node -p "require('./package.json').name")
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+
+          echo "Preparing to publish ${PACKAGE_NAME}@${PACKAGE_VERSION}"
+
+          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version \
+            --registry=https://registry.npmjs.org/ > /dev/null 2>&1; then
+            echo "::error::Package version already exists."
+            exit 1
+          fi
 
       - name: Publish to npm with Cryptographic Provenance
-        run: npm publish --provenance --access public
+        run: |
+          npm publish \
+            --provenance \
+            --access public \
+            --registry=https://registry.npmjs.org/
+
+      - name: Publishing Summary
+        run: |
+          PACKAGE_NAME=$(node -p "require('./package.json').name")
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+
+          echo "## NPM Publishing Successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Package: ${PACKAGE_NAME}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Version: ${PACKAGE_VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authentication: OIDC Trusted Publishing" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Provenance: Enabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Environment: NPM_PACKAGE_PUBLISH" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Registry: https://www.npmjs.com/package/${PACKAGE_NAME}" >> "$GITHUB_STEP_SUMMARY"
