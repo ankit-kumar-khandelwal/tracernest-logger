@@ -82,7 +82,7 @@ test('PostgreSQL: resolvePostgresConfig parses postgres:// and postgresql:// URL
   assert.strictEqual(cfg1.password, 'p@ss');
   assert.strictEqual(cfg1.database, 'observability');
   assert.strictEqual(cfg1.sslMode, 'require');
-  assert.deepStrictEqual(cfg1.ssl, { rejectUnauthorized: false });
+  assert.deepStrictEqual(cfg1.ssl, { rejectUnauthorized: true });
   assert.strictEqual(cfg1.applicationName, 'tn-app');
   assert.strictEqual(cfg1.connectionTimeoutMillis, 5000);
 
@@ -111,7 +111,8 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
     '-keyout', keyFile, '-out', certFile,
-    '-days', '1', '-subj', '/CN=127.0.0.1'
+    '-days', '1', '-subj', '/CN=127.0.0.1',
+    '-addext', 'subjectAltName=IP:127.0.0.1'
   ], { stdio: 'ignore' });
 
   const server = tls.createServer({
@@ -221,7 +222,10 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address() as { port: number };
 
-  const pool = new PgPool(`postgresql://pguser:${encodeURIComponent(password)}@127.0.0.1:${addr.port}/testdb?sslmode=require`);
+  const pool = new PgPool({
+    connectionString: `postgresql://pguser:${encodeURIComponent(password)}@127.0.0.1:${addr.port}/testdb?sslmode=verify-full`,
+    ssl: { ca: readFileSync(certFile), rejectUnauthorized: true }
+  });
   try {
     const res = await pool.query('SELECT id, ts, ok, meta FROM logs WHERE id = $1', [42]);
     assert.strictEqual(res.rows.length, 1);
@@ -241,6 +245,7 @@ test('PostgreSQL: PgPool & PgNativeConnection wire protocol (SCRAM-SHA-256, Exte
   } finally {
     await pool.end();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
     if (existsSync(certDir)) rmSync(certDir, { recursive: true, force: true });
   }
 });

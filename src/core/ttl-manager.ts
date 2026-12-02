@@ -118,7 +118,7 @@ export class TTLManager {
 
   public addRule(rule: Omit<TTLRule, 'id'> & { id?: string }): TTLRule {
     const id = rule.id || `ttl_${Date.now()}_${randomBytes(3).toString('hex')}`;
-    let compiledRegex: RegExp | undefined = undefined;
+    let compiledRegex: { test(input: string): boolean } | undefined = undefined;
 
     if (rule.pattern && rule.pattern.trim().length > 0) {
       const trimmedPattern = rule.pattern.trim();

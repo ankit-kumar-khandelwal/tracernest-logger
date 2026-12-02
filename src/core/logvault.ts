@@ -140,8 +140,11 @@ export class TracerNestLogger {
     let publicPath = effectiveConfig.publicPath;
     if (!publicPath && effectiveConfig.apiPrefix) {
       const pfx = effectiveConfig.apiPrefix.startsWith('/') ? effectiveConfig.apiPrefix : '/' + effectiveConfig.apiPrefix;
-      const cleanPfx = pfx.replace(/\/+$/, '');
-      publicPath = `${cleanPfx}/${basePath.replace(/^\/+/, '')}`;
+      let cleanPfx = pfx;
+      while (cleanPfx.endsWith('/')) cleanPfx = cleanPfx.slice(0, -1);
+      let cleanBase = basePath;
+      while (cleanBase.startsWith('/')) cleanBase = cleanBase.slice(1);
+      publicPath = `${cleanPfx}/${cleanBase}`;
     }
     this.publicPath = publicPath || basePath;
 

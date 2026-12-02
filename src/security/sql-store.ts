@@ -29,7 +29,7 @@ try {
 import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
 import { FastCrypto, EncryptedPayload } from './fast-crypto';
 import { CryptoSecurity } from './crypto';
-import { SafeRegex } from './safe-regex';
+import { SafeRegex, SafePatternMatcher } from './safe-regex';
 import { PgPool, PgQueryable } from './pg-client';
 
 export interface StoredAlertConfig {
@@ -2020,7 +2020,7 @@ export class SqlStore {
       params.push(to);
     }
 
-    let regex: RegExp | null = null;
+    let regex: SafePatternMatcher | null = null;
     if (search && search.trim().length > 0) {
       const s = search.trim();
       if (isRegex) {
