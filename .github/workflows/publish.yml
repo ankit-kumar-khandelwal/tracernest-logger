@@ -1,8 +1,9 @@
-name: Publish Package with Provenance
+name: Publish to npm
 
 on:
   release:
     types: [published]
+
 
   workflow_dispatch:
 
