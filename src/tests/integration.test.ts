@@ -3333,7 +3333,7 @@ test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Run
   assert.ok(!handlerDist.includes('http://localhost'), 'handler.js must not contain fake http://localhost URL parsing base');
   assertOmitsHost(dashDist, ['fonts', 'googleapis', 'com'], 'dashboard-html.js must not embed external CDN font links');
   assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
-  assert.ok(!alertDist.includes('schema.org'), 'alert-dispatcher.js must not carry legacy schema.org/extensions URL');
+  assertOmitsHost(alertDist, ['schema', 'org'], 'alert-dispatcher.js must not reference legacy MessageCard context domain');
 });
 
 
