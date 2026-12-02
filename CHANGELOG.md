@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.1] - 2026-12-02
+
+### Security
+- **PostgreSQL TLS & Auth Hardening (`src/security/pg-client.ts`):**
+  - Enforced `rejectUnauthorized: true` by default for SSL-enabled PostgreSQL connections and boolean `ssl: true` configurations (explicit `ssl: { rejectUnauthorized: false }` or `ssl: { ca }` remains supported for self-signed certificates).
+  - Disabled legacy PostgreSQL MD5 password authentication (`authType === 5`) in favor of `SCRAM-SHA-256`.
+- **Linear-Time Regex Engine (`src/security/safe-regex.ts`):**
+  - Replaced `new RegExp(pattern, flags)` in `SafeRegex.safeCompile` with a zero-backtracking Thompson NFA (`LinearPatternMatcher`), eliminating `js/regex-injection` and guaranteeing $O(n \cdot m)$ ReDoS immunity.
+- **Polynomial Regex & Stack Trace Exposure Fixes (`src/core/logvault.ts`, `src/middleware/handler.ts`, `src/ui/dashboard-html.ts`):**
+  - Replaced `/\/+$/` and `/^\/+/` regex trimming with linear `while` + `slice` loops.
+  - Bounded the SVG event-handler attribute check in `sanitizeSvg` and rebuilt `integrations/laravel/dashboard.html`.
+  - Removed raw error/stack details from 500 JSON responses in `handler.ts` while preserving server-side `console.error` logging.
+- **Cryptographic Randomness & Test Hardening (`src/demo.ts`, `src/tests/logvault.test.ts`, `src/tests/integration.test.ts`, `src/tests/postgres.test.ts`):**
+  - Replaced `Math.random()` in `src/demo.ts` with `randomInt` and `randomBytes` from `node:crypto`.
+  - Replaced `<script>` regex extraction and URL-substring assertions in tests with `indexOf` slicing and host-part checks, and updated PostgreSQL TLS tests to verify with a SAN-enabled CA certificate.
+
+---
+
 ## [2.0.0] - 2026-12-01
 
 ### Added
