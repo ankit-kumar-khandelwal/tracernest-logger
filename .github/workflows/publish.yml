@@ -52,11 +52,16 @@ jobs:
             exit 0
           fi
 
+          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE_SHA}:package.json" 2>/dev/null; then
+            echo "No previous commit package.json found. Proceeding with publish check."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           PREVIOUS_VERSION=$(git show "${BEFORE_SHA}:package.json" | \
             node -e "console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).version)")
 
           echo "Previous Version: $PREVIOUS_VERSION"
-          echo "Current Version: $CURRENT_VERSION"
 
           if [ "$PREVIOUS_VERSION" != "$CURRENT_VERSION" ]; then
             echo "Package version changed."
@@ -83,22 +88,12 @@ jobs:
       contents: read
       id-token: write
 
-    environment:
-      name: NPM_PACKAGE_PUBLISH
-      url: https://www.npmjs.com/package/tracernest-logger
-
-    permissions:
-      contents: read
-      id-token: write
-
     env:
       CI: true
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
-        with:
-          persist-credentials: false
         with:
           persist-credentials: false
 
@@ -111,7 +106,6 @@ jobs:
       - name: Update npm
         run: npm install -g npm@latest
 
-      - name: Verify Publishing Environment
       - name: Verify Publishing Environment
         run: |
           echo "Node.js Version:"
@@ -135,22 +129,6 @@ jobs:
 
       - name: Run Security & Integration Tests
         run: npm test
-
-      - name: Verify Package Contents
-        run: npm pack --dry-run
-
-      - name: Verify Package Version Availability
-        run: |
-          PACKAGE_NAME=$(node -p "require('./package.json').name")
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
-
-          echo "Preparing to publish ${PACKAGE_NAME}@${PACKAGE_VERSION}"
-
-          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version \
-            --registry=https://registry.npmjs.org/ > /dev/null 2>&1; then
-            echo "::error::Package version already exists."
-            exit 1
-          fi
 
       - name: Verify Package Contents
         run: npm pack --dry-run
