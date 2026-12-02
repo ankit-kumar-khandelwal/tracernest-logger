@@ -85,9 +85,7 @@ export function resolvePostgresConfig(config: string | PostgresConfig): ParsedPo
 
   let ssl: boolean | Record<string, any> = cfg.ssl ?? false;
   if (cfg.ssl === undefined && sslMode && sslMode !== 'disable' && sslMode !== 'allow') {
-    ssl = sslMode === 'verify-full' || sslMode === 'verify-ca'
-      ? { rejectUnauthorized: true }
-      : { rejectUnauthorized: false };
+    ssl = { rejectUnauthorized: true };
   }
 
   return {
@@ -302,7 +300,7 @@ export class PgNativeConnection {
 
     const tlsOpts: tls.ConnectionOptions = typeof this.config.ssl === 'object'
       ? { ...this.config.ssl, host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'] }
-      : { host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'], rejectUnauthorized: false };
+      : { host: this.config.host, port: this.config.port, servername: this.config.host, ALPNProtocols: ['postgresql'], rejectUnauthorized: true };
 
     const activeSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
       const sock = tls.connect(tlsOpts, () => {
@@ -384,11 +382,9 @@ export class PgNativeConnection {
             return;
           }
           if (authType === 5) {
-            // MD5 password
-            const salt = body.subarray(4, 8);
-            const inner = createHash('md5').update(this.config.password + this.config.user).digest('hex');
-            const outer = 'md5' + createHash('md5').update(Buffer.concat([Buffer.from(inner, 'ascii'), salt])).digest('hex');
-            this.socket!.write(buildPasswordMessage(outer));
+            // Legacy MD5 password authentication is disabled due to weak hashing (CWE-916)
+            cleanup();
+            reject(new Error('Legacy PostgreSQL MD5 password authentication is disabled; configure PostgreSQL to use scram-sha-256'));
             return;
           }
           if (authType === 10) {

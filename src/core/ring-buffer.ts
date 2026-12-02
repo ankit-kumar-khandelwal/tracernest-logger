@@ -1,6 +1,6 @@
 import { freemem, totalmem } from 'os';
 import { LogEntry, LogLevel, LogQueryOptions, LogQueryResult, TraceNestStats, LogVaultStats } from '../types';
-import { SafeRegex } from '../security/safe-regex';
+import { SafeRegex, SafePatternMatcher } from '../security/safe-regex';
 import { SqlStore } from '../security/sql-store';
 
 export class RingBuffer {
@@ -175,7 +175,7 @@ export class RingBuffer {
       sortBy = 'timestamp'
     } = options;
 
-    let regex: RegExp | null = null;
+    let regex: SafePatternMatcher | null = null;
     let searchLower = search && !isRegex ? search.toLowerCase() : null;
 
     if (search && isRegex) {

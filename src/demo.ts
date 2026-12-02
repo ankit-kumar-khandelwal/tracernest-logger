@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { randomBytes, randomInt } from 'node:crypto';
 import { TracerNestLogger } from './index';
 
 const PORT = 3000;
@@ -196,9 +197,9 @@ server.listen(PORT, () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            username: 'operator_' + Math.floor(Math.random() * 10 + 1),
-            password: 'HighlyConfidentialPassword' + Math.floor(Math.random() * 1000),
-            apiKey: 'sk_live_' + Math.random().toString(36).substring(2, 12)
+            username: 'operator_' + randomInt(1, 11),
+            password: 'HighlyConfidentialPassword' + randomInt(0, 1000),
+            apiKey: 'sk_live_' + randomBytes(6).toString('hex')
           })
         });
       } else if (simCycle % 5 === 0) {

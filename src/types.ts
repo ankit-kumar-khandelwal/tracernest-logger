@@ -126,7 +126,7 @@ export interface TTLRule {
   level?: LogLevel | 'all';
   source?: 'stdout' | 'stderr' | 'api' | 'http' | 'internal' | 'all';
   pattern?: string; // Regex or substring to match in message or URL
-  compiledRegex?: RegExp;
+  compiledRegex?: { test(input: string): boolean };
   ttlSeconds: number; // Duration before deletion
   createdAt?: number;
 }
