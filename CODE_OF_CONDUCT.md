@@ -46,8 +46,8 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leadership at:
 
-**`ankitkhandelwal0003@gmail.com`**  
-*(or `ankitkhandelwal0003@gmail.com`)*
+**`info@tracernest.online`**  
+*(or directly to maintainer `ankit@tracernest.online`)*
 
 All complaints will be reviewed and investigated promptly and fairly. All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

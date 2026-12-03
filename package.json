@@ -76,7 +76,7 @@
     "graceful-shutdown",
     "developer-tools"
   ],
-  "author": "TracerNest-Logger Contributors <ankitkhandelwal0003@gmail.com>",
+  "author": "TracerNest-Logger Contributors <ankit@tracernest.online>",
   "license": "Apache-2.0",
   "publishConfig": {
     "access": "public",
