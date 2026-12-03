@@ -1,35 +1,52 @@
-name: Sync NPM to GitHub Packages
+name: Sync NPM to GitHub Packages and Releases
 
 on:
   workflow_dispatch:
 
-  release:
-    types: [published]
+  workflow_run:
+    workflows:
+      - "Publish Package with Provenance"
+    types:
+      - completed
+    branches:
+      - main
 
   schedule:
     - cron: '0 0 * * *'
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
-  group: github-packages-sync
+  group: github-packages-and-releases-sync
   cancel-in-progress: false
 
 jobs:
   sync:
-    name: Synchronize Published Versions
+    name: Synchronize Packages and Releases
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
 
     env:
       SOURCE_PACKAGE: tracernest-logger
       TARGET_PACKAGE: '@ankit-kumar-khandelwal/tracernest-logger'
+
       SOURCE_REGISTRY: https://registry.npmjs.org
       TARGET_REGISTRY: https://npm.pkg.github.com
-      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
 
     steps:
+      # --------------------------------------------------
+      # Setup Node.js
+      # --------------------------------------------------
+
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
@@ -37,29 +54,62 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: '@ankit-kumar-khandelwal'
 
-      - name: Fetch and Synchronize Versions
+      # --------------------------------------------------
+      # Fetch Published NPM Versions
+      # --------------------------------------------------
+
+      - name: Fetch Published NPM Versions
         shell: bash
         run: |
           set -euo pipefail
 
           echo "Fetching published npm versions..."
 
-          VERSIONS=$(npm view "$SOURCE_PACKAGE" versions \
+          npm view "$SOURCE_PACKAGE" versions \
             --json \
-            --registry="$SOURCE_REGISTRY")
+            --registry="$SOURCE_REGISTRY" |
+            jq -r 'if type == "array" then .[] else . end' \
+            > versions.txt
 
-          echo "$VERSIONS" | jq -r '.[]' > versions.txt
+          if [[ ! -s versions.txt ]]; then
+            echo "::error::No published npm versions found."
+            exit 1
+          fi
 
           TOTAL=$(wc -l < versions.txt)
 
-          echo "Total npm versions: $TOTAL"
+          echo "Total published versions: $TOTAL"
+
+          cat versions.txt
+
+          echo "# TracerNest Synchronization Report" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "**Total published npm versions:** $TOTAL" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      # --------------------------------------------------
+      # Synchronize GitHub Packages
+      # --------------------------------------------------
+
+      - name: Synchronize GitHub Packages
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+        run: |
+          set -euo pipefail
 
           PUBLISHED=0
           SKIPPED=0
 
           while IFS= read -r VERSION; do
 
-            echo "Checking version: $VERSION"
+            echo "======================================"
+            echo "Checking package version: $VERSION"
+            echo "======================================"
 
             ERROR_FILE=$(mktemp)
 
@@ -68,14 +118,21 @@ jobs:
               > /dev/null 2>"$ERROR_FILE"; then
 
               echo "Version $VERSION already exists."
+
               SKIPPED=$((SKIPPED + 1))
+
               rm -f "$ERROR_FILE"
+
               continue
 
             elif ! grep -q "E404" "$ERROR_FILE"; then
 
+              echo "::error::GitHub Packages registry check failed."
+
               cat "$ERROR_FILE"
+
               rm -f "$ERROR_FILE"
+
               exit 1
 
             fi
@@ -85,7 +142,11 @@ jobs:
             WORK_DIR=$(mktemp -d)
 
             (
+              trap 'rm -rf "$WORK_DIR"' EXIT
+
               cd "$WORK_DIR"
+
+              echo "Downloading original npm package..."
 
               TARBALL=$(npm pack "$SOURCE_PACKAGE@$VERSION" \
                 --registry="$SOURCE_REGISTRY" \
@@ -96,44 +157,54 @@ jobs:
 
               cd package
 
-              npm pkg set \
-                "name=$TARGET_PACKAGE"
+              echo "Configuring scoped package..."
+
+              npm pkg set "name=$TARGET_PACKAGE"
 
               npm pkg set \
                 "publishConfig.registry=$TARGET_REGISTRY"
 
-              npm pkg set \
-                "repository.type=git"
+              npm pkg set "repository.type=git"
 
               npm pkg set \
-                "repository.url=git+https://github.com/ankit-kumar-khandelwal/tracernest-logger.git"
+                "repository.url=git+https://github.com/$GH_REPO.git"
 
               npm pkg delete publishConfig.provenance
+              npm pkg delete publishConfig.tag
+
+              echo "Publishing $TARGET_PACKAGE@$VERSION..."
 
               npm publish \
                 --registry="$TARGET_REGISTRY" \
                 --ignore-scripts \
                 --tag migration
-
             )
-
-            rm -rf "$WORK_DIR"
 
             PUBLISHED=$((PUBLISHED + 1))
 
-            echo "Successfully published $VERSION"
+            echo "Successfully published version $VERSION"
 
           done < versions.txt
 
-          echo "## GitHub Packages Synchronization" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Metric | Count |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|---|---:|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Total npm versions | $TOTAL |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Newly published | $PUBLISHED |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Already available | $SKIPPED |" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo ""
+            echo "## GitHub Packages"
+            echo ""
+            echo "| Metric | Count |"
+            echo "|---|---:|"
+            echo "| Newly published versions | $PUBLISHED |"
+            echo "| Existing versions skipped | $SKIPPED |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # --------------------------------------------------
+      # Synchronize NPM Distribution Tags
+      # --------------------------------------------------
 
       - name: Synchronize Distribution Tags
         shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
         run: |
           set -euo pipefail
 
@@ -141,21 +212,393 @@ jobs:
             --json \
             --registry="$SOURCE_REGISTRY")
 
+          {
+            echo ""
+            echo "## Distribution Tags"
+            echo ""
+            echo "| Tag | Version |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           while IFS=$'\t' read -r TAG VERSION; do
 
             echo "Synchronizing $TAG -> $VERSION"
 
-            npm dist-tag add "$TARGET_PACKAGE@$VERSION" "$TAG" \
+            npm dist-tag add \
+              "$TARGET_PACKAGE@$VERSION" \
+              "$TAG" \
               --registry="$TARGET_REGISTRY"
+
+            echo "| $TAG | $VERSION |" \
+              >> "$GITHUB_STEP_SUMMARY"
 
           done < <(
             echo "$TAGS" |
             jq -r 'to_entries[] | [.key, .value] | @tsv'
           )
 
-          if ! echo "$TAGS" | jq -e 'has("migration")' > /dev/null; then
+          # Remove temporary migration tag if it is not
+          # present in the original npm package.
 
-            npm dist-tag rm "$TARGET_PACKAGE" migration \
-              --registry="$TARGET_REGISTRY" || true
+          if ! echo "$TAGS" |
+            jq -e 'has("migration")' > /dev/null; then
+
+            TARGET_TAGS=$(npm view "$TARGET_PACKAGE" \
+              dist-tags \
+              --json \
+              --registry="$TARGET_REGISTRY")
+
+            if echo "$TARGET_TAGS" |
+              jq -e 'has("migration")' > /dev/null; then
+
+              npm dist-tag rm \
+                "$TARGET_PACKAGE" migration \
+                --registry="$TARGET_REGISTRY"
+
+            fi
 
           fi
+
+      # --------------------------------------------------
+      # Synchronize GitHub Releases
+      # --------------------------------------------------
+
+      - name: Synchronize GitHub Releases
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CREATED=0
+          SKIPPED=0
+          UNRESOLVED=0
+
+          while IFS= read -r VERSION; do
+
+            TAG="v${VERSION}"
+
+            echo "======================================"
+            echo "Checking GitHub release: $TAG"
+            echo "======================================"
+
+            # Preserve existing GitHub releases.
+
+            ERROR_FILE=$(mktemp)
+
+            if gh api \
+              "repos/$GH_REPO/releases/tags/$TAG" \
+              > /dev/null 2>"$ERROR_FILE"; then
+
+              echo "Release $TAG already exists."
+
+              SKIPPED=$((SKIPPED + 1))
+
+              rm -f "$ERROR_FILE"
+
+              continue
+
+            elif ! grep -q "HTTP 404" "$ERROR_FILE"; then
+
+              cat "$ERROR_FILE"
+
+              rm -f "$ERROR_FILE"
+
+              exit 1
+
+            fi
+
+            rm -f "$ERROR_FILE"
+
+            # Resolve the original npm publication commit.
+
+            GIT_HEAD=$(npm view "$SOURCE_PACKAGE@$VERSION" \
+              gitHead \
+              --registry="$SOURCE_REGISTRY")
+
+            # Check whether the original Git tag exists.
+
+            ERROR_FILE=$(mktemp)
+
+            if gh api \
+              "repos/$GH_REPO/git/ref/tags/$TAG" \
+              > /dev/null 2>"$ERROR_FILE"; then
+
+              echo "Existing Git tag found: $TAG"
+
+              rm -f "$ERROR_FILE"
+
+            elif grep -q "HTTP 404" "$ERROR_FILE"; then
+
+              rm -f "$ERROR_FILE"
+
+              # Never create a historical tag at an
+              # unrelated commit or the current main branch.
+
+              if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
+
+                echo "::warning::Missing valid gitHead for $TAG"
+
+                UNRESOLVED=$((UNRESOLVED + 1))
+
+                continue
+
+              fi
+
+              ERROR_FILE=$(mktemp)
+
+              if gh api \
+                "repos/$GH_REPO/commits/$GIT_HEAD" \
+                > /dev/null 2>"$ERROR_FILE"; then
+
+                rm -f "$ERROR_FILE"
+
+                echo "Creating tag $TAG at $GIT_HEAD"
+
+                gh api \
+                  --method POST \
+                  "repos/$GH_REPO/git/refs" \
+                  -f ref="refs/tags/$TAG" \
+                  -f sha="$GIT_HEAD"
+
+              elif grep -q "HTTP 404" "$ERROR_FILE"; then
+
+                rm -f "$ERROR_FILE"
+
+                echo "::warning::Original commit unavailable for $TAG"
+
+                UNRESOLVED=$((UNRESOLVED + 1))
+
+                continue
+
+              else
+
+                cat "$ERROR_FILE"
+
+                rm -f "$ERROR_FILE"
+
+                exit 1
+
+              fi
+
+            else
+
+              cat "$ERROR_FILE"
+
+              rm -f "$ERROR_FILE"
+
+              exit 1
+
+            fi
+
+            # Download original npm release artifact.
+
+            WORK_DIR=$(mktemp -d)
+
+            (
+              trap 'rm -rf "$WORK_DIR"' EXIT
+
+              TARBALL=$(npm pack "$SOURCE_PACKAGE@$VERSION" \
+                --registry="$SOURCE_REGISTRY" \
+                --ignore-scripts \
+                --pack-destination="$WORK_DIR" \
+                --silent)
+
+              PUBLISHED_DATE=$(npm view "$SOURCE_PACKAGE" \
+                time \
+                --json \
+                --registry="$SOURCE_REGISTRY" |
+                jq -r --arg version "$VERSION" \
+                '.[$version] // "Unavailable"')
+
+              # Generate release notes.
+
+              NOTES_FILE="$WORK_DIR/release-notes.md"
+
+              cat > "$NOTES_FILE" <<EOF
+          ## TracerNest Logger v${VERSION}
+
+          This release has been synchronized from the original
+          published npm package.
+
+          ### Package Information
+
+          | Property | Value |
+          |---|---|
+          | Package | tracernest-logger |
+          | Version | ${VERSION} |
+          | Original npm publication | ${PUBLISHED_DATE} |
+          | Distribution | npm and GitHub Packages |
+
+          ### Installation
+
+          Install using npm:
+
+          \`\`\`bash
+          npm install tracernest-logger@${VERSION}
+          \`\`\`
+
+          Install using GitHub Packages:
+
+          \`\`\`bash
+          npm install @ankit-kumar-khandelwal/tracernest-logger@${VERSION}
+          \`\`\`
+
+          GitHub Packages requires registry configuration
+          and appropriate authentication.
+
+          ### Release Artifact
+
+          The attached npm tarball is downloaded from the
+          original public npm registry.
+
+          ### Resources
+
+          - Website: https://tracernest.info
+          - Benchmarks: https://tracernest.online
+          - npm: https://www.npmjs.com/package/tracernest-logger/v/${VERSION}
+          - GitHub: https://github.com/${GH_REPO}
+
+          ---
+
+          Automatically synchronized from npm by GitHub Actions.
+          EOF
+
+              RELEASE_ARGS=(
+                "$TAG"
+                "$WORK_DIR/$TARBALL"
+                --repo "$GH_REPO"
+                --title "TracerNest Logger v$VERSION"
+                --notes-file "$NOTES_FILE"
+                --verify-tag
+                --latest=false
+              )
+
+              # Mark semantic-version prereleases.
+
+              if [[ "$VERSION" == *-* ]]; then
+                RELEASE_ARGS+=(--prerelease)
+              fi
+
+              echo "Creating GitHub release $TAG..."
+
+              gh release create "${RELEASE_ARGS[@]}"
+
+            )
+
+            CREATED=$((CREATED + 1))
+
+            echo "Successfully created release $TAG"
+
+          done < versions.txt
+
+          {
+            echo ""
+            echo "## GitHub Releases"
+            echo ""
+            echo "| Metric | Count |"
+            echo "|---|---:|"
+            echo "| Newly created releases | $CREATED |"
+            echo "| Existing releases skipped | $SKIPPED |"
+            echo "| Unresolved historical versions | $UNRESOLVED |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # --------------------------------------------------
+      # Synchronize Latest GitHub Release
+      # --------------------------------------------------
+
+      - name: Synchronize Latest Release
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          LATEST_VERSION=$(npm view "$SOURCE_PACKAGE" \
+            dist-tags.latest \
+            --registry="$SOURCE_REGISTRY")
+
+          TAG="v${LATEST_VERSION}"
+
+          echo "Latest npm version: $LATEST_VERSION"
+
+          {
+            echo ""
+            echo "## Latest Release"
+            echo ""
+            echo "**npm latest version:** $LATEST_VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          ERROR_FILE=$(mktemp)
+
+          if RELEASE_DATA=$(gh api \
+            "repos/$GH_REPO/releases/tags/$TAG" \
+            2>"$ERROR_FILE"); then
+
+            rm -f "$ERROR_FILE"
+
+            if echo "$RELEASE_DATA" |
+              jq -e '.draft or .prerelease' > /dev/null; then
+
+              echo "::warning::Cannot mark draft or prerelease as latest."
+
+              exit 0
+
+            fi
+
+            gh release edit "$TAG" \
+              --repo "$GH_REPO" \
+              --latest
+
+            echo "**GitHub latest release:** $TAG" \
+              >> "$GITHUB_STEP_SUMMARY"
+
+            echo "Latest release synchronized successfully."
+
+          elif grep -q "HTTP 404" "$ERROR_FILE"; then
+
+            rm -f "$ERROR_FILE"
+
+            echo "::warning::Latest npm version has no GitHub release."
+
+            echo "**Status:** Corresponding release unavailable." \
+              >> "$GITHUB_STEP_SUMMARY"
+
+          else
+
+            cat "$ERROR_FILE"
+
+            rm -f "$ERROR_FILE"
+
+            exit 1
+
+          fi
+
+      # --------------------------------------------------
+      # Final Workflow Summary
+      # --------------------------------------------------
+
+      - name: Final Synchronization Summary
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+
+        run: |
+          {
+            echo ""
+            echo "## Synchronization Status"
+            echo ""
+            echo "| Property | Value |"
+            echo "|---|---|"
+            echo "| Status | $JOB_STATUS |"
+            echo "| Source | Public npm registry |"
+            echo "| Target | GitHub Packages and Releases |"
+            echo "| Execution | $GITHUB_EVENT_NAME |"
+            echo "| Repository | $GH_REPO |"
+            echo "| Completed at | $(date -u) |"
+            echo ""
+            echo "### Resources"
+            echo ""
+            echo "- [TracerNest Website](https://tracernest.info)"
+            echo "- [TracerNest Benchmarks](https://tracernest.online)"
+            echo "- [npm Package](https://www.npmjs.com/package/tracernest-logger)"
+            echo "- [GitHub Releases](https://github.com/$GH_REPO/releases)"
+            echo "- [GitHub Repository](https://github.com/$GH_REPO)"
+          } >> "$GITHUB_STEP_SUMMARY"
