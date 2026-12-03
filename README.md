@@ -1154,8 +1154,9 @@ We welcome contributions of all forms from the community!
 - **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, and PR submission guidelines.
 - **[Code of Conduct](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CODE_OF_CONDUCT.md):** Standards and expectations for an inclusive, welcoming community.
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.
-- **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting and security architecture details.
+- **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting (`security@tracernest.online`) and security architecture details.
 - **[Changelog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CHANGELOG.md):** Release history and migration notes.
+- **Official Contact Channels:** Maintainer (`ankit@tracernest.online`) · General Inquiries (`info@tracernest.online`) · Technical Support (`support@tracernest.online`) · Security Disclosures (`security@tracernest.online`)
 
 ---
 
