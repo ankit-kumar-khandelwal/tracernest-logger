@@ -15,7 +15,7 @@ on:
     - cron: '0 0 * * *'
 
 permissions:
-  contents: write
+  contents: read
   packages: write
 
 concurrency:
@@ -39,13 +39,12 @@ jobs:
       SOURCE_REGISTRY: https://registry.npmjs.org
       TARGET_REGISTRY: https://npm.pkg.github.com
 
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
 
     steps:
-      # --------------------------------------------------
+      # ==================================================
       # Setup Node.js
-      # --------------------------------------------------
+      # ==================================================
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -54,9 +53,26 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: '@ankit-kumar-khandelwal'
 
-      # --------------------------------------------------
+      # ==================================================
+      # Remove Deprecated NPM Configuration
+      # ==================================================
+
+      - name: Remove Deprecated NPM Configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -n "${NPM_CONFIG_USERCONFIG:-}" ]] &&
+             [[ -f "$NPM_CONFIG_USERCONFIG" ]]; then
+
+            sed -i '/^[[:space:]]*always-auth[[:space:]]*=/d' \
+              "$NPM_CONFIG_USERCONFIG"
+
+          fi
+
+      # ==================================================
       # Fetch Published NPM Versions
-      # --------------------------------------------------
+      # ==================================================
 
       - name: Fetch Published NPM Versions
         shell: bash
@@ -76,23 +92,31 @@ jobs:
             exit 1
           fi
 
+          npm view "$SOURCE_PACKAGE" dist-tags \
+            --json \
+            --registry="$SOURCE_REGISTRY" \
+            > dist-tags.json
+
+          npm view "$SOURCE_PACKAGE" time \
+            --json \
+            --registry="$SOURCE_REGISTRY" \
+            > publication-times.json
+
           TOTAL=$(wc -l < versions.txt)
 
-          echo "Total published versions: $TOTAL"
+          echo "Total published npm versions: $TOTAL"
 
           cat versions.txt
 
-          echo "# TracerNest Synchronization Report" \
-            >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "# TracerNest Synchronization Report"
+            echo ""
+            echo "**Total published npm versions:** $TOTAL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-
-          echo "**Total published npm versions:** $TOTAL" \
-            >> "$GITHUB_STEP_SUMMARY"
-
-      # --------------------------------------------------
+      # ==================================================
       # Synchronize GitHub Packages
-      # --------------------------------------------------
+      # ==================================================
 
       - name: Synchronize GitHub Packages
         shell: bash
@@ -157,8 +181,6 @@ jobs:
 
               cd package
 
-              echo "Configuring scoped package..."
-
               npm pkg set "name=$TARGET_PACKAGE"
 
               npm pkg set \
@@ -178,11 +200,12 @@ jobs:
                 --registry="$TARGET_REGISTRY" \
                 --ignore-scripts \
                 --tag migration
+
             )
 
             PUBLISHED=$((PUBLISHED + 1))
 
-            echo "Successfully published version $VERSION"
+            echo "Successfully published $VERSION"
 
           done < versions.txt
 
@@ -196,9 +219,9 @@ jobs:
             echo "| Existing versions skipped | $SKIPPED |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # --------------------------------------------------
-      # Synchronize NPM Distribution Tags
-      # --------------------------------------------------
+      # ==================================================
+      # Synchronize Distribution Tags
+      # ==================================================
 
       - name: Synchronize Distribution Tags
         shell: bash
@@ -208,19 +231,33 @@ jobs:
         run: |
           set -euo pipefail
 
-          TAGS=$(npm view "$SOURCE_PACKAGE" dist-tags \
+          TARGET_TAGS=$(npm view "$TARGET_PACKAGE" dist-tags \
             --json \
-            --registry="$SOURCE_REGISTRY")
+            --registry="$TARGET_REGISTRY")
 
           {
             echo ""
             echo "## Distribution Tags"
             echo ""
-            echo "| Tag | Version |"
-            echo "|---|---|"
+            echo "| Tag | Version | Status |"
+            echo "|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
 
           while IFS=$'\t' read -r TAG VERSION; do
+
+            CURRENT_VERSION=$(echo "$TARGET_TAGS" |
+              jq -r --arg tag "$TAG" '.[$tag] // empty')
+
+            if [[ "$CURRENT_VERSION" == "$VERSION" ]]; then
+
+              echo "Tag $TAG already synchronized."
+
+              echo "| $TAG | $VERSION | Unchanged |" \
+                >> "$GITHUB_STEP_SUMMARY"
+
+              continue
+
+            fi
 
             echo "Synchronizing $TAG -> $VERSION"
 
@@ -229,24 +266,17 @@ jobs:
               "$TAG" \
               --registry="$TARGET_REGISTRY"
 
-            echo "| $TAG | $VERSION |" \
+            echo "| $TAG | $VERSION | Updated |" \
               >> "$GITHUB_STEP_SUMMARY"
 
           done < <(
-            echo "$TAGS" |
-            jq -r 'to_entries[] | [.key, .value] | @tsv'
+            jq -r \
+              'to_entries[] | [.key, .value] | @tsv' \
+              dist-tags.json
           )
 
-          # Remove temporary migration tag if it is not
-          # present in the original npm package.
-
-          if ! echo "$TAGS" |
-            jq -e 'has("migration")' > /dev/null; then
-
-            TARGET_TAGS=$(npm view "$TARGET_PACKAGE" \
-              dist-tags \
-              --json \
-              --registry="$TARGET_REGISTRY")
+          if ! jq -e 'has("migration")' \
+            dist-tags.json > /dev/null; then
 
             if echo "$TARGET_TAGS" |
               jq -e 'has("migration")' > /dev/null; then
@@ -259,30 +289,66 @@ jobs:
 
           fi
 
-      # --------------------------------------------------
+      # ==================================================
+      # Validate Release Authentication
+      # ==================================================
+
+      - name: Validate Release Authentication
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+
+            echo "::error::RELEASE_SYNC_TOKEN is not configured."
+
+            exit 1
+
+          fi
+
+          gh api "repos/$GH_REPO" \
+            --jq '.full_name' > /dev/null
+
+          echo "Release token can access the repository."
+
+      # ==================================================
       # Synchronize GitHub Releases
-      # --------------------------------------------------
+      # ==================================================
 
       - name: Synchronize GitHub Releases
+        id: releases
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+
         run: |
           set -euo pipefail
 
           CREATED=0
           SKIPPED=0
           UNRESOLVED=0
+          FAILED=0
+
+          : > unresolved-releases.txt
+          : > failed-releases.txt
 
           while IFS= read -r VERSION; do
 
-            TAG="v${VERSION}"
+            # Always enforce the v-prefixed tag convention.
+            TAG="v${VERSION#v}"
 
             echo "======================================"
             echo "Checking GitHub release: $TAG"
             echo "======================================"
 
-            # Preserve existing GitHub releases.
-
             ERROR_FILE=$(mktemp)
+
+            # ----------------------------------------------
+            # Check Existing Release
+            # ----------------------------------------------
 
             if gh api \
               "repos/$GH_REPO/releases/tags/$TAG" \
@@ -300,6 +366,8 @@ jobs:
 
               cat "$ERROR_FILE"
 
+              echo "::error::Unable to check release $TAG"
+
               rm -f "$ERROR_FILE"
 
               exit 1
@@ -308,13 +376,9 @@ jobs:
 
             rm -f "$ERROR_FILE"
 
-            # Resolve the original npm publication commit.
-
-            GIT_HEAD=$(npm view "$SOURCE_PACKAGE@$VERSION" \
-              gitHead \
-              --registry="$SOURCE_REGISTRY")
-
-            # Check whether the original Git tag exists.
+            # ----------------------------------------------
+            # Check Existing Git Tag
+            # ----------------------------------------------
 
             ERROR_FILE=$(mktemp)
 
@@ -330,12 +394,20 @@ jobs:
 
               rm -f "$ERROR_FILE"
 
-              # Never create a historical tag at an
-              # unrelated commit or the current main branch.
+              # --------------------------------------------
+              # Resolve Original Publication Commit
+              # --------------------------------------------
+
+              GIT_HEAD=$(npm view \
+                "$SOURCE_PACKAGE@$VERSION" gitHead \
+                --registry="$SOURCE_REGISTRY")
 
               if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
 
                 echo "::warning::Missing valid gitHead for $TAG"
+
+                echo "$TAG - Missing original commit" \
+                  >> unresolved-releases.txt
 
                 UNRESOLVED=$((UNRESOLVED + 1))
 
@@ -351,19 +423,14 @@ jobs:
 
                 rm -f "$ERROR_FILE"
 
-                echo "Creating tag $TAG at $GIT_HEAD"
-
-                gh api \
-                  --method POST \
-                  "repos/$GH_REPO/git/refs" \
-                  -f ref="refs/tags/$TAG" \
-                  -f sha="$GIT_HEAD"
-
               elif grep -q "HTTP 404" "$ERROR_FILE"; then
 
                 rm -f "$ERROR_FILE"
 
                 echo "::warning::Original commit unavailable for $TAG"
+
+                echo "$TAG - Commit unavailable: $GIT_HEAD" \
+                  >> unresolved-releases.txt
 
                 UNRESOLVED=$((UNRESOLVED + 1))
 
@@ -379,6 +446,29 @@ jobs:
 
               fi
 
+              # --------------------------------------------
+              # Create Historical Git Tag
+              # --------------------------------------------
+
+              echo "Creating tag $TAG at $GIT_HEAD"
+
+              if ! gh api \
+                --method POST \
+                "repos/$GH_REPO/git/refs" \
+                -f ref="refs/tags/$TAG" \
+                -f sha="$GIT_HEAD"; then
+
+                echo "::warning::Unable to create tag $TAG"
+
+                echo "$TAG - Git tag creation failed" \
+                  >> failed-releases.txt
+
+                FAILED=$((FAILED + 1))
+
+                continue
+
+              fi
+
             else
 
               cat "$ERROR_FILE"
@@ -389,32 +479,45 @@ jobs:
 
             fi
 
-            # Download original npm release artifact.
+            # ----------------------------------------------
+            # Download Original NPM Artifact
+            # ----------------------------------------------
 
             WORK_DIR=$(mktemp -d)
 
-            (
-              trap 'rm -rf "$WORK_DIR"' EXIT
+            if ! TARBALL=$(npm pack \
+              "$SOURCE_PACKAGE@$VERSION" \
+              --registry="$SOURCE_REGISTRY" \
+              --ignore-scripts \
+              --pack-destination="$WORK_DIR" \
+              --silent); then
 
-              TARBALL=$(npm pack "$SOURCE_PACKAGE@$VERSION" \
-                --registry="$SOURCE_REGISTRY" \
-                --ignore-scripts \
-                --pack-destination="$WORK_DIR" \
-                --silent)
+              echo "::warning::Unable to download $VERSION"
 
-              PUBLISHED_DATE=$(npm view "$SOURCE_PACKAGE" \
-                time \
-                --json \
-                --registry="$SOURCE_REGISTRY" |
-                jq -r --arg version "$VERSION" \
-                '.[$version] // "Unavailable"')
+              echo "$TAG - Artifact download failed" \
+                >> failed-releases.txt
 
-              # Generate release notes.
+              FAILED=$((FAILED + 1))
 
-              NOTES_FILE="$WORK_DIR/release-notes.md"
+              rm -rf "$WORK_DIR"
 
-              cat > "$NOTES_FILE" <<EOF
-          ## TracerNest Logger v${VERSION}
+              continue
+
+            fi
+
+            PUBLISHED_DATE=$(jq -r \
+              --arg version "$VERSION" \
+              '.[$version] // "Unavailable"' \
+              publication-times.json)
+
+            # ----------------------------------------------
+            # Generate Release Notes
+            # ----------------------------------------------
+
+            NOTES_FILE="$WORK_DIR/release-notes.md"
+
+            cat > "$NOTES_FILE" <<EOF
+          ## TracerNest Logger ${TAG}
 
           This release has been synchronized from the original
           published npm package.
@@ -430,13 +533,13 @@ jobs:
 
           ### Installation
 
-          Install using npm:
+          Install from npm:
 
           \`\`\`bash
           npm install tracernest-logger@${VERSION}
           \`\`\`
 
-          Install using GitHub Packages:
+          Install from GitHub Packages:
 
           \`\`\`bash
           npm install @ankit-kumar-khandelwal/tracernest-logger@${VERSION}
@@ -447,48 +550,69 @@ jobs:
 
           ### Release Artifact
 
-          The attached npm tarball is downloaded from the
-          original public npm registry.
+          The attached npm tarball is downloaded directly
+          from the original public npm registry.
 
           ### Resources
 
           - Website: https://tracernest.info
           - Benchmarks: https://tracernest.online
           - npm: https://www.npmjs.com/package/tracernest-logger/v/${VERSION}
-          - GitHub: https://github.com/${GH_REPO}
+          - Repository: https://github.com/${GH_REPO}
 
           ---
 
           Automatically synchronized from npm by GitHub Actions.
           EOF
 
-              RELEASE_ARGS=(
-                "$TAG"
-                "$WORK_DIR/$TARBALL"
-                --repo "$GH_REPO"
-                --title "TracerNest Logger v$VERSION"
-                --notes-file "$NOTES_FILE"
-                --verify-tag
-                --latest=false
-              )
+            # ----------------------------------------------
+            # Configure Release Arguments
+            # ----------------------------------------------
 
-              # Mark semantic-version prereleases.
-
-              if [[ "$VERSION" == *-* ]]; then
-                RELEASE_ARGS+=(--prerelease)
-              fi
-
-              echo "Creating GitHub release $TAG..."
-
-              gh release create "${RELEASE_ARGS[@]}"
-
+            RELEASE_ARGS=(
+              "$TAG"
+              "$WORK_DIR/$TARBALL"
+              --repo "$GH_REPO"
+              --title "TracerNest Logger $TAG"
+              --notes-file "$NOTES_FILE"
+              --verify-tag
+              --latest=false
             )
 
-            CREATED=$((CREATED + 1))
+            if [[ "$VERSION" == *-* ]]; then
 
-            echo "Successfully created release $TAG"
+              RELEASE_ARGS+=(--prerelease)
+
+            fi
+
+            # ----------------------------------------------
+            # Create GitHub Release
+            # ----------------------------------------------
+
+            if gh release create "${RELEASE_ARGS[@]}"; then
+
+              CREATED=$((CREATED + 1))
+
+              echo "Successfully created release $TAG"
+
+            else
+
+              echo "::warning::Unable to create release $TAG"
+
+              echo "$TAG - GitHub release creation failed" \
+                >> failed-releases.txt
+
+              FAILED=$((FAILED + 1))
+
+            fi
+
+            rm -rf "$WORK_DIR"
 
           done < versions.txt
+
+          # ----------------------------------------------
+          # Generate Release Summary
+          # ----------------------------------------------
 
           {
             echo ""
@@ -499,22 +623,59 @@ jobs:
             echo "| Newly created releases | $CREATED |"
             echo "| Existing releases skipped | $SKIPPED |"
             echo "| Unresolved historical versions | $UNRESOLVED |"
+            echo "| Failed release operations | $FAILED |"
+
+            if [[ -s unresolved-releases.txt ]]; then
+
+              echo ""
+              echo "### Unresolved Historical Releases"
+              echo ""
+              echo '```text'
+              cat unresolved-releases.txt
+              echo '```'
+
+            fi
+
+            if [[ -s failed-releases.txt ]]; then
+
+              echo ""
+              echo "### Failed Release Operations"
+              echo ""
+              echo '```text'
+              cat failed-releases.txt
+              echo '```'
+
+            fi
+
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # --------------------------------------------------
-      # Synchronize Latest GitHub Release
-      # --------------------------------------------------
+          echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
+          echo "unresolved=$UNRESOLVED" >> "$GITHUB_OUTPUT"
+
+      # ==================================================
+      # Synchronize Latest Release
+      # ==================================================
 
       - name: Synchronize Latest Release
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+
         run: |
           set -euo pipefail
 
-          LATEST_VERSION=$(npm view "$SOURCE_PACKAGE" \
-            dist-tags.latest \
-            --registry="$SOURCE_REGISTRY")
+          LATEST_VERSION=$(jq -r \
+            '.latest // empty' dist-tags.json)
 
-          TAG="v${LATEST_VERSION}"
+          if [[ -z "$LATEST_VERSION" ]]; then
+
+            echo "::warning::No latest npm distribution tag found."
+
+            exit 0
+
+          fi
+
+          TAG="v${LATEST_VERSION#v}"
 
           echo "Latest npm version: $LATEST_VERSION"
 
@@ -542,20 +703,32 @@ jobs:
 
             fi
 
-            gh release edit "$TAG" \
-              --repo "$GH_REPO" \
-              --latest
+            CURRENT_LATEST=$(gh api \
+              "repos/$GH_REPO/releases/latest" \
+              --jq '.tag_name' 2>/dev/null || true)
+
+            if [[ "$CURRENT_LATEST" == "$TAG" ]]; then
+
+              echo "Latest release already synchronized."
+
+            else
+
+              gh release edit "$TAG" \
+                --repo "$GH_REPO" \
+                --latest
+
+              echo "Latest release updated to $TAG"
+
+            fi
 
             echo "**GitHub latest release:** $TAG" \
               >> "$GITHUB_STEP_SUMMARY"
-
-            echo "Latest release synchronized successfully."
 
           elif grep -q "HTTP 404" "$ERROR_FILE"; then
 
             rm -f "$ERROR_FILE"
 
-            echo "::warning::Latest npm version has no GitHub release."
+            echo "::warning::Latest npm version has no corresponding release."
 
             echo "**Status:** Corresponding release unavailable." \
               >> "$GITHUB_STEP_SUMMARY"
@@ -570,9 +743,39 @@ jobs:
 
           fi
 
-      # --------------------------------------------------
-      # Final Workflow Summary
-      # --------------------------------------------------
+      # ==================================================
+      # Validate Synchronization Result
+      # ==================================================
+
+      - name: Validate Synchronization Result
+        shell: bash
+        env:
+          FAILED_RELEASES: ${{ steps.releases.outputs.failed }}
+          UNRESOLVED_RELEASES: ${{ steps.releases.outputs.unresolved }}
+
+        run: |
+          set -euo pipefail
+
+          echo "Failed release operations: $FAILED_RELEASES"
+          echo "Unresolved historical releases: $UNRESOLVED_RELEASES"
+
+          if [[ "${UNRESOLVED_RELEASES:-0}" -gt 0 ]]; then
+
+            echo "::warning::Some historical releases require manual commit verification."
+
+          fi
+
+          if [[ "${FAILED_RELEASES:-0}" -gt 0 ]]; then
+
+            echo "::error::Synchronization completed with failed release operations."
+
+            exit 1
+
+          fi
+
+      # ==================================================
+      # Final Synchronization Summary
+      # ==================================================
 
       - name: Final Synchronization Summary
         if: always()
