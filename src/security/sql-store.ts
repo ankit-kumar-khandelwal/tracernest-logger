@@ -1885,6 +1885,108 @@ export class SqlStore {
     }
   }
 
+  /**
+   * Fetch a batch of expired (or older than maxAgeMs) logs using keyset pagination
+   * for bounded-memory streaming archival.
+   */
+  public getArchivableLogsBatch(options: {
+    now?: number;
+    maxAgeMs?: number;
+    limit?: number;
+    afterTimestamp?: number;
+    afterId?: string;
+  } = {}): LogEntry[] {
+    if (!this.db) return [];
+    const now = options.now ?? Date.now();
+    const limit = Math.max(1, options.limit ?? 1000);
+    const where: string[] = [];
+    const params: any[] = [];
+
+    if (options.maxAgeMs && options.maxAgeMs > 0) {
+      where.push('((expires_at IS NOT NULL AND expires_at <= ?) OR timestamp <= ?)');
+      params.push(now, now - options.maxAgeMs);
+    } else {
+      where.push('(expires_at IS NOT NULL AND expires_at <= ?)');
+      params.push(now);
+    }
+
+    if (options.afterTimestamp !== undefined && options.afterId !== undefined) {
+      where.push('(timestamp > ? OR (timestamp = ? AND id > ?))');
+      params.push(options.afterTimestamp, options.afterTimestamp, options.afterId);
+    }
+
+    const sql = `
+      SELECT * FROM ${this.tableLogs}
+      WHERE ${where.join(' AND ')}
+      ORDER BY timestamp ASC, id ASC
+      LIMIT ?
+    `;
+    params.push(limit);
+
+    try {
+      const rows = this.db.prepare(sql).all(...params) as any[];
+      return rows.map(r => {
+        let metadata: any = undefined;
+        if (r.metadata) {
+          try { metadata = JSON.parse(r.metadata); } catch { metadata = { raw: r.metadata }; }
+        }
+        let tags: string[] | undefined = undefined;
+        if (r.tags) {
+          try { tags = JSON.parse(r.tags); } catch {}
+        }
+        return {
+          id: r.id,
+          timestamp: Number(r.timestamp),
+          expiresAt: r.expires_at ? Number(r.expires_at) : undefined,
+          level: r.level as LogLevel,
+          source: r.source as any,
+          message: r.message,
+          raw: r.raw,
+          metadata,
+          tags
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Delete specific log IDs after verified archival and compact SQLite if applicable.
+   */
+  public deleteLogsByIds(ids: string[]): number {
+    if (!ids || ids.length === 0) return 0;
+    let deleted = 0;
+    const chunkSize = 500;
+    try {
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => '?').join(',');
+        if (this.db) {
+          const res = this.db.prepare(
+            `DELETE FROM ${this.tableLogs} WHERE id IN (${placeholders})`
+          ).run(...chunk) as any;
+          deleted += res?.changes ?? 0;
+        }
+        this.executeMySqlQuery(
+          `DELETE FROM ${this.tableLogs} WHERE id IN (${placeholders})`,
+          chunk
+        );
+        const pgPlaceholders = chunk.map((_, idx) => `$${idx + 1}`).join(',');
+        this.executePostgresQuery(
+          `DELETE FROM ${this.tableLogs} WHERE id IN (${pgPlaceholders})`,
+          chunk
+        );
+      }
+      if (this.db && deleted > 0) {
+        try { this.db.exec('PRAGMA optimize'); } catch {}
+      }
+    } catch {
+      // Return partial count on failure
+    }
+    return deleted;
+  }
+
   public clearLogs(): void {
     try {
       this.db.exec(`DELETE FROM ${this.tableLogs}`);
@@ -1991,6 +2093,7 @@ export class SqlStore {
       from,
       to,
       source,
+      traceId,
       limit = 100,
       offset = 0,
       order = 'desc',
@@ -2008,6 +2111,11 @@ export class SqlStore {
     if (source && source !== 'all') {
       baseWhere.push('source = ?');
       params.push(source);
+    }
+
+    if (traceId && traceId.trim().length > 0) {
+      baseWhere.push('metadata LIKE ?');
+      params.push(`%"traceId":"${traceId.trim()}"%`);
     }
 
     if (from !== undefined) {

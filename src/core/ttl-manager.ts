@@ -12,16 +12,19 @@ export class TTLManager {
   private sqlStore?: SqlStore;
   private maxPersistedLogs?: number;
   private totalPurgedCount: number = 0;
+  private skipSqlPurge: boolean;
 
   constructor(options?: {
     config?: TTLConfig;
     ringBuffer?: RingBuffer;
     sqlStore?: SqlStore;
     maxPersistedLogs?: number;
+    skipSqlPurge?: boolean;
   }) {
     this.ringBuffer = options?.ringBuffer;
     this.sqlStore = options?.sqlStore;
     this.maxPersistedLogs = options?.maxPersistedLogs;
+    this.skipSqlPurge = options?.skipSqlPurge === true;
     this.defaultTtlSeconds = options?.config?.defaultTtlSeconds;
 
     // Load initial rules from config
@@ -169,7 +172,7 @@ export class TTLManager {
    */
   public sweep(): number {
     let purged = 0;
-    if (this.sqlStore) {
+    if (this.sqlStore && !this.skipSqlPurge) {
       try {
         purged = this.sqlStore.purgeExpiredLogs(Date.now());
       } catch {}

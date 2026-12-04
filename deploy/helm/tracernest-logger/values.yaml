@@ -1,0 +1,62 @@
+replicaCount: 1
+
+image:
+  repository: tracernest-logger
+  pullPolicy: IfNotPresent
+  tag: "2.0.3"
+
+service:
+  type: ClusterIP
+  port: 4321
+
+config:
+  basePath: "/tracernest-logger"
+  dataDir: "/data"
+  dialect: "sqlite"
+  bufferSize: "5000"
+
+secrets:
+  masterKey: ""
+  adminUser: "admin"
+  adminPassword: ""
+
+persistence:
+  enabled: true
+  accessMode: ReadWriteOnce
+  size: 5Gi
+  storageClass: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: tracernest.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 80
+
+livenessProbe:
+  path: /tracernest-logger/api/health
+  initialDelaySeconds: 10
+  periodSeconds: 30
+
+readinessProbe:
+  path: /tracernest-logger/api/health
+  initialDelaySeconds: 5
+  periodSeconds: 10

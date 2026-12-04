@@ -12,6 +12,7 @@ import { AuditLogger } from '../core/audit';
 import { AlertDispatcher } from '../alerts/alert-dispatcher';
 import { TTLManager } from '../core/ttl-manager';
 import { HttpLogger } from './http-logger';
+import { RuntimeMonitor } from '../core/runtime-monitor';
 import { extractClientIp, extractRealIp } from '../security/client-ip';
 import { FastCrypto } from '../security/fast-crypto';
 import { getDashboardHtml } from '../ui/dashboard-html';
@@ -31,6 +32,7 @@ export class HttpHandler {
   private auditLogger: AuditLogger;
   private rateLimiter: RateLimiter;
   private httpLogger?: HttpLogger;
+  private runtimeMonitor?: RuntimeMonitor;
   private streamTickets = new Map<string, { userId: string; expiresAt: number }>();
   private sessionDurationSeconds: number;
 
@@ -47,6 +49,7 @@ export class HttpHandler {
     rateLimiter: RateLimiter;
     secret: string;
     httpLogger?: HttpLogger;
+    runtimeMonitor?: RuntimeMonitor;
   }) {
     this.config = dependencies.config;
     this.userStore = dependencies.userStore;
@@ -60,6 +63,7 @@ export class HttpHandler {
     this.rateLimiter = dependencies.rateLimiter;
     this.secret = dependencies.secret;
     this.httpLogger = dependencies.httpLogger;
+    this.runtimeMonitor = dependencies.runtimeMonitor;
 
     let p = dependencies.config.path || dependencies.config.basePath || '/logvault';
     if (!p.startsWith('/')) p = '/' + p;
@@ -637,6 +641,7 @@ export class HttpHandler {
       const isRegex = parsedUrl.searchParams.get('isRegex') === 'true';
       const level = (parsedUrl.searchParams.get('level') as any) || undefined;
       const source = (parsedUrl.searchParams.get('source') as any) || undefined;
+      const traceId = parsedUrl.searchParams.get('traceId') || undefined;
       const from = parsedUrl.searchParams.get('from') ? parseInt(parsedUrl.searchParams.get('from')!, 10) : undefined;
       const to = parsedUrl.searchParams.get('to') ? parseInt(parsedUrl.searchParams.get('to')!, 10) : undefined;
       const limit = parsedUrl.searchParams.get('limit') ? parseInt(parsedUrl.searchParams.get('limit')!, 10) : 100;
@@ -650,6 +655,7 @@ export class HttpHandler {
         isRegex,
         level,
         source,
+        traceId,
         from,
         to,
         limit: Math.min(limit, 1000),
@@ -663,6 +669,17 @@ export class HttpHandler {
       }
 
       this.sendJson(res, 200, result);
+      return true;
+    }
+
+    // 6.05 Real-Time V8 Memory & Event-Loop Metrics
+    if (method === 'GET' && subPath === '/api/runtime/metrics') {
+      if (!this.checkPermission(res, user.role, 'logs:read')) return true;
+      if (!this.runtimeMonitor) {
+        this.sendJson(res, 200, { enabled: false, history: [] });
+        return true;
+      }
+      this.sendJson(res, 200, this.runtimeMonitor.getSnapshot());
       return true;
     }
 
@@ -724,6 +741,7 @@ export class HttpHandler {
       const isRegex = parsedUrl.searchParams.get('isRegex') === 'true';
       const level = (parsedUrl.searchParams.get('level') as any) || undefined;
       const source = (parsedUrl.searchParams.get('source') as any) || undefined;
+      const traceId = parsedUrl.searchParams.get('traceId') || undefined;
       const from = parsedUrl.searchParams.get('from') ? parseInt(parsedUrl.searchParams.get('from')!, 10) : undefined;
       const to = parsedUrl.searchParams.get('to') ? parseInt(parsedUrl.searchParams.get('to')!, 10) : undefined;
 
@@ -997,11 +1015,33 @@ export class HttpHandler {
       return true;
     }
 
+    // 6.05 Real-Time V8 Memory & Event-Loop Metrics
+    if (method === 'GET' && subPath === '/api/runtime/metrics') {
+      if (!this.checkPermission(res, user.role, 'logs:read')) return true;
+      if (!this.runtimeMonitor) {
+        this.sendJson(res, 200, { enabled: false, history: [] });
+        return true;
+      }
+      this.sendJson(res, 200, this.runtimeMonitor.getSnapshot());
+      return true;
+    }
+
     // 21. Security Audit Logs
     if (method === 'GET' && subPath === '/api/audit') {
       if (!this.checkPermission(res, user.role, 'audit:read')) return true;
       const result = this.auditLogger.query({ limit: 100 });
       this.sendJson(res, 200, result);
+      return true;
+    }
+
+    // 6.05 Real-Time V8 Memory & Event-Loop Metrics
+    if (method === 'GET' && subPath === '/api/runtime/metrics') {
+      if (!this.checkPermission(res, user.role, 'logs:read')) return true;
+      if (!this.runtimeMonitor) {
+        this.sendJson(res, 200, { enabled: false, history: [] });
+        return true;
+      }
+      this.sendJson(res, 200, this.runtimeMonitor.getSnapshot());
       return true;
     }
 

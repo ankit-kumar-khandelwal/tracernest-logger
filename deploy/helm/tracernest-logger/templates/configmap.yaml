@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tracernest.fullname" . }}-config
+  labels:
+    {{- include "tracernest.labels" . | nindent 4 }}
+data:
+  TRACERNEST_BASE_PATH: {{ .Values.config.basePath | quote }}
+  TRACERNEST_DATA_DIR: {{ .Values.config.dataDir | quote }}
+  TRACERNEST_DIALECT: {{ .Values.config.dialect | quote }}
+  TRACERNEST_BUFFER_SIZE: {{ .Values.config.bufferSize | quote }}
