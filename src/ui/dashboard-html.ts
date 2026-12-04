@@ -2280,22 +2280,22 @@ ${brandTitleHtml}
 
     <!-- VIEW 1: TERMINAL & HTTP LOGS (Errsole-Grade Listing & Search) -->
     <div id="viewLogs" class="view-panel active">
-      <div id="runtimeMonitorWidget" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:0.75rem; padding:0.6rem 0.9rem; background:var(--bg-secondary); border-bottom:1px solid var(--border-color); align-items:center;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
+      <div id="runtimeMonitorWidget" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:0.75rem; padding:0.65rem 0.9rem; background:var(--bg-secondary); border-bottom:1px solid var(--border-color); align-items:stretch;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.85rem; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:8px; padding:0.55rem 0.85rem;">
           <div style="min-width:0;">
-            <div style="font-size:0.7rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary);">V8 Heap Memory <span id="rtHeapAlert" style="display:none; color:#ef4444; font-weight:700;">[HIGH]</span></div>
-            <div id="rtHeapSummary" style="font-family:var(--font-mono); font-size:0.82rem; font-weight:600; color:var(--text-primary);">-- MB / -- MB (--%)</div>
-            <div id="rtHeapSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary);">Limit: -- MB | RSS: -- MB</div>
+            <div style="font-size:0.68rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary); margin-bottom:2px;">V8 Heap Memory <span id="rtHeapAlert" style="display:none; color:#ef4444; font-weight:700;">[HIGH]</span></div>
+            <div id="rtHeapSummary" style="font-family:var(--font-mono); font-size:0.84rem; font-weight:600; color:var(--text-primary);">-- MB / -- MB (--%)</div>
+            <div id="rtHeapSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary); margin-top:2px;">Limit: -- MB | RSS: -- MB</div>
           </div>
-          <svg id="rtHeapChart" width="120" height="34" viewBox="0 0 120 34" style="flex-shrink:0; overflow:visible;"></svg>
+          <svg id="rtHeapChart" width="132" height="38" viewBox="0 0 132 38" style="flex-shrink:0; background:rgba(56,189,248,0.06); border:1px solid var(--border-color); border-radius:6px;"></svg>
         </div>
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.85rem; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:8px; padding:0.55rem 0.85rem;">
           <div style="min-width:0;">
-            <div style="font-size:0.7rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary);">Event-Loop Lag <span id="rtLagAlert" style="display:none; color:#f59e0b; font-weight:700;">[SPIKE]</span></div>
-            <div id="rtLagSummary" style="font-family:var(--font-mono); font-size:0.82rem; font-weight:600; color:var(--text-primary);">p50: --ms | p95: --ms | p99: --ms</div>
-            <div id="rtLagSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary);">Sampling: 2000ms</div>
+            <div style="font-size:0.68rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary); margin-bottom:2px;">Event-Loop Lag <span id="rtLagAlert" style="display:none; color:#f59e0b; font-weight:700;">[SPIKE]</span></div>
+            <div id="rtLagSummary" style="font-family:var(--font-mono); font-size:0.84rem; font-weight:600; color:var(--text-primary);">p50: --ms | p95: --ms | p99: --ms</div>
+            <div id="rtLagSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary); margin-top:2px;">Sampling: 2000ms</div>
           </div>
-          <svg id="rtLagChart" width="120" height="34" viewBox="0 0 120 34" style="flex-shrink:0; overflow:visible;"></svg>
+          <svg id="rtLagChart" width="132" height="38" viewBox="0 0 132 38" style="flex-shrink:0; background:rgba(168,85,247,0.06); border:1px solid var(--border-color); border-radius:6px;"></svg>
         </div>
       </div>
       <div class="toolbar">
@@ -3834,6 +3834,9 @@ ${brandTitleHtml}
       const appDashboard = document.getElementById('appDashboard');
       if (authScreen) authScreen.classList.add('hidden');
       if (appDashboard) appDashboard.style.display = 'flex';
+      if (typeof refreshRuntimeMetrics === 'function') {
+        refreshRuntimeMetrics();
+      }
     }
 
     async function init() {
@@ -6743,16 +6746,20 @@ ${brandTitleHtml}
     function renderSparkline(svgId, values, color, maxVal) {
       const svg = document.getElementById(svgId);
       if (!svg || !values || values.length === 0) return;
-      const w = 120;
-      const h = 34;
-      const pad = 2;
+      const w = 132;
+      const h = 38;
+      const pad = 4;
       const top = Math.max(maxVal || 1, ...values, 0.1);
-      const pts = values.map((v, i) => {
-        const x = values.length === 1 ? w : (i / (values.length - 1)) * w;
+      const ptsArr = values.map((v, i) => {
+        const x = values.length === 1 ? w - pad : pad + (i / (values.length - 1)) * (w - pad * 2);
         const y = h - pad - ((Math.max(0, v) / top) * (h - pad * 2));
         return x.toFixed(1) + ',' + y.toFixed(1);
-      }).join(' ');
-      svg.innerHTML = '<polyline fill="none" stroke="' + color + '" stroke-width="1.8" points="' + pts + '" />';
+      });
+      const pts = ptsArr.join(' ');
+      const areaPts = pad + ',' + (h - pad) + ' ' + pts + ' ' + (values.length === 1 ? (w - pad) : (w - pad)) + ',' + (h - pad);
+      svg.innerHTML =
+        '<polygon fill="' + color + '" fill-opacity="0.14" points="' + areaPts + '" />' +
+        '<polyline fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="' + pts + '" />';
     }
 
     let runtimeTimer = null;
