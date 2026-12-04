@@ -35,7 +35,12 @@ projectIgnorePaths:
 #      `node:net`) and Microsoft Teams Adaptive Card webhooks strictly via `https:`
 #      `fetch` restricted to Microsoft/Office hostnames with SSRF loopback/private-IP/
 #      IMDS blocking.
-#    - ZERO background telemetry, analytics, ads, or unconfigured outbound calls.
+#    - Opt-In Usage Telemetry (fetch):
+#      `src/telemetry/telemetry-client.ts` is strictly off unless `telemetry: true`
+#      is explicitly passed. When enabled, sends only a random UUID v4 installationId,
+#      package/runtime version, framework, storage adapter, and environment — never
+#      logs, HTTP payloads, credentials, or PII.
+#    - Zero application log egress, zero ads, and zero unconfigured background calls.
 #
 # 2. filesystemAccess (node:fs, node:sqlite) — WHY IT IS NEEDED:
 #    - Encrypted Storage & Master Key Persistence (`src/security/sql-store.ts`):

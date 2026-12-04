@@ -48,6 +48,8 @@ Options:
   --key <masterKey>       Persistent 32+ character master encryption key
   --title <title>         Dashboard title (default: TracerNest Telemetry)
   --prefix <prefix>       Database table prefix (default: tracenest_)
+  --telemetry             Enable privacy-first anonymous usage telemetry
+  --no-telemetry          Explicitly disable usage telemetry without notice
   --help                  Display this help manual
 
 Examples:
@@ -72,6 +74,14 @@ Examples:
   const masterKey = getArg('--key');
   const title = getArg('--title') || 'TracerNest Telemetry';
   const tablePrefix = getArg('--prefix') || 'tracenest_';
+  const rawTelemetry = getArg('--telemetry');
+  let telemetry: boolean | undefined;
+  if (cliArgs.includes('--no-telemetry') || rawTelemetry === 'false' || rawTelemetry === '0') {
+    telemetry = false;
+  } else if (cliArgs.includes('--telemetry') || rawTelemetry === 'true' || rawTelemetry === '1') {
+    telemetry = true;
+  }
+  const environment = process.env.NODE_ENV || undefined;
 
   const isLaravelProject = existsSync(resolve(process.cwd(), 'artisan'));
 
@@ -91,6 +101,9 @@ Examples:
     ...(pgUrl ? { postgres: { connectionString: pgUrl } } : {}),
     masterKey,
     tablePrefix,
+    ...(telemetry !== undefined ? { telemetry } : {}),
+    framework: isLaravelProject ? 'laravel' : 'standalone',
+    environment,
     interceptStdout: false,
     interceptStderr: false,
     interceptHttp: false

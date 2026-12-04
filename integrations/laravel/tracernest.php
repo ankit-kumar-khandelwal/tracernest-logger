@@ -15,14 +15,27 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Master Telemetry Enable / Disable Switch
+    | Privacy-First Usage Telemetry (Optional: true, false, or null)
     |--------------------------------------------------------------------------
     |
-    | When set to false, TracerNest completely bypasses request interception
-    | and Monolog writing. Useful for testing or disabling in specific environments.
+    | Telemetry helps improve TracerNest by collecting limited usage statistics
+    | (a randomly generated persistent installation ID, package version, runtime
+    | version, framework, storage adapter, and application environment) without
+    | collecting application logs, request data, credentials, or sensitive info.
+    |
+    | Optional: set TRACERNEST_TELEMETRY=true to opt in or TRACERNEST_TELEMETRY=false
+    | to opt out and silence the one-time informational notice. When omitted or
+    | left null, telemetry remains disabled by default.
     |
     */
-    'enabled' => env('TRACERNEST_ENABLED', true),
+    'telemetry' => env('TRACERNEST_TELEMETRY', null),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Usage Telemetry Collector Endpoint
+    |--------------------------------------------------------------------------
+    */
+    'telemetry_endpoint' => env('TRACERNEST_TELEMETRY_ENDPOINT', 'https://telemetry.tracernest.online/v1/events'),
 
     /*
     |--------------------------------------------------------------------------

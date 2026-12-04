@@ -105,6 +105,7 @@ test('Integration: HTTP Request/Response JSON logging, TTL rules & Admin Setup',
 
   const vault = new LogVault({
     path: '/logvault',
+    telemetry: false,
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql,
     interceptHttp: true
@@ -235,6 +236,7 @@ test('Integration: Authentication Lifecycle, Express Compatibility & Reset', asy
 
   const vault = new LogVault({
     path: '/logvault',
+    telemetry: false,
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql
   });
@@ -437,6 +439,7 @@ test('Integration: MySQL Dialect, Table Prefix, and Custom Logo', async () => {
   // 1. Test custom tablePrefix and custom logo
   const vault = new LogVault({
     path: '/logvault',
+    telemetry: false,
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql,
     tablePrefix: 'logg_vault_',
@@ -500,6 +503,7 @@ test('Integration: MySQL Dialect, Table Prefix, and Custom Logo', async () => {
 
     const mysqlVault = new LogVault({
       path: '/logvault',
+      telemetry: false,
       dialect: 'mysql',
       mysql: { pool: mockPool },
       sqliteFilePath: './test_dummy.sqlite'
@@ -525,6 +529,7 @@ test('Integration: Log Timing Sorting, Client IP Proxy Extraction, Server Health
 
   const vault = new LogVault({
     path: '/logvault',
+    telemetry: false,
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql,
     interceptHttp: true,
@@ -695,6 +700,7 @@ test('Integration: Errsole-Style Listing, Real-Time Filter Counts & Multi-Field 
 
   const vault = new LogVault({
     path: '/logvault',
+    telemetry: false,
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql
   });
@@ -840,7 +846,8 @@ test('Integration: TracerNest-Logger Naming, Default Logo and Image Branding, an
 
   const app = new TracerNestLogger({
     sqliteFilePath: testSqlite,
-    sqlFilePath: testSql
+    sqlFilePath: testSql,
+    telemetry: false
   });
 
   try {
@@ -857,7 +864,8 @@ test('Integration: TracerNest-Logger Naming, Default Logo and Image Branding, an
     const legacyTraceNest = new TraceNest({
       path: '/tracenest',
       sqliteFilePath: testSqlite,
-      sqlFilePath: testSql
+      sqlFilePath: testSql,
+      telemetry: false
     });
     assert.ok(legacyTraceNest instanceof TracerNestLogger);
     legacyTraceNest.stop();
@@ -865,7 +873,8 @@ test('Integration: TracerNest-Logger Naming, Default Logo and Image Branding, an
     const legacyVault = new LogVault({
       path: '/logvault',
       sqliteFilePath: testSqlite,
-      sqlFilePath: testSql
+      sqlFilePath: testSql,
+      telemetry: false
     });
     assert.ok(legacyVault instanceof TracerNestLogger);
     legacyVault.stop();
@@ -900,7 +909,8 @@ test('Integration: Content Security Policy (CSP) & Air-Gapped Self-Hosted Assets
   const appDefault = new TracerNestLogger({
     path: '/tracernest-logger',
     sqliteFilePath: testSqlite,
-    sqlFilePath: testSql
+    sqlFilePath: testSql,
+    telemetry: false
   });
 
   try {
@@ -931,7 +941,8 @@ test('Integration: Content Security Policy (CSP) & Air-Gapped Self-Hosted Assets
     path: '/tracernest-logger',
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql,
-    csp: false
+    csp: false,
+    telemetry: false
   });
 
   try {
@@ -952,7 +963,8 @@ test('Integration: Content Security Policy (CSP) & Air-Gapped Self-Hosted Assets
     path: '/tracernest-logger',
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql,
-    csp: customCsp
+    csp: customCsp,
+    telemetry: false
   });
 
   try {
@@ -1006,6 +1018,7 @@ test('Integration: Data Directory & Isolated Folder File Initialization', async 
 
   const app = new TracerNestLogger({
     path: '/tracernest-logger',
+    telemetry: false,
     dataDir: testDataDir
   });
 
@@ -1079,6 +1092,7 @@ test('Integration: Security Review Remediations (SEC-01, SEC-02, SEC-03)', async
 
   const app = new TracerNestLogger({
     dataDir: testDataDir,
+    telemetry: false,
     path: '/tracernest-logger',
     bufferSize: 100
   });
@@ -1379,6 +1393,7 @@ test('Integration: Sensitive Route Exclusion / Non-Tracking & NDJSON Export', as
 
   const app = new TracerNestLogger({
     dataDir: testDataDir,
+    telemetry: false,
     path: '/tracernest-logger',
     excludeRoutes: [
       '/api/auth/login',
@@ -1485,6 +1500,7 @@ test('Integration: UI Configured Sensitive Route Exclusions (CRUD, Real-time Dyn
 
   const app = new TracerNestLogger({
     dataDir: testDataDir,
+    telemetry: false,
     path: '/tracernest-logger',
     excludeRoutes: ['/api/static-skip']
   });
@@ -1624,6 +1640,7 @@ test('Integration: Security Review Remediations (SEC-06, SEC-07, SEC-08)', async
   const customMasterKey = 'my-super-secret-user-encryption-key-32chars!';
   const app = new TracerNestLogger({
     dataDir: testDataDir,
+    telemetry: false,
     path: '/tracernest-logger',
     secret: customMasterKey,
     interceptStdout: true,
@@ -1711,6 +1728,7 @@ test('Integration: Security Review Remediations (SEC-09, SEC-10) - Request Body 
 
   const app = new LogVault({
     dataDir: testDataDir,
+    telemetry: false,
     path: '/logvault',
     interceptHttp: true,
     // trustProxy is omitted -> defaults to false (SEC-10)
@@ -1907,6 +1925,7 @@ test('Integration: Request & Response Payload AES-256-GCM Encryption with Initia
 
   const tracer = new TracerNestLogger({
     path: '/tracernest',
+    telemetry: false,
     dataDir: testDataDir,
     encryptionKey: encryptionKey,
     interceptHttp: true
@@ -2079,6 +2098,7 @@ test('Integration: Auto-provision Initial Administrator via initialAdmin Config 
 
   const tracer = new TracerNestLogger({
     path: '/tracernest',
+    telemetry: false,
     dataDir: testDataDir,
     initialAdmin: {
       username: 'preseededadmin',
@@ -2135,6 +2155,7 @@ test('Integration: Reverse Proxy Prefix Stripping, Dual Route Matching & Spellin
 
   const tracer = new TracerNestLogger({
     path: '/tracenest', // Notice without 'r'
+    telemetry: false,
     apiPrefix: '/api',  // External gateway prefix
     dataDir: testDataDir
   });
@@ -2242,6 +2263,7 @@ test('Integration: Persistent Terminal and HTTP Logs Across Server Restarts', as
     // 1. Initial server run: start logger instance
     const tracer1 = new TracerNestLogger({
       dataDir: testDataDir,
+      telemetry: false,
       persistLogs: true,
       interceptStdout: false,
       interceptStderr: false,
@@ -2285,6 +2307,7 @@ test('Integration: Persistent Terminal and HTTP Logs Across Server Restarts', as
     // 2. Simulate server restart: new instance pointing to same persistent database
     const tracer2 = new TracerNestLogger({
       dataDir: testDataDir,
+      telemetry: false,
       persistLogs: true,
       interceptStdout: false,
       interceptStderr: false,
@@ -2373,6 +2396,7 @@ test('Integration: SQLite to MySQL Auto-Migration, Schema Updates, SQLite Cleanu
     // 1. Initial run: Application starts in SQLite mode inside a custom folder
     const sqliteInstance = new TracerNestLogger({
       folder: customInitFolder,
+      telemetry: false,
       dialect: 'sqlite',
       interceptStdout: false,
       interceptStderr: false,
@@ -2487,6 +2511,7 @@ test('Integration: SQLite to MySQL Auto-Migration, Schema Updates, SQLite Cleanu
 
     const mysqlInstance = new TracerNestLogger({
       folder: customInitFolder,
+      telemetry: false,
       dialect: 'mysql',
       mysql: { pool: mockPool },
       interceptStdout: false,
@@ -2542,6 +2567,7 @@ test('Integration: Laravel 13 Telemetry Ingestion API (POST /api/logs/ingest)', 
   const masterSecret = '0123456789abcdef0123456789abcdef';
   const tracer = new TracerNestLogger({
     folder: testDir,
+    telemetry: false,
     masterKey: masterSecret,
     interceptStdout: false,
     interceptStderr: false,
@@ -2667,6 +2693,7 @@ test('Security: AlertDispatcher SMTP CRLF, Dot-Stuffing & Teams Webhook SSRF Val
   const testDir = `./test_security_alerts_${Date.now()}`;
   const tracer = new TracerNestLogger({
     dataDir: testDir,
+    telemetry: false,
     masterKey: '0123456789abcdef0123456789abcdef'
   });
 
@@ -2866,6 +2893,7 @@ test('Integration: Security Hardening - Dashboard HTML Escaping, Safe basePath, 
 
   const app = new TracerNestLogger({
     path: '/logvault',
+    telemetry: false,
     sqliteFilePath: testSqlite,
     sqlFilePath: testSql
   });
@@ -2911,6 +2939,7 @@ test('Integration: Client IP & Real IP Extraction and Dialog Box Display', async
   const testDir = `./test_ip_dialog_${Date.now()}`;
   const vault = new TracerNestLogger({
     dataDir: testDir,
+    telemetry: false,
     path: '/logvault'
   });
 

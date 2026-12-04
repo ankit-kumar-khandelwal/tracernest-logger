@@ -36,7 +36,10 @@ class TracerNestServiceProvider extends ServiceProvider
         // 1. Auto-create Controller, Middleware, and Config files & define in Kernel
         TracerNestInstaller::run();
 
-        // 2. Automatically load TracerNest routes
+        // 2. Initialize privacy-first opt-in usage telemetry (non-blocking, off unless enabled)
+        TracerNestTelemetry::register($this->app);
+
+        // 3. Automatically load TracerNest routes
         $routesPath = __DIR__ . '/routes.php';
         if (file_exists($routesPath)) {
             $this->loadRoutesFrom($routesPath);
