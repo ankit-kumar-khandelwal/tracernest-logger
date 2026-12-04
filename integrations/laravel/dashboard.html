@@ -2216,24 +2216,6 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest Logo" style="width:100%; h
 
     <!-- VIEW 1: TERMINAL & HTTP LOGS (Errsole-Grade Listing & Search) -->
     <div id="viewLogs" class="view-panel active">
-      <div id="runtimeMonitorWidget" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:0.75rem; padding:0.65rem 0.9rem; background:var(--bg-secondary); border-bottom:1px solid var(--border-color); align-items:stretch;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.85rem; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:8px; padding:0.55rem 0.85rem;">
-          <div style="min-width:0;">
-            <div style="font-size:0.68rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary); margin-bottom:2px;">V8 Heap Memory <span id="rtHeapAlert" style="display:none; color:#ef4444; font-weight:700;">[HIGH]</span></div>
-            <div id="rtHeapSummary" style="font-family:var(--font-mono); font-size:0.84rem; font-weight:600; color:var(--text-primary);">-- MB / -- MB (--%)</div>
-            <div id="rtHeapSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary); margin-top:2px;">Limit: -- MB | RSS: -- MB</div>
-          </div>
-          <svg id="rtHeapChart" width="132" height="38" viewBox="0 0 132 38" style="flex-shrink:0; background:rgba(56,189,248,0.06); border:1px solid var(--border-color); border-radius:6px;"></svg>
-        </div>
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.85rem; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:8px; padding:0.55rem 0.85rem;">
-          <div style="min-width:0;">
-            <div style="font-size:0.68rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary); margin-bottom:2px;">Event-Loop Lag <span id="rtLagAlert" style="display:none; color:#f59e0b; font-weight:700;">[SPIKE]</span></div>
-            <div id="rtLagSummary" style="font-family:var(--font-mono); font-size:0.84rem; font-weight:600; color:var(--text-primary);">p50: --ms | p95: --ms | p99: --ms</div>
-            <div id="rtLagSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary); margin-top:2px;">Sampling: 2000ms</div>
-          </div>
-          <svg id="rtLagChart" width="132" height="38" viewBox="0 0 132 38" style="flex-shrink:0; background:rgba(168,85,247,0.06); border:1px solid var(--border-color); border-radius:6px;"></svg>
-        </div>
-      </div>
       <div class="toolbar">
         <div class="search-box">
           <span class="search-icon-embed">
@@ -2287,6 +2269,10 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest Logo" style="width:100%; h
         </select>
 
         <div style="margin-left:auto; display:flex; align-items:center; gap:0.45rem;">
+          <!-- Runtime V8 & Event-Loop Toggle -->
+          <button id="btnRuntimeWidget" class="btn" style="font-size:0.75rem; padding:0.32rem 0.65rem;" onclick="toggleRuntimeWidget()" title="Toggle V8 Memory & Event-Loop Monitor">
+            <span>V8 &amp; Lag</span>
+          </button>
           <!-- Density Mode Toggle -->
           <button id="btnDensity" class="btn" style="font-size:0.75rem; padding:0.32rem 0.65rem;" onclick="toggleDisplayDensity()" title="Toggle Compact / Comfortable Density">
             <span id="densityText">Compact</span>
@@ -2309,6 +2295,35 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest Logo" style="width:100%; h
           <span id="clearFiltersBtn" class="clear-all-link" style="display:none;" onclick="clearAllFilters()">Clear All Filters</span>
           <span style="color:var(--border-strong);">|</span>
           <span id="streamStatusText" style="color:var(--accent-success); font-weight:600; font-size:0.7rem;">● Live Stream</span>
+        </div>
+      </div>
+
+      <!-- Compact V8 Memory & Event-Loop Telemetry Strip -->
+      <div id="runtimeMonitorWidget" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:0.6rem; padding:0.45rem 0.9rem; background:var(--bg-secondary); border-bottom:1px solid var(--border-color); align-items:center;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:6px; padding:0.4rem 0.75rem;">
+          <div style="min-width:0; flex:1;">
+            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.66rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary);">
+              <span>V8 Heap</span>
+              <span id="rtHeapAlert" style="display:none; color:#ef4444; font-weight:700;">HIGH</span>
+            </div>
+            <div id="rtHeapSummary" style="font-family:var(--font-mono); font-size:0.78rem; font-weight:600; color:var(--text-primary); margin-top:1px;">-- MB / -- MB (--%)</div>
+            <div style="height:3px; background:rgba(148,163,184,0.16); border-radius:2px; margin:4px 0 3px; overflow:hidden;">
+              <div id="rtHeapBar" style="height:100%; width:0%; background:#38bdf8; transition:width 0.3s ease;"></div>
+            </div>
+            <div id="rtHeapSub" style="font-family:var(--font-mono); font-size:0.66rem; color:var(--text-secondary);">Limit: -- MB | RSS: -- MB</div>
+          </div>
+          <svg id="rtHeapChart" width="128" height="34" viewBox="0 0 128 34" style="flex-shrink:0; background:rgba(56,189,248,0.05); border:1px solid var(--border-color); border-radius:5px;"></svg>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; background:var(--bg-primary); border:1px solid var(--border-color); border-radius:6px; padding:0.4rem 0.75rem;">
+          <div style="min-width:0; flex:1;">
+            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.66rem; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-secondary);">
+              <span>Event-Loop Lag</span>
+              <span id="rtLagAlert" style="display:none; color:#f59e0b; font-weight:700;">SPIKE</span>
+            </div>
+            <div id="rtLagSummary" style="font-family:var(--font-mono); font-size:0.78rem; font-weight:600; color:var(--text-primary); margin-top:1px;">p50: --ms | p95: --ms | p99: --ms</div>
+            <div id="rtLagSub" style="font-family:var(--font-mono); font-size:0.66rem; color:var(--text-secondary); margin-top:4px;">Sampling: 2000ms</div>
+          </div>
+          <svg id="rtLagChart" width="128" height="34" viewBox="0 0 128 34" style="flex-shrink:0; background:rgba(168,85,247,0.05); border:1px solid var(--border-color); border-radius:5px;"></svg>
         </div>
       </div>
 
@@ -4326,7 +4341,7 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
           '<span class="status-badge ' + safeStatusClass + '">' + safeStatusCode + '</span>' +
           '<span class="log-content-text" style="font-family:var(--font-mono); color:var(--text-primary); font-weight:600;" title="' + escapeHtml(urlStr) + '">' + highlightSearch(displayUrl) + '</span>';
         if (safeDuration) {
-          httpHtml += '<span style="color:var(--text-secondary); font-size:0.75rem; white-space:nowrap;">' + safeDuration + '</span>';
+          httpHtml += '<span style="color:var(--text-secondary); font-size:0.75rem; white-space:nowrap; margin-left:auto; padding-right:0.6rem;">' + safeDuration + '</span>';
         }
         httpHtml += '</div>';
         msg.innerHTML = httpHtml;
@@ -6716,6 +6731,15 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
         '<polyline fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="' + pts + '" />';
     }
 
+    let runtimeWidgetHidden = false;
+    function toggleRuntimeWidget() {
+      runtimeWidgetHidden = !runtimeWidgetHidden;
+      const widget = document.getElementById('runtimeMonitorWidget');
+      if (widget) {
+        widget.style.display = runtimeWidgetHidden ? 'none' : 'grid';
+      }
+    }
+
     let runtimeTimer = null;
     async function refreshRuntimeMetrics() {
       const widget = document.getElementById('runtimeMonitorWidget');
@@ -6728,14 +6752,20 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
           widget.style.display = 'none';
           return;
         }
-        widget.style.display = 'grid';
+        widget.style.display = runtimeWidgetHidden ? 'none' : 'grid';
         const c = data.current;
         const toMb = (b) => (b / (1024 * 1024)).toFixed(1);
         const heapSum = document.getElementById('rtHeapSummary');
         const heapSub = document.getElementById('rtHeapSub');
+        const heapBar = document.getElementById('rtHeapBar');
         const heapAlert = document.getElementById('rtHeapAlert');
         if (heapSum) heapSum.textContent = toMb(c.heapUsedBytes) + ' MB / ' + toMb(c.heapTotalBytes) + ' MB (' + c.heapUsagePercent + '%)';
         if (heapSub) heapSub.textContent = 'Limit: ' + toMb(c.heapLimitBytes) + ' MB | RSS: ' + toMb(c.rssBytes) + ' MB';
+        if (heapBar) {
+          const pct = Math.min(100, Math.max(0, Number(c.heapUsagePercent) || 0));
+          heapBar.style.width = pct + '%';
+          heapBar.style.background = pct >= 85 ? '#ef4444' : pct >= 65 ? '#f59e0b' : '#38bdf8';
+        }
         if (heapAlert) heapAlert.style.display = data.alerts?.highHeapUsage ? 'inline' : 'none';
 
         const lagSum = document.getElementById('rtLagSummary');
