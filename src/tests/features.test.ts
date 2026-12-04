@@ -396,13 +396,15 @@ test('TypeScript Definitions (#47): strict-mode compilation succeeds for valid c
     writeFileSync(validFile, validSource);
     writeFileSync(invalidFile, invalidSource);
 
-    execFileSync(tscBin, ['--ignoreConfig', '--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', validFile], {
+    execFileSync(tscBin, ['--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', validFile], {
+      cwd: tsDir,
       encoding: 'utf8'
     });
 
     let invalidFailed = false;
     try {
-      execFileSync(tscBin, ['--ignoreConfig', '--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', invalidFile], {
+      execFileSync(tscBin, ['--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', invalidFile], {
+        cwd: tsDir,
         encoding: 'utf8',
         stdio: 'pipe'
       });
