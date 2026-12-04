@@ -88,6 +88,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   const dashRes = copyFile('dashboard.html', 'app/Http/Controllers/dashboard.html', 'dashboard');
   const midRes = copyFile('TracerNestMiddleware.php', 'app/Http/Middleware/TracerNestMiddleware.php', 'middleware');
   const monoRes = copyFile('TracerNestMonologHandler.php', 'app/Logging/TracerNestMonologHandler.php', 'monolog');
+  const teleRes = copyFile('TracerNestTelemetry.php', 'routes/TracerNestTelemetry.php', 'telemetry');
   const routesRes = copyFile('routes.php', 'routes/tracernest.php', 'routes');
 
   console.log(`  • Config File        : ${configRes}`);
@@ -95,6 +96,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   console.log(`  • Dashboard HTML     : ${dashRes}`);
   console.log(`  • Middleware File    : ${midRes}`);
   console.log(`  • Monolog Handler    : ${monoRes}`);
+  console.log(`  • Telemetry Helper   : ${teleRes}`);
   console.log(`  • Routes File        : ${routesRes}`);
 
   // Register in Kernel: app/Http/Kernel.php or bootstrap/app.php
@@ -163,6 +165,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   }
 
   console.log('\n\x1b[32m✓ TracerNest integration successfully installed!\x1b[0m');
+  console.log('  Usage Telemetry (optional, disabled by default): set \x1b[36mTRACERNEST_TELEMETRY=true\x1b[0m to opt in or \x1b[36mfalse\x1b[0m to opt out silently in \x1b[33m.env\x1b[0m.');
   console.log('  Start your Laravel server (\x1b[36mphp artisan serve\x1b[0m) and open:');
   console.log('  \x1b[33mlocalhost:8000/tracernest\x1b[0m\n');
 }

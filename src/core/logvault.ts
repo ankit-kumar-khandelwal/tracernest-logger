@@ -16,6 +16,7 @@ import { TTLManager } from './ttl-manager';
 import { HttpLogger } from '../middleware/http-logger';
 import { HttpHandler } from '../middleware/handler';
 import { GracefulShutdownManager } from './graceful-shutdown';
+import { TelemetryClient } from '../telemetry/telemetry-client';
 
 export class TracerNestLogger {
   public readonly config: TracerNestLoggerConfig;
@@ -33,12 +34,13 @@ export class TracerNestLogger {
   public readonly httpLogger: HttpLogger;
   public readonly httpHandler: HttpHandler;
   public readonly shutdownManager: GracefulShutdownManager;
+  public readonly telemetry: TelemetryClient;
   public readonly basePath: string;
   public readonly publicPath: string;
 
   private server: Server | null = null;
 
-  constructor(config: TracerNestLoggerConfig = {}) {
+  constructor(config: TracerNestLoggerConfig) {
     const dataDir = config.dataDir || config.storageDir || config.folder || config.initFolder || (config as any).dir || DEFAULT_DATA_DIR;
     const defaultSqlPath = `${dataDir}/tracernest-logger.sql`;
     const defaultSqlitePath = `${dataDir}/tracernest-logger.sqlite`;
@@ -168,7 +170,7 @@ export class TracerNestLogger {
     try {
       const persistedExcludedRoutes = this.sqlStore.getExcludedRoutes();
       this.httpLogger.setDynamicExcludedRoutes(persistedExcludedRoutes);
-    } catch {}
+    } catch { }
 
     // 5. Terminal Interceptor (stdout & stderr hook)
     this.interceptor = new TerminalInterceptor({
@@ -213,6 +215,10 @@ export class TracerNestLogger {
     if (effectiveConfig.gracefulShutdown !== false) {
       this.shutdownManager.attach();
     }
+
+    // 8. Privacy-First Usage Telemetry (Strictly opt-in; disabled & non-blocking by default)
+    this.telemetry = new TelemetryClient(effectiveConfig, this.sqlStore);
+    this.telemetry.start();
   }
 
   /**
@@ -352,6 +358,13 @@ export class TracerNestLogger {
   }
 
   /**
+   * Deletes remote usage telemetry records (if enabled/assigned) and clears local telemetry state.
+   */
+  public async deleteTelemetryData(): Promise<{ deleted: boolean; installationId?: string }> {
+    return this.telemetry.deleteData();
+  }
+
+  /**
    * Triggers a graceful shutdown manually
    */
   public async gracefulShutdown(signal?: string): Promise<void> {
@@ -359,9 +372,10 @@ export class TracerNestLogger {
   }
 
   /**
-   * Cleanly stop interception, SSE streams, background rate limiter, TTL manager, SQL store, and server
+   * Cleanly stop interception, SSE streams, background rate limiter, TTL manager, telemetry, SQL store, and server
    */
   public stop(): void {
+    this.telemetry.stop();
     this.shutdownManager.detach();
     this.interceptor.restore();
     this.streamManager.destroy();
@@ -378,5 +392,5 @@ export class TracerNestLogger {
 /**
  * Backward-compatible aliases for TracerNestLogger
  */
-export class TraceNest extends TracerNestLogger {}
-export class LogVault extends TracerNestLogger {}
+export class TraceNest extends TracerNestLogger { }
+export class LogVault extends TracerNestLogger { }

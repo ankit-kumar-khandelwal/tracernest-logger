@@ -41,7 +41,10 @@ import express from 'express';
 import { TracerNestLogger } from 'tracernest-logger';
 
 const app = express();
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({
+  path: '/tracernest',
+  telemetry: false // Optional (defaults to false/disabled): set true to share anonymous adoption stats
+});
 
 // 1. MUST BE FIRST: Mount TracerNest at the top of your middleware stack
 // (before CORS, body parsers, and application routes)
@@ -106,6 +109,7 @@ npx tracernest-install-laravel
 - [Storage Folder Initialization Options](#storage-folder-initialization-options)
 - [Log Persistence & Restart Recovery](#log-persistence--restart-recovery)
 - [Configuration Reference](#configuration-reference)
+- [Privacy-First Usage Telemetry](#privacy-first-usage-telemetry)
 - [Security & Privacy](#security--privacy)
   - [Socket.dev & Supply-Chain Security Verification](#socketdev--supply-chain-security-verification)
   - [Production Security Checklist](#production-security-checklist)
@@ -476,7 +480,7 @@ fastify.listen({ port: 3000 });
 import { createServer } from 'node:http';
 import { TracerNestLogger } from 'tracernest-logger';
 
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({ path: '/tracernest', telemetry: false });
 
 const server = createServer(async (req, res) => {
   const handled = await tracer.handleRequest(req, res);
@@ -495,7 +499,7 @@ server.listen(3000);
 ```typescript
 import { TracerNestLogger } from 'tracernest-logger';
 
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({ path: '/tracernest', telemetry: false });
 
 // Listen on an isolated internal port
 tracer.listen(8001, '127.0.0.1', () => {
@@ -973,6 +977,7 @@ A common operational question when deploying TracerNest with PHP and Laravel to 
 4. **Environment Configuration (`.env`)**:
    ```dotenv
    TRACERNEST_ENABLED=true
+   TRACERNEST_TELEMETRY=false
    TRACERNEST_MODE=database
    TRACERNEST_DB_CONNECTION=mysql
    TRACERNEST_PATH=/tracernest
@@ -1026,6 +1031,8 @@ const tracer = new TracerNestLogger({
 ```typescript
 const tracer = new TracerNestLogger({
   path: '/tracernest',              // Dashboard mount path (default: '/tracernest')
+  telemetry: false,                 // Optional boolean (`true` = opt-in anonymous stats, `false`/omitted = disabled)
+  environment: process.env.NODE_ENV, // Optional app environment label when telemetry is enabled
   apiPrefix: '/api',                // Optional gateway prefix (e.g. '/api' for Nginx reverse proxies)
   publicPath: '/api/tracernest',    // Optional external browser path (auto-detected if omitted)
   title: 'Production Telemetry',    // Dashboard browser tab title
@@ -1066,6 +1073,20 @@ const tracer = new TracerNestLogger({
 
 ---
 
+## Privacy-First Usage Telemetry
+
+TracerNest includes a lightweight, **strictly opt-in** usage telemetry option to measure real-world package adoption, runtime versions, and database dialect usage without touching your application logs or sensitive data.
+
+> **Consent Notice:** Telemetry helps improve TracerNest by collecting limited usage statistics without collecting application logs, request data, credentials, or sensitive information.
+
+- **Optional Preference (`telemetry?: boolean`):** Disabled by default (`false` when omitted / `undefined` / `null`). Set `telemetry: true` (Node.js) or `TRACERNEST_TELEMETRY=true` (Laravel) to opt in, or `false` to opt out cleanly without a one-time informational notice.
+- **Backward Compatibility:** If omitted (`undefined` / `null`), telemetry stays **disabled** (`false`), sends **zero** outbound requests, and prints a one-time informational consent notice.
+- **Strictly Limited Payload:** When enabled, collects only a randomly generated persistent UUID (`installationId`), `packageVersion`, `runtimeVersion`, `framework`, `storageAdapter`, and `environment` — an activation event on first initialization plus one deduplicated 24-hour heartbeat.
+- **Easy Opt-Out & Data Deletion:** Switch `telemetry: false` anytime, call `await tracer.deleteTelemetryData()` (Node.js) / `TracerNestTelemetry::deleteRemoteData()` (Laravel), or issue a credential-authenticated `DELETE /v1/installations/:installationId` request against `https://telemetry.tracernest.online` ([Cloudflare Worker & Backblaze B2 S3 collector](https://github.com/ankit-kumar-khandelwal/tracernest-logger/tree/main/cloudflare-telemetry)).
+- **Documentation & Policy:** See the [Telemetry Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/telemetry.md) and [Privacy Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/privacy-policy.md).
+
+---
+
 ## Security & Privacy
 
 TracerNest is hardened against common web and API attack vectors:
@@ -1082,14 +1103,14 @@ TracerNest is hardened against common web and API attack vectors:
 
 TracerNest is architected for strict static supply-chain verification on [Socket.dev](https://socket.dev/npm/package/tracernest-logger):
 - **Zero Runtime Dependencies (`dependencies: {}`):** Zero attack surface for nested dependency takeovers, malicious typosquats, or prototype pollutions.
-- **Zero Telemetry / No Phone-Home:** TracerNest transmits zero telemetry, metrics, or diagnostic data to third-party cloud servers. All logs remain 100% on your host machine.
+- **Strict Opt-In Adoption Telemetry Only:** Application logs, requests, credentials, and PII **never** leave your host machine. Optional anonymous package adoption telemetry (`installationId`, versions, framework, storage adapter, environment) is **off by default** and runs only when explicitly opted in via `telemetry: true`.
 - **Verified Release Ownership & Provenance (`2.0.1+`):** Package releases published by an added collaborator (`2.0.1` onward) are from an **authenticated, authorized maintainer** explicitly granted publish permissions on npm and GitHub. All releases enforce 2FA and CI/CD cryptographic **npm Provenance** (`npm publish --provenance` via [`.github/workflows/publish.yml`](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/.github/workflows/publish.yml)) verifiable via `npm audit signatures`.
 
 #### Detailed Capability & Static Alert Analysis (Network Access, Filesystem Access, URL Strings)
 
 | Socket Capability | Modules Involved | Architectural Purpose & Safeguards |
 | :--- | :--- | :--- |
-| **`networkAccess`** (`node:http`, `node:tls`, `fetch`) | `logvault.ts`, `handler.ts`, `http-logger.ts`, `server.ts`, `pg-client.ts`, `alert-dispatcher.ts` | Mounts the local dashboard/API server and intercepts host HTTP traffic (`node:http`). Optional remote PostgreSQL/TimescaleDB storage and SMTP alerting enforce strict `node:tls` (`rejectUnauthorized: true`, zero raw `node:net`). Microsoft Teams webhooks enforce `https:`, verified Microsoft/Office/Power Platform workflow domains, and SSRF IP/IMDS blocking. **Zero background network activity.** |
+| **`networkAccess`** (`node:http`, `node:tls`, `fetch`) | `logvault.ts`, `handler.ts`, `http-logger.ts`, `server.ts`, `pg-client.ts`, `alert-dispatcher.ts`, `telemetry-client.ts` | Mounts the local dashboard/API server and intercepts host HTTP traffic (`node:http`). Optional remote PostgreSQL/TimescaleDB storage and SMTP alerting enforce strict `node:tls` (`rejectUnauthorized: true`, zero raw `node:net`). Microsoft Teams webhooks enforce `https:`, verified Microsoft/Office/Power Platform workflow domains, and SSRF IP/IMDS blocking. Usage telemetry (`telemetry-client.ts`) is strictly opt-in (`telemetry: true`), disabled when `false` or `undefined`, and sends zero application logs or PII. |
 | **`filesystemAccess`** (`node:fs`, `node:sqlite`) | `sql-store.ts`, `install-laravel.ts`, `server.ts` | Persists local encrypted SQLite WAL files, `.sql` exports, and restricted `0600` `.master.key` files inside the host-configured `dataDir` (cleaning obsolete SQLite files only after verified MySQL/PostgreSQL migration). CLI commands scaffold Laravel integration files and read explicit `--config` paths. |
 | **`urlStrings`** | `assets/*.svg`, `constants.ts` | Embedded dashboard UI is 100% air-gapped (`CSP default-src 'self'`). Microsoft Teams webhooks use Adaptive Card JSON without external `@context` URIs (`https://schema.org/extensions` removed). Only standard static SVG XML namespaces (`xmlns="http://www.w3.org/2000/svg"`) remain inside vector icon assets (never fetched over the network). |
 
@@ -1129,6 +1150,8 @@ Complete architectural guides and deep dives are available in the [`docs/`](http
 | [**API Observability**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/api-observability.md) | Request/response interception, circular safety, and exclusions. |
 | [**Health & Diagnostics**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/health-monitoring.md) | Dual-tier health probes and system metrics. |
 | [**Security & Privacy**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/security.md) | Threat models, remediations, and production checklists. |
+| [**Usage Telemetry Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/telemetry.md) | Consent model, limited payload, 24h heartbeat, Cloudflare Worker + Backblaze B2 S3, and data deletion. |
+| [**Privacy Policy**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/privacy-policy.md) | Data handling commitments, retention controls, and opt-out/erasure rights. |
 | [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md) | Docker, Kubernetes, Nginx, and multi-instance clusters. |
 | [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md) | Native telemetry flight recorder for Laravel 13, 12 & 11. |
 | [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md) | Solutions to common operational edge cases. |

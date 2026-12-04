@@ -74,7 +74,7 @@ TracerNest Logger is engineered with strict operational constraints:
    TracerNest Logger is designed to pass strict supply-chain and capability security audits (e.g., [Socket.dev](https://socket.dev/npm/package/tracernest-logger)):
    - **Zero Transitive Dependencies:** `dependencies: {}` ensures zero attack vectors from nested supply-chain packages.
    - **Zero Eval / Dynamic Code Execution:** Zero instances of `eval()`, `new Function()`, or dynamic code evaluation in production code.
-   - **Zero Telemetry / No Phone-Home:** Telemetry never leaves the host application.
+   - **Zero Application Log Egress / Opt-In Usage Telemetry Only:** Application logs, HTTP payloads, credentials, and PII never leave your host infrastructure. Optional package adoption telemetry (`src/telemetry/telemetry-client.ts`) is **disabled by default** (`undefined` treats as `false`) and transmits only an anonymous CSPRNG UUID and version/runtime/adapter metadata when `telemetry: true` is explicitly configured (see [`docs/telemetry.md`](docs/telemetry.md) & [`docs/privacy-policy.md`](docs/privacy-policy.md)).
    - **Authorized Maintainers & Cryptographic Provenance (`Unstable ownership` Disclosure):**
      From `v2.0.1` onward, package publishing permissions have been explicitly granted to an authenticated, authorized project maintainer alongside mandatory 2FA on npm and GitHub Actions OIDC provenance attestations (`npm publish --provenance --access public` via `.github/workflows/publish.yml`). Downstream consumers can cryptographically verify every release tarball via `npm audit signatures`.
    - **Declared Architectural Capabilities (Full Socket.dev Module Analysis):**

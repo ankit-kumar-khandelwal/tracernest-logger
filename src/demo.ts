@@ -8,6 +8,7 @@ const PORT = 3000;
 const tracerNest = new TracerNestLogger({
   path: '/tracernest-logger',
   title: 'TracerNest-Logger Console',
+  telemetry: false,
   bufferSize: 10000,
   redactSensitive: true,
   dataDir: './.tracernest',

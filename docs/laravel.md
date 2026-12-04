@@ -160,6 +160,9 @@ Add any of the following variables to your `.env` file to customize TracerNest b
 # Master switch: set to false to completely disable telemetry (e.g. in testing)
 TRACERNEST_ENABLED=true
 
+# Privacy-first anonymous usage telemetry (set true to opt in, false to opt out)
+TRACERNEST_TELEMETRY=false
+
 # Storage Mode: 'database' (direct MySQL/SQLite, recommended) or 'http' (remote ingest)
 TRACERNEST_MODE=database
 
@@ -192,6 +195,8 @@ TRACERNEST_ENDPOINT=http://127.0.0.1:8001/tracernest
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enabled` | `bool` | `true` | Master toggle to enable or disable telemetry capture globally. |
+| `telemetry` | `bool\|null` | `null` | Privacy-first usage telemetry opt-in (`true`) or opt-out (`false`). When `null` (unset), disabled with a one-time notice. See [Telemetry Guide](telemetry.md). |
+| `telemetry_endpoint` | `string` | Official collector URL | Optional override URL for the usage telemetry collector. |
 | `mode` | `string` | `'database'` | Telemetry write mode: `'database'` (zero-overhead direct insert) or `'http'` (remote server ingest). |
 | `connection` | `string\|null` | `null` | Name of the database connection from `config/database.php` (e.g. `'mysql'`, `'sqlite'`). `null` uses default DB. |
 | `table_prefix` | `string` | `'tracenest_'` | Prefix for generated database tables (`tracenest_logs`, `tracenest_users`). |

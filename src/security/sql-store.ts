@@ -2198,6 +2198,50 @@ export class SqlStore {
     } catch { }
   }
 
+  public getMeta(key: string): string | null {
+    if (!key || key === 'master_key') return null;
+    try {
+      const row: any = this.db.prepare(`SELECT value FROM ${this.tableMeta} WHERE key = ?`).get(key);
+      return row && typeof row.value === 'string' ? row.value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public setMeta(key: string, value: string): void {
+    if (!key || key === 'master_key') return;
+    try {
+      this.db.prepare(`INSERT OR REPLACE INTO ${this.tableMeta} (key, value) VALUES (?, ?)`).run(key, value);
+      if (this.dialect === 'mysql') {
+        this.executeMySqlQuery(
+          `INSERT INTO ${this.tableMeta} (\`key\`, \`value\`) VALUES (?, ?) ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`)`,
+          [key, value]
+        );
+      } else if (this.dialect === 'postgres') {
+        this.executePostgresQuery(
+          `INSERT INTO ${this.tableMeta} ("key", "value") VALUES ($1, $2) ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`,
+          [key, value]
+        );
+      }
+    } catch {
+      // Non-fatal so auxiliary metadata never interrupts application execution
+    }
+  }
+
+  public deleteMeta(key: string): void {
+    if (!key || key === 'master_key') return;
+    try {
+      this.db.prepare(`DELETE FROM ${this.tableMeta} WHERE key = ?`).run(key);
+      if (this.dialect === 'mysql') {
+        this.executeMySqlQuery(`DELETE FROM ${this.tableMeta} WHERE \`key\` = ?`, [key]);
+      } else if (this.dialect === 'postgres') {
+        this.executePostgresQuery(`DELETE FROM ${this.tableMeta} WHERE "key" = $1`, [key]);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   public getExcludedRoutes(): ExcludedRouteRule[] {
     try {
       const row: any = this.db.prepare(`SELECT value FROM ${this.tableMeta} WHERE key = 'excluded_routes'`).get();

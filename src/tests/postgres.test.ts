@@ -302,6 +302,7 @@ test('Integration: PostgreSQL & TimescaleDB Hypertables, Chunk Interval, Retenti
     // 1. Seed SQLite instance first to verify automatic SQLite -> PostgreSQL migration
     const sqliteLogger = new TracerNestLogger({
       folder: testDir,
+      telemetry: false,
       interceptStdout: false,
       interceptStderr: false,
       interceptHttp: false
@@ -384,6 +385,7 @@ test('Integration: PostgreSQL & TimescaleDB Hypertables, Chunk Interval, Retenti
 
     const pgLogger = new TracerNestLogger({
       folder: testDir,
+      telemetry: false,
       dialect: 'postgresql',
       postgres: {
         pool: mockPgPool,
@@ -459,6 +461,7 @@ test('Integration: TimescaleDB BIGINT timestamp fallback when extension is absen
 
   const logger = new TracerNestLogger({
     dialect: 'postgres',
+    telemetry: false,
     postgres: {
       pool: mockPool,
       timescaledb: {

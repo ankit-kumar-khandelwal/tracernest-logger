@@ -11,8 +11,12 @@ export {
   DEFAULT_BASE_PATH,
   DEFAULT_DATA_DIR,
   DEFAULT_SQL_PATH,
-  DEFAULT_SQLITE_PATH
+  DEFAULT_SQLITE_PATH,
+  DEFAULT_TELEMETRY_ENDPOINT,
+  DEFAULT_TELEMETRY_HEARTBEAT_MS,
+  TELEMETRY_CONSENT_NOTICE
 } from './constants';
+export { TelemetryClient } from './telemetry/telemetry-client';
 export { RingBuffer } from './core/ring-buffer';
 export { TerminalInterceptor } from './core/interceptor';
 export { StreamManager } from './core/stream-manager';

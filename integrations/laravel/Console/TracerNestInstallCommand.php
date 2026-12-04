@@ -50,6 +50,9 @@ class TracerNestInstallCommand extends Command
         $this->newLine();
         $this->info('✓ TracerNest successfully configured and active in your Laravel application!');
         $this->line('  Dashboard URL: <comment>' . url(config('tracernest.path', '/tracernest')) . '</comment>');
+        $this->newLine();
+        $this->comment('  Usage Telemetry: Disabled by default. Add TRACERNEST_TELEMETRY=true (opt-in) or TRACERNEST_TELEMETRY=false (opt-out) to your .env.');
+        $this->line('  Collects only anonymous install ID, versions, framework, storage driver, and app env — never logs, requests, or credentials.');
 
         return Command::SUCCESS;
     }

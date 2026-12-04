@@ -16,6 +16,13 @@ export const DEFAULT_LOGVAULT_DATA_DIR = DEFAULT_DATA_DIR;
 export const DEFAULT_LOGVAULT_SQL_PATH = DEFAULT_SQL_PATH;
 export const DEFAULT_LOGVAULT_SQLITE_PATH = DEFAULT_SQLITE_PATH;
 
+export const DEFAULT_TELEMETRY_ENDPOINT = 'https://telemetry.tracernest.online/v1/events';
+export const DEFAULT_TELEMETRY_HEARTBEAT_MS = 24 * 60 * 60 * 1000;
+export const TELEMETRY_CONSENT_NOTICE =
+  '[TracerNest-Logger] Privacy-first usage telemetry is disabled because the `telemetry` option was not specified. ' +
+  'Telemetry helps improve TracerNest by collecting limited usage statistics (a randomly generated persistent installation ID, package version, runtime version, framework, storage adapter, and application environment) without collecting application logs, request data, credentials, or sensitive information. ' +
+  'Explicitly set `telemetry: true` to opt in or `telemetry: false` to opt out and silence this notice.';
+
 /**
  * Master UI Icon for TracerNest-Logger:
  * - 1:1 Square Aspect Ratio
