@@ -2341,8 +2341,8 @@ test('Integration: Persistent Terminal and HTTP Logs Across Server Restarts', as
     const queryBefore = tracer2.ringBuffer.query({ limit: 100 }, now);
     assert.strictEqual(queryBefore.total, 5, 'All active logs must be queryable from DB');
 
-    // Wait 70ms for test_ttl_short TTL to complete
-    await new Promise(r => setTimeout(r, 70));
+    // Wait 100ms for test_ttl_short (50ms) TTL to complete cleanly even under CI timer jitter
+    await new Promise(r => setTimeout(r, 100));
 
     // After 70ms: test_ttl_short TTL is completed -> swept and purged
     const swept = tracer2.ttlManager.sweep();
@@ -2765,6 +2765,54 @@ test('Security: AlertDispatcher SMTP CRLF, Dot-Stuffing & Teams Webhook SSRF Val
       /Only verified Microsoft\/Office webhook domains are permitted/,
       'Teams sendTeams must reject cloud metadata endpoints and SSRF IP destinations'
     );
+
+    await assert.rejects(
+      async () => {
+        await dispatcher.sendTeams('https://evil-powerplatform.com/powerautomate/invoke', {
+          title: 'Alert',
+          level: 'error',
+          message: 'Error message',
+          timestamp: Date.now(),
+          source: 'test'
+        });
+      },
+      /Only verified Microsoft\/Office webhook domains are permitted/,
+      'Teams sendTeams must reject spoofed suffix lookalike domains'
+    );
+
+    // Verify modern Teams Workflows (Power Platform / Power Automate & Sovereign clouds) are accepted
+    const originalFetch = globalThis.fetch;
+    const dispatchedUrls: string[] = [];
+    (globalThis as any).fetch = async (url: string) => {
+      dispatchedUrls.push(String(url));
+      return { ok: true, status: 202, text: async () => '' };
+    };
+    try {
+      const workflowUrls = [
+        'https://default123abc.04.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke?api-version=1&sig=test',
+        'https://default123abc.04.environment.api.powerplatform.com./powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://default123abc.01.environment.api.powerplatform.microsoft.us/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://default123abc.01.environment.api.powerplatform.microsoft.scloud/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://default123abc.01.environment.api.powerplatform.cn/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://prod-12.westus.logic.azure.com:443/workflows/wf1/triggers/manual/paths/invoke',
+        'https://tenant.webhook.office.com/webhookb2/abc/IncomingWebhook/def/ghi'
+      ];
+      for (const wfUrl of workflowUrls) {
+        await dispatcher.sendTeams(wfUrl, {
+          title: 'Workflow Alert',
+          level: 'error',
+          message: 'Test Teams workflow alert',
+          timestamp: Date.now(),
+          source: 'test'
+        });
+      }
+      assert.strictEqual(dispatchedUrls.length, workflowUrls.length, 'All verified Microsoft Teams/Power Platform workflow domains must dispatch cleanly');
+      const isAllowedTeamsHost = (dispatcher.constructor as any).isAllowedTeamsHost as (host: string) => boolean;
+      assert.strictEqual(isAllowedTeamsHost(`attacker.invalid${'.'.repeat(20000)}`), false, 'Adversarial dot-heavy hostnames must fail fast in linear time');
+      assert.strictEqual(isAllowedTeamsHost(`${'.'.repeat(20000)}attacker.invalid`), false, 'Adversarial leading-dot hostnames must fail fast in linear time');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
 
     // 3. Verify handler.ts does not require or export node:fs
     const handlerSource = readFileSync('./src/middleware/handler.ts', 'utf8');
@@ -3326,12 +3374,14 @@ test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Run
   const handlerDist = readFileSync(join(__dirname, '../middleware/handler.js'), 'utf8');
   const dashDist = readFileSync(join(__dirname, '../ui/dashboard-html.js'), 'utf8');
   const resetDist = readFileSync(join(__dirname, '../bin/reset-admin.js'), 'utf8');
+  const alertDist = readFileSync(join(__dirname, '../alerts/alert-dispatcher.js'), 'utf8');
 
   assertOmitsHost(handlerDist, ['fonts', 'googleapis', 'com'], 'handler.js must not reference external Google Fonts CDN');
   assertOmitsHost(handlerDist, ['fonts', 'gstatic', 'com'], 'handler.js must not reference external Google Fonts static CDN');
   assert.ok(!handlerDist.includes('http://localhost'), 'handler.js must not contain fake http://localhost URL parsing base');
   assertOmitsHost(dashDist, ['fonts', 'googleapis', 'com'], 'dashboard-html.js must not embed external CDN font links');
   assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
+  assertOmitsHost(alertDist, ['schema', 'org'], 'alert-dispatcher.js must not reference legacy MessageCard context domain');
 });
 
 

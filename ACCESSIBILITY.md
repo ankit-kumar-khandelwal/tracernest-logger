@@ -94,8 +94,8 @@ If you identify an area where accessibility can be improved, please report it th
   *Please use or include the `accessibility` or `a11y` label in the issue title or description.*
 
 * **Email Contact:**  
-  Send an email directly to our lead architect and maintainer:  
-  **`ankitkhandelwal0003@gmail.com`**
+  Send an email to our support desk at **`support@tracernest.online`**  
+  *(Or reach our lead architect and maintainer directly at `ankit@tracernest.online`)*
 
 ### What to Include in Your Report
 To help us reproduce and resolve the barrier efficiently, please include:

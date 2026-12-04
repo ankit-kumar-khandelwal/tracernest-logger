@@ -10,9 +10,9 @@ Only the latest active minor release receives patches for critical, high, and me
 
 | Version | Supported          |
 | :------ | :----------------- |
-| `1.7.x` | :white_check_mark: |
-| `1.6.x` | :white_check_mark: |
-| `< 1.6` | :x:                |
+| `2.0.x` | :white_check_mark: |
+| `1.9.x` | :white_check_mark: |
+| `< 1.9` | :x:                |
 
 We strongly encourage all operators to upgrade to the latest patch release immediately when a security update is published.
 
@@ -28,8 +28,8 @@ If you discover a potential security vulnerability in TracerNest Logger, report 
    Navigate to the repository's [Security Advisories](https://github.com/ankit-kumar-khandelwal/tracernest-logger/security/advisories) tab and click **"Report a vulnerability"**. This creates an isolated, encrypted discussion channel with the maintainers.
 
 2. **Direct Security Email:**  
-   Send an encrypted or plain email to: **`ankitkhandelwal0003@gmail.com`**  
-   *(Backup contact: `ankitkhandelwal0003@gmail.com`)*
+   Send an encrypted or plain email to: **`security@tracernest.online`**  
+   *(Backup maintainer contact: `ankit@tracernest.online`)*
 
 ### What to Include in Your Report
 
@@ -75,9 +75,17 @@ TracerNest Logger is engineered with strict operational constraints:
    - **Zero Transitive Dependencies:** `dependencies: {}` ensures zero attack vectors from nested supply-chain packages.
    - **Zero Eval / Dynamic Code Execution:** Zero instances of `eval()`, `new Function()`, or dynamic code evaluation in production code.
    - **Zero Telemetry / No Phone-Home:** Telemetry never leaves the host application.
-   - **Declared Architectural Capabilities:**
-     - `networkAccess`: Required for passive HTTP request/response interception (`node:http`), serving the local `/tracernest` router, and sending user-configured alerts (webhook/SMTP).
-     - `fsAccess`: Required for encrypted SQLite database and WAL lock files.
+   - **Authorized Maintainers & Cryptographic Provenance (`Unstable ownership` Disclosure):**
+     From `v2.0.1` onward, package publishing permissions have been explicitly granted to an authenticated, authorized project maintainer alongside mandatory 2FA on npm and GitHub Actions OIDC provenance attestations (`npm publish --provenance --access public` via `.github/workflows/publish.yml`). Downstream consumers can cryptographically verify every release tarball via `npm audit signatures`.
+   - **Declared Architectural Capabilities (Full Socket.dev Module Analysis):**
+     - `networkAccess` (`node:http`, `node:tls`, `fetch`):
+       - **Local Interception & Dashboard Router (`src/core/logvault.ts`, `src/middleware/http-logger.ts`, `src/middleware/handler.ts`, `src/bin/server.ts`):** Uses `node:http` strictly to passively observe application HTTP traffic and serve the embedded dashboard / REST & SSE endpoints.
+       - **Native PostgreSQL / TimescaleDB Client (`src/security/pg-client.ts`):** Uses `node:tls` exclusively to connect to the host-configured PostgreSQL endpoint with SSL/TLS verification.
+       - **Alert Dispatcher (`src/alerts/alert-dispatcher.ts`):** Dispatches email/Teams alerts **only when explicitly configured by the host administrator**. SMTP uses implicit `node:tls` (`rejectUnauthorized: true`, CRLF guards, zero `node:net`); Teams webhooks enforce `https:`, allowlisted Microsoft/Office domains, and SSRF IP/IMDS guards.
+     - `filesystemAccess` (`node:fs`, `node:sqlite`):
+       - **Encrypted SQLite Persistence (`src/security/sql-store.ts`):** Persists local SQLite WAL databases, `.sql` schema/backup exports, and restricted `0600` `.master.key` files inside the configured `dataDir` (cleaning obsolete SQLite files only upon verified MySQL/PostgreSQL migration).
+       - **CLI Scaffolding (`src/bin/install-laravel.ts`, `src/bin/server.ts`):** Copies Laravel PHP bridge templates and reads optional user `--config` files during CLI invocation.
+     - `urlStrings`: Zero external CDN links and zero `schema.org` schema URLs (Teams alerts use standard Adaptive Card JSON without `@context` URLs). Only W3C SVG `xmlns` (`http://www.w3.org/2000/svg`) remains in standalone SVG assets and base64 vector icons where required by browser SVG specs.
      - `envVars`: TracerNest maintains a strict zero-env-access architecture internally. Configuration values (such as master encryption key, port, and credentials) are injected explicitly by host application code into constructor options (e.g. `masterKey: process.env.TRACERNEST_MASTER_KEY`) or via CLI arguments (`--key`, `--port`).
 
 ### Socket.dev Integration for Downstream Projects

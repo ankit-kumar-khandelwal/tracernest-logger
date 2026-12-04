@@ -15,28 +15,52 @@ projectIgnorePaths:
   - "integrations/**"
 
 # ------------------------------------------------------------------------------
-# Architectural Capability Disclosures
+# Architectural Capability Disclosures & Static Scanner Justification
 # ------------------------------------------------------------------------------
-# TracerNest Logger is a zero-dependency, self-hosted Node.js observability
-# router and encrypted log vault. Core capabilities required by design:
+# TracerNest Logger is a zero-dependency (dependencies: {}), self-hosted Node.js
+# observability router and encrypted log vault.
 #
-# 1. networkAccess (node:http, node:tls, fetch):
-#    - Mounts the local telemetry router & standalone server via node:http.
-#    - Dispatches outbound alerts strictly when explicitly configured by the host:
-#      SMTPS via implicit node:tls (zero node:net) and Teams webhooks via HTTPS fetch.
-#    - ZERO background telemetry or unauthorized external network calls.
+# 1. networkAccess (node:http, node:tls, fetch) — WHY IT IS NEEDED:
+#    - Local HTTP Server & Middleware Interception (node:http):
+#      `src/core/logvault.ts`, `src/middleware/http-logger.ts`, `src/middleware/handler.ts`,
+#      and `src/bin/server.ts` mount the local `/tracernest` ops UI & REST/SSE APIs
+#      on the host server (or optional local CLI port) and passively inspect req/res.
+#    - Encrypted Database Connectivity (node:tls):
+#      `src/security/pg-client.ts` implements a zero-dependency PostgreSQL Wire
+#      Protocol v3 client over `node:tls` (with `rejectUnauthorized` honored per
+#      user `ssl`/`sslmode`) strictly to the operator-configured database host.
+#    - Operator-Configured Incident Alerting (node:tls, fetch):
+#      `src/alerts/alert-dispatcher.ts` sends SMTP alerts strictly over implicit
+#      `node:tls` (RFC 8314, `rejectUnauthorized: true`, CRLF injection guards, zero
+#      `node:net`) and Microsoft Teams Adaptive Card webhooks strictly via `https:`
+#      `fetch` restricted to Microsoft/Office hostnames with SSRF loopback/private-IP/
+#      IMDS blocking.
+#    - ZERO background telemetry, analytics, ads, or unconfigured outbound calls.
 #
-# 2. filesystemAccess (node:fs):
-#    - Used in SqlStore to persist SQLite WAL logs, .sql backups, and 0600 .master.key.
-#    - Used in the Laravel CLI installer to scaffold PHP integration files.
+# 2. filesystemAccess (node:fs, node:sqlite) — WHY IT IS NEEDED:
+#    - Encrypted Storage & Master Key Persistence (`src/security/sql-store.ts`):
+#      Persists local SQLite WAL databases (`*.sqlite`, `-wal`, `-shm`), `.sql`
+#      schema/dump backups, and the auto-generated `.master.key` (mode `0600`) inside
+#      the host-configured `dataDir`. Removes obsolete SQLite files via `unlinkSync`
+#      only after verified migration to MySQL/PostgreSQL.
+#    - Developer Scaffolding & CLI Config (`src/bin/install-laravel.ts`, `src/bin/server.ts`):
+#      CLI-only scaffolding of Laravel 13 PHP bridge files and optional `--config` load.
 #
 # 3. urlStrings:
-#    - Dashboard is 100% air-gapped with zero external CDN URLs.
-#    - Remaining spec URIs are SVG XML namespace (w3.org/2000/svg) and
-#      Microsoft Teams MessageCard @context (schema.org/extensions).
+#    - Dashboard UI is 100% air-gapped (CSP `default-src 'self'`), zero external CDN URLs.
+#    - Deprecated `https://schema.org/extensions` Office 365 MessageCard `@context`
+#      has been removed from `alert-dispatcher.ts` in favor of Adaptive Cards.
+#    - `http://www.w3.org/2000/svg` appears only as the mandatory W3C SVG XML namespace
+#      (`xmlns`) in static vector logo assets and base64 `data:image/svg+xml` icons
+#      (never fetched over the network).
 #
-# 4. envVars:
-#    - Zero process.env access anywhere in runtime library code.
+# 4. Ownership & Provenance:
+#    - New collaborator releases (2.0.1+) are published by an authenticated maintainer
+#      explicitly granted npm/GitHub publish permissions. Automated releases use
+#      GitHub Actions OIDC cryptographic provenance (`npm publish --provenance`).
+#
+# 5. envVars:
+#    - Zero `process.env` reads anywhere inside runtime library code.
 # ------------------------------------------------------------------------------
 # Note: issueRules controls GitHub App & CLI policy evaluation for this repository.
 # Public npm package capability badges on socket.dev reflect static AST analysis
