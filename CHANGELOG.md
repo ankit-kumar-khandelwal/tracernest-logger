@@ -47,6 +47,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.3] - 2026-12-04
+
+### Added
+- **Privacy-First Opt-In Usage Telemetry System (Node.js, Laravel & Cloudflare Worker + Backblaze B2 S3):**
+  - Added optional `telemetry?: boolean` preference to `TracerNestLoggerConfig` (and `TRACERNEST_TELEMETRY` / `'telemetry'` in Laravel `config/tracernest.php`), defaulting to disabled (`false`) when `undefined`/`null` with a one-time informational consent notice.
+  - Added zero-dependency Node.js `TelemetryClient` (`src/telemetry/telemetry-client.ts`) and equivalent PHP/Laravel `TracerNestTelemetry` (`integrations/laravel/TracerNestTelemetry.php`) generating a random persistent CSPRNG UUID v4 `installationId`, firing a deduplicated `activation` event on first init and a non-blocking 24-hour `heartbeat`, strictly collecting only `installationId`, `event`, `packageVersion`, `runtimeVersion`, `framework`, `storageAdapter`, `environment`, and UTC `timestamp`.
+  - Added `deleteTelemetryData()` (Node.js) and `TracerNestTelemetry::deleteRemoteData()` (Laravel) for one-call installation data erasure, plus `--telemetry` / `--no-telemetry` CLI flags in `tracernest-server`.
+  - Deployed and hardened the standalone Cloudflare telemetry Worker (`cloudflare-telemetry/` at `https://telemetry.tracernest.online`, with `workers.dev` and preview URLs disabled) backed by a private Backblaze B2 bucket via native zero-dependency S3-compatible AWS SigV4 (`src/b2-s3.ts`), featuring per-installation 256-bit `X-TracerNest-Install-Secret` SHA-256 credentials, `X-TracerNest-Timestamp` + `X-TracerNest-Nonce` replay protection, Cloudflare `[[ratelimits]]` + PoP Cache + isolate rate limiting, streaming byte-bounded payload parsing, conflict-free `installations/{uuid}.json` & `pending/{YYYY-MM-DD}/{uuid}.json` objects, resumable batched compaction with lease locks, continuation checkpoints, S3 `If-Match`/`ETag` retries, 16-shard monthly rollups, production metrics, Day-1/7/30 retention cohorts, and permanent B2 versioned deletion (`ListObjectVersions` + `DeleteObjects` with `VersionId`).
+  - Added [`docs/telemetry.md`](docs/telemetry.md), [`docs/privacy-policy.md`](docs/privacy-policy.md), and [`cloudflare-telemetry/README.md`](cloudflare-telemetry/README.md), and updated `README.md`, `docs/configuration.md`, `docs/laravel.md`, `SECURITY.md`, and `socket.yml` (Apache 2.0 `LICENSE` unchanged).
+
+### Fixed
+- **Microsoft Teams Workflows & Power Platform Webhook Support (`src/alerts/alert-dispatcher.ts`):**
+  - Updated `AlertDispatcher.sendTeams()` (via `AlertDispatcher.isAllowedTeamsHost()`) to support modern Microsoft Teams Workflows and Power Automate HTTP trigger domains (`*.environment.api.powerplatform.com`, `*.powerplatform.com`, `*.powerautomate.com`, `*.azure-apihub.net`), as well as US Government / Sovereign / China cloud endpoints (`*.powerplatform.microsoft.us`, `*.powerplatform.microsoft.scloud`, `*.powerplatform.cn`, `*.logic.azure.us`, `*.logic.azure.cn`, `*.office365.us`, `*.microsoft.us`, `*.microsoft.scloud`), alongside legacy Office 365 Connectors (`*.webhook.office.com`, `outlook.office.com`, `outlook.office365.com`) and Azure Logic Apps (`*.logic.azure.com`).
+  - Added FQDN trailing-dot hostname normalization, embedded URL credential rejection, and trimmed URL dispatch to preserve signed workflow query parameters (`?sig=...`) while enforcing strict HTTPS, leading-dot subdomain matching, and SSRF protection.
+  - Added regression coverage in `src/tests/integration.test.ts` verifying verified Microsoft/Power Platform workflow domains and rejecting lookalike domains.
+  - Updated Socket `networkAccess` documentation in [`README.md`](README.md) to reflect Microsoft/Office/Power Platform workflow domains.
+
+---
+
+## [2.0.2] - 2026-12-03
+
+### Changed & Added
+- **Official `@tracernest.online` Contact Standardization:**
+  - Standardized official contact channels (`ankit@tracernest.online`, `info@tracernest.online`, `support@tracernest.online`, `security@tracernest.online`) across [`SECURITY.md`](SECURITY.md), [`ACCESSIBILITY.md`](ACCESSIBILITY.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`package.json`](package.json), [`composer.json`](composer.json), and [`README.md`](README.md).
+- **Automated GitHub Packages & Release Synchronization ([`.github/workflows/sync-github-packages.yml`](.github/workflows/sync-github-packages.yml)):**
+  - Added automated synchronization workflow from npm releases to GitHub Packages and GitHub Releases.
+
+---
+
 ## [2.0.1] - 2026-12-02
 
 ### Security & Supply-Chain Hardening

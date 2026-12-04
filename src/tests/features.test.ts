@@ -389,21 +389,21 @@ test('TypeScript Definitions (#47): strict-mode compilation succeeds for valid c
   `;
 
   const tsDir = mkdtempSync(join(tmpdir(), 'tn-tsc-'));
-  const tscBin = join(pkgRoot, 'node_modules', '.bin', 'tsc');
+  const tscJs = join(pkgRoot, 'node_modules', 'typescript', 'bin', 'tsc');
   try {
     const validFile = join(tsDir, 'valid.ts');
     const invalidFile = join(tsDir, 'invalid.ts');
     writeFileSync(validFile, validSource);
     writeFileSync(invalidFile, invalidSource);
 
-    execFileSync(tscBin, ['--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', validFile], {
+    execFileSync(process.execPath, [tscJs, '--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', validFile], {
       cwd: tsDir,
       encoding: 'utf8'
     });
 
     let invalidFailed = false;
     try {
-      execFileSync(tscBin, ['--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', invalidFile], {
+      execFileSync(process.execPath, [tscJs, '--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'commonjs', invalidFile], {
         cwd: tsDir,
         encoding: 'utf8',
         stdio: 'pipe'

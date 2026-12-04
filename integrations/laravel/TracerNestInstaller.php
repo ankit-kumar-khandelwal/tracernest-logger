@@ -36,6 +36,7 @@ class TracerNestInstaller
             'dashboard' => self::createDashboardFile($force),
             'middleware' => self::createMiddlewareFile($force),
             'monolog' => self::createMonologHandlerFile($force),
+            'telemetry' => self::createTelemetryFile($force),
             'routes' => self::createRoutesFile($force),
             'kernel' => self::defineInKernel(),
         ];
@@ -137,6 +138,20 @@ class TracerNestInstaller
         $source = __DIR__ . '/TracerNestMonologHandler.php';
 
         return self::copyIfMissing($source, $target, $force, 'app/Logging/TracerNestMonologHandler.php');
+    }
+
+    /**
+     * Automatically creates routes/TracerNestTelemetry.php if not present.
+     */
+    public static function createTelemetryFile(bool $force = false): string
+    {
+        $target = function_exists('base_path')
+            ? base_path('routes/TracerNestTelemetry.php')
+            : self::getBasePath('routes/TracerNestTelemetry.php');
+
+        $source = __DIR__ . '/TracerNestTelemetry.php';
+
+        return self::copyIfMissing($source, $target, $force, 'routes/TracerNestTelemetry.php');
     }
 
     /**

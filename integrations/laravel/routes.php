@@ -31,6 +31,19 @@ if (class_exists(\TracerNest\TracerNestInstaller::class)) {
     }
 }
 
+// Initialize privacy-first opt-in usage telemetry if not already booted by ServiceProvider
+if (class_exists(\TracerNest\TracerNestTelemetry::class)) {
+    \TracerNest\TracerNestTelemetry::register(function_exists('app') ? app() : null);
+} else {
+    $telemetryPath = __DIR__ . '/TracerNestTelemetry.php';
+    if (file_exists($telemetryPath)) {
+        require_once $telemetryPath;
+        if (class_exists(\TracerNest\TracerNestTelemetry::class)) {
+            \TracerNest\TracerNestTelemetry::register(function_exists('app') ? app() : null);
+        }
+    }
+}
+
 $rawPath = config('tracernest.path');
 $endpoint = config('tracernest.endpoint');
 

@@ -8,6 +8,7 @@ import { TracerNestLogger, TracerNestLoggerConfig } from 'tracernest-logger';
 const config: TracerNestLoggerConfig = {
   path: '/tracernest',
   title: 'Production Telemetry Console',
+  telemetry: false, // Optional (default: false): true (anonymous opt-in) or false (silent opt-out)
   bufferSize: 5000,
   // ... options
 };
@@ -49,6 +50,11 @@ const tracer = new TracerNestLogger(config);
 | **`gracefulShutdown`** | `boolean \| object` | `true` | Automatically hooks `SIGINT`/`SIGTERM` to close HTTP connections and flush SQL stores. |
 | **`rateLimit`** | `RateLimitConfig` | Defaults | Memory-bounded rate limiter configuration for login routes. |
 | **`customRolePermissions`** | `Record<string, Permission[]>` | `undefined` | Custom overrides for role permissions (`Admin`, `Developer`, `Viewer`). |
+| **`telemetry`** | `boolean` (optional) | `false` | Optional privacy-first usage telemetry opt-in (`true`) or silent opt-out (`false`). When omitted (`undefined`), stays disabled and prints a one-time consent notice. |
+| **`environment`** | `string` | `'unspecified'` | Optional application environment label reported when `telemetry: true` (e.g. `'production'`, `'staging'`, `'development'`). |
+| **`framework`** | `string` | Auto-detected | Optional host framework label reported when `telemetry: true` (e.g. `'express'`, `'fastify'`, `'node:http'`). |
+| **`telemetryEndpoint`** | `string` | Official collector URL | Optional override endpoint URL for the usage telemetry collector. |
+| **`telemetryHeartbeatIntervalMs`** | `number` | `86400000` (24h) | Optional heartbeat interval in ms when `telemetry: true`. |
 
 ---
 

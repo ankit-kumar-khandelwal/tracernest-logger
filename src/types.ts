@@ -394,6 +394,19 @@ export type TrustProxyOption =
   | string[]
   | ((ip: string) => boolean);
 
+export type TelemetryEventType = 'activation' | 'heartbeat';
+
+export interface TelemetryPayload {
+  installationId: string;
+  event: TelemetryEventType;
+  packageVersion: string;
+  runtimeVersion: string;
+  framework: string;
+  storageAdapter: string;
+  environment: string;
+  timestamp: string;
+}
+
 export interface TracerNestLoggerConfig {
   /**
    * Path where the dashboard and API are mounted (e.g. '/tracernest-logger', '/tracenest', or '/api/tracenest')
@@ -706,6 +719,43 @@ export interface TracerNestLoggerConfig {
    * Default: true
    */
   runtimeMonitor?: boolean | RuntimeMonitorConfig;
+
+  /**
+   * Explicitly optional boolean preference for privacy-first usage telemetry (`true` | `false`).
+   *
+   * Telemetry helps improve TracerNest by collecting limited usage statistics (a randomly
+   * generated persistent installation ID, package version, runtime version, framework,
+   * storage adapter, and application environment) without collecting application logs,
+   * request data, credentials, or sensitive information.
+   *
+   * Set `telemetry: true` to opt in or `telemetry: false` to opt out.
+   * For backward compatibility, omitted/`undefined` values at runtime are treated as disabled
+   * (`false`) and emit a one-time informational notice.
+   */
+  telemetry?: boolean;
+
+  /**
+   * Optional application environment name reported when `telemetry: true`
+   * (e.g. 'production', 'staging', 'development'). Defaults to 'unspecified'.
+   */
+  environment?: string;
+
+  /**
+   * Optional host framework label reported when `telemetry: true`
+   * (e.g. 'express', 'fastify', 'node:http', 'standalone'). Auto-detected if omitted.
+   */
+  framework?: string;
+
+  /**
+   * Optional override URL for the usage telemetry collector endpoint (HTTPS required in production).
+   */
+  telemetryEndpoint?: string;
+
+  /**
+   * Optional heartbeat interval in milliseconds when `telemetry: true`.
+   * Default: 86400000 (24 hours).
+   */
+  telemetryHeartbeatIntervalMs?: number;
 }
 
 export type TraceNestConfig = TracerNestLoggerConfig;

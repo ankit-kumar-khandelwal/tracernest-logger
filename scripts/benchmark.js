@@ -42,6 +42,7 @@ function run() {
     interceptStderr: false,
     gracefulShutdown: false,
     runtimeMonitor: false,
+    telemetry: false,
     bufferSize: 5000
   });
 
