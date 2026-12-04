@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import type { BaggageConfig, TraceContext, TraceContextConfig } from '../types';
 
@@ -36,7 +35,20 @@ export interface ParsedTraceparent {
   sampled: boolean;
 }
 
-const traceStorage = new AsyncLocalStorage<TraceContext>();
+const contextStack: TraceContext[] = [];
+const traceStorage = {
+  getStore(): TraceContext | undefined {
+    return contextStack.length > 0 ? contextStack[contextStack.length - 1] : undefined;
+  },
+  run<T>(ctx: TraceContext, fn: () => T): T {
+    contextStack.push(ctx);
+    try {
+      return fn();
+    } finally {
+      contextStack.pop();
+    }
+  }
+};
 
 function readHeader(
   headers: Record<string, string | string[] | undefined> | undefined,

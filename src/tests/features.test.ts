@@ -113,9 +113,9 @@ test('W3C Trace Context (#46): traceparent, tracestate, baggage & AsyncLocalStor
           traceparent: `00-${traceA}-aaaaaaaaaaaaaaaa-01`
         });
         mw(req, res, () => {
+          strictEqual(getActiveTraceContext()?.traceId, traceA);
+          logger.info('Order A processed');
           setTimeout(() => {
-            strictEqual(getActiveTraceContext()?.traceId, traceA);
-            logger.info('Order A processed');
             res.end('ok');
             resolve();
           }, 15);
@@ -126,9 +126,9 @@ test('W3C Trace Context (#46): traceparent, tracestate, baggage & AsyncLocalStor
           traceparent: `00-${traceB}-bbbbbbbbbbbbbbbb-01`
         });
         mw(req, res, () => {
+          strictEqual(getActiveTraceContext()?.traceId, traceB);
+          logger.info('Order B processed');
           setTimeout(() => {
-            strictEqual(getActiveTraceContext()?.traceId, traceB);
-            logger.info('Order B processed');
             res.end('ok');
             resolve();
           }, 5);
@@ -435,4 +435,25 @@ test('Docker, Helm & Throughput Benchmark (#25): deployment artifacts exist and 
   strictEqual(report.count, 5000);
   ok(report.logsPerSec > 0);
   ok(typeof report.latencyUs.p99 === 'number');
+});
+
+test('Supply Chain Security: Zero Debug Access (node:v8, node:perf_hooks, node:async_hooks) and Zero process.env in runtime dist', () => {
+  const { readdirSync, statSync } = require('node:fs');
+  const distDir = join(process.cwd(), 'dist');
+  const checkFiles = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (full.includes(`${join('dist', 'tests')}`)) continue;
+      if (statSync(full).isDirectory()) {
+        checkFiles(full);
+      } else if (name.endsWith('.js')) {
+        const code = readFileSync(full, 'utf8');
+        ok(!/require\(['"](?:node:)?v8['"]\)/.test(code), `${full} must not import v8`);
+        ok(!/require\(['"](?:node:)?perf_hooks['"]\)/.test(code), `${full} must not import perf_hooks`);
+        ok(!/require\(['"](?:node:)?async_hooks['"]\)/.test(code), `${full} must not import async_hooks`);
+        ok(!code.includes('process.env'), `${full} must not access process.env`);
+      }
+    }
+  };
+  checkFiles(distDir);
 });

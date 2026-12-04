@@ -4,7 +4,6 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { performance } = require('node:perf_hooks');
 const { TracerNestLogger } = require('../dist/index');
 
 function parseArgs(argv) {

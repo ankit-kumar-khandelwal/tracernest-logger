@@ -79,12 +79,12 @@ Examples:
     `${dataDir}/tracernest-logger.sql`;
 
   let tablePrefix = getArg('--prefix', '-p') || undefined;
-  const rawDialect = (getArg('--dialect') || process.env.DB_DIALECT || 'sqlite').toLowerCase();
+  const rawDialect = (getArg('--dialect') || 'sqlite').toLowerCase();
   let dialect: 'sqlite' | 'mysql' | 'postgres' =
     rawDialect === 'mysql' ? 'mysql' :
     (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
     'sqlite';
-  const pgUrl = getArg('--pg-url') || process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING;
+  const pgUrl = getArg('--pg-url');
 
   const sqlStore = new SqlStore({
     dataDir,
