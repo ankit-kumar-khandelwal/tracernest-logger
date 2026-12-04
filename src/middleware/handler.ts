@@ -114,7 +114,10 @@ export class HttpHandler {
       add(`/api${this.basePath}`);
     } else {
       // If basePath starts with /api/, also register without /api/ for Nginx prefix stripping
-      const withoutApi = this.basePath.replace(/^\/api(\/|$)/, '/').replace(/\/+$/, '');
+      let withoutApi = this.basePath.startsWith('/api/') ? this.basePath.slice(4) : '/';
+      while (withoutApi.length > 1 && withoutApi.endsWith('/')) {
+        withoutApi = withoutApi.slice(0, -1);
+      }
       if (withoutApi) add(withoutApi);
     }
 
