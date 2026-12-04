@@ -1,0 +1,46 @@
+name = "tracernest-telemetry"
+main = "src/worker.ts"
+compatibility_date = "2025-11-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "telemetry.tracernest.online", custom_domain = true }]
+
+[[ratelimits]]
+name = "TELEMETRY_RATE_LIMITER"
+namespace_id = "1001"
+[ratelimits.simple]
+limit = 30
+period = 60
+
+[[ratelimits]]
+name = "TELEMETRY_INSTALL_LIMITER"
+namespace_id = "1002"
+[ratelimits.simple]
+limit = 5
+period = 60
+
+[vars]
+B2_S3_ENDPOINT = "https://s3.us-east-005.backblazeb2.com"
+B2_REGION = "us-east-005"
+B2_KEY_PREFIX = ""
+TELEMETRY_RETENTION_DAYS = "365"
+TELEMETRY_MAX_BODY_BYTES = "2048"
+TELEMETRY_RATE_LIMIT_MAX = "30"
+TELEMETRY_RATE_LIMIT_WINDOW_SEC = "60"
+TELEMETRY_INSTALL_RATE_LIMIT_MAX = "5"
+TELEMETRY_DAILY_MAX_NEW_REGISTRATIONS = "500"
+TELEMETRY_REPLAY_WINDOW_SEC = "900"
+TELEMETRY_STATS_CACHE_TTL_SEC = "300"
+TELEMETRY_COMPACT_BATCH_SIZE = "5"
+TELEMETRY_COMPACT_MAX_SUBREQUESTS = "32"
+TELEMETRY_REQUIRE_ADMIN_DELETE = "false"
+TELEMETRY_PURGE_VERSIONS = "true"
+TELEMETRY_INGESTION_ENABLED = "true"
+TELEMETRY_REGISTRATION_ENABLED = "true"
+TELEMETRY_STORAGE_TIMEOUT_MS = "8000"
+TELEMETRY_MAX_STORAGE_RESPONSE_BYTES = "1048576"
+
+# Required secrets: B2_BUCKET_NAME, B2_KEY_ID, B2_APPLICATION_KEY,
+# TELEMETRY_ADMIN_TOKEN, TELEMETRY_RATE_LIMIT_SECRET
+[triggers]
+crons = ["*/5 * * * *", "0 3 * * *"]
