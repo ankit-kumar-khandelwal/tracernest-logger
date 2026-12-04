@@ -1,0 +1,11 @@
+apiVersion: v2
+name: tracernest-logger
+description: Zero-dependency Node.js application telemetry logger, live trace monitor & ops dashboard
+type: application
+version: 2.1.0
+appVersion: "2.1.0"
+keywords:
+  - tracernest-logger
+  - logging
+  - telemetry
+  - observability

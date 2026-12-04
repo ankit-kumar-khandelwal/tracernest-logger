@@ -169,6 +169,7 @@ export class RingBuffer {
       from,
       to,
       source,
+      traceId,
       limit = 100,
       offset = 0,
       order = 'desc',
@@ -225,6 +226,11 @@ export class RingBuffer {
 
       // Source filter
       if (source && entry.source !== source) {
+        continue;
+      }
+
+      // Trace ID filter (W3C Trace Context correlation)
+      if (traceId && entry.metadata?.trace?.traceId !== traceId) {
         continue;
       }
 

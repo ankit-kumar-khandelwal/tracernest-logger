@@ -6,7 +6,7 @@
 
 **Self-hosted observability and operations dashboard for Node.js & Laravel 13 applications.**
 
-*Centralized visibility into application logs, HTTP requests and responses, application health, operational diagnostics, and critical events through a configurable dashboard integrated directly into your existing backend.*
+_Centralized visibility into application logs, HTTP requests and responses, application health, operational diagnostics, and critical events through a configurable dashboard integrated directly into your existing backend._
 
 <br />
 
@@ -37,11 +37,11 @@ npm install tracernest-logger
 ```
 
 ```typescript
-import express from 'express';
-import { TracerNestLogger } from 'tracernest-logger';
+import express from "express";
+import { TracerNestLogger } from "tracernest-logger";
 
 const app = express();
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({ path: "/tracernest" });
 
 // 1. MUST BE FIRST: Mount TracerNest at the top of your middleware stack
 // (before CORS, body parsers, and application routes)
@@ -51,15 +51,48 @@ app.use(tracer.middleware());
 app.use(express.json());
 
 // 3. Application routes
-app.get('/api/users', (req, res) => res.json({ status: 'ok' }));
+app.get("/api/users", (req, res) => res.json({ status: "ok" }));
 
 app.listen(3000, () => {
-  console.log('Backend running on http://localhost:3000');
-  console.log('Dashboard live at http://localhost:3000/tracernest');
+  console.log("Backend running on http://localhost:3000");
+  console.log("Dashboard live at http://localhost:3000/tracernest");
 });
 ```
 
-### Option B: Laravel 13 (PHP 8.2+)
+### Option B: Fastify & NestJS (Zero Extra Port)
+
+```typescript
+// Fastify
+import Fastify from "fastify";
+import { TracerNestLogger, tracernestFastify } from "tracernest-logger";
+
+const fastify = Fastify();
+const tracer = new TracerNestLogger({ path: "/tracernest" });
+fastify.register(tracernestFastify(tracer));
+```
+
+```typescript
+// NestJS
+import { TracerNestLogger, TracerNestInterceptor, TracerNestMiddleware } from "tracernest-logger";
+
+const tracer = new TracerNestLogger({ path: "/tracernest" });
+app.useGlobalInterceptors(new TracerNestInterceptor(tracer));
+```
+
+### Option C: W3C Trace Context, NDJSON Archival & Runtime Monitor
+
+```typescript
+const tracer = new TracerNestLogger({
+  path: "/tracernest",
+  traceContext: { enabled: true, baggage: { maxBytes: 8192 } },
+  archive: { enabled: true, directory: "./logs/archive", interval: "daily", compression: "gzip", batchSize: 1000 },
+  runtimeMonitor: { enabled: true, samplingIntervalMs: 2000 }
+});
+```
+
+- **Docker, Kubernetes/Helm & Benchmarks:** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), `deploy/docker/`, `deploy/helm/tracernest-logger/`, and `node scripts/benchmark.js`.
+
+### Option D: Laravel 13 (PHP 8.2+)
 
 **Automated Setup (Zero Manual Copying):**
 
@@ -74,7 +107,7 @@ npx tracernest-install-laravel
 # -> Instantly scaffolds files and registers in bootstrap/app.php or app/Http/Kernel.php!
 ```
 
-*Start your server (`php artisan serve`) and open `http://localhost:8000/tracernest` in your browser.*
+_Start your server (`php artisan serve`) and open `http://localhost:8000/tracernest` in your browser._
 
 ---
 
@@ -131,7 +164,8 @@ Every backend engineer has experienced the most frustrating kind of production i
     at checkout (/app/dist/controllers/checkout.js:89:12)
 ```
 
-The error stack trace indicates *where* the code broke, but fails to answer the critical questions required to reproduce and fix it:
+The error stack trace indicates _where_ the code broke, but fails to answer the critical questions required to reproduce and fix it:
+
 - What exact HTTP method and URL endpoint was called?
 - What query parameters were passed?
 - What was the client's payload (request body)?
@@ -173,26 +207,29 @@ Without execution context, reproducing the bug locally is pure speculation. Deve
 TracerNest was built out of real production engineering experience to overcome two distinct operational limitations:
 
 ### 1. No Mandatory Monitoring Port Overhead
+
 Existing self-hosted Node.js tools (such as Errsole) often require a separate monitoring port. In containerized environments, Kubernetes clusters, serverless containers, or locked-down enterprise VPCs, exposing a secondary port introduces real friction:
+
 - Additional load-balancer target groups, ingress rules, and security group rules.
 - Increased public network exposure and firewall change requests.
 - Port-binding conflicts in single-port container platforms.
 
-**TracerNest is designed around path-based integration.** The dashboard and telemetry APIs mount directly onto your existing HTTP application (e.g., `app.use(tracer.middleware())`). You access the complete console at `https://api.yourdomain.com/tracernest` with **zero extra ports required** for supported path-based access. *(For setups that prefer network isolation, an optional standalone listener `tracer.listen(8001)` is also provided.)*
+**TracerNest is designed around path-based integration.** The dashboard and telemetry APIs mount directly onto your existing HTTP application (e.g., `app.use(tracer.middleware())`). You access the complete console at `https://api.yourdomain.com/tracernest` with **zero extra ports required** for supported path-based access. _(For setups that prefer network isolation, an optional standalone listener `tracer.listen(8001)` is also provided.)_
 
 ### 2. Embedded Zero-Dependency Reliability
+
 Many observability libraries drag dozens of external dependencies into your runtime bundle, introducing supply-chain risks, vulnerability alerts, and version conflicts. TracerNest maintains strictly **zero runtime dependencies** (`dependencies: {}`). It relies exclusively on native Node.js standard libraries (`node:crypto`, `node:http`, `node:sqlite`, `node:tls`). Raw TCP `node:net` has been completely eliminated to protect against socket-level supply-chain attack vectors, enforcing RFC 8314 encrypted TLS for SMTP alerting and native `node:http` for telemetry observation.
 
 ### Architectural Comparison
 
-| Architectural Characteristic | Traditional SaaS APM | Dedicated-Port Tools | TracerNest |
-| :--- | :--- | :--- | :--- |
-| **Hosting Model** | Third-party cloud vendor | Self-hosted | **Self-hosted** |
-| **Network Integration** | External agent daemon | Requires dedicated port | **Path-based on existing app (or dedicated port)** |
-| **Runtime Dependencies** | Heavy vendor SDKs | Multiple npm packages | **Zero runtime dependencies (`0`)** |
-| **Data Privacy & Control** | Data leaves infrastructure | Local SQLite / MySQL | **Encrypted local SQLite (`node:sqlite`) or MySQL** |
-| **Payload Observability** | Sampled / complex setup | Supported | **Automatic with circular & sensitive data masking** |
-| **Cost Predictability** | Volume-based SaaS billing | Free / Self-hosted | **Open-source (Apache 2.0)** |
+| Architectural Characteristic | Traditional SaaS APM       | Dedicated-Port Tools    | TracerNest                                           |
+| :--------------------------- | :------------------------- | :---------------------- | :--------------------------------------------------- |
+| **Hosting Model**            | Third-party cloud vendor   | Self-hosted             | **Self-hosted**                                      |
+| **Network Integration**      | External agent daemon      | Requires dedicated port | **Path-based on existing app (or dedicated port)**   |
+| **Runtime Dependencies**     | Heavy vendor SDKs          | Multiple npm packages   | **Zero runtime dependencies (`0`)**                  |
+| **Data Privacy & Control**   | Data leaves infrastructure | Local SQLite / MySQL    | **Encrypted local SQLite (`node:sqlite`) or MySQL**  |
+| **Payload Observability**    | Sampled / complex setup    | Supported               | **Automatic with circular & sensitive data masking** |
+| **Cost Predictability**      | Volume-based SaaS billing  | Free / Self-hosted      | **Open-source (Apache 2.0)**                         |
 
 ---
 
@@ -250,6 +287,7 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 ## Core Features
 
 ### 1. Application Logging
+
 - **Console Output Interception:** Transparently intercepts `stdout` and `stderr` without disrupting standard terminal output or container logging pipelines.
 - **Structured Framework Support:** Automatically parses JSON structures and maps severity levels from Winston, Pino (numeric levels 10–60), and Bunyan.
 - **Real-Time Log Streaming:** Streams live log events to the browser dashboard via Server-Sent Events (SSE) with sub-millisecond latency.
@@ -257,6 +295,7 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 - **Multi-Field Filtering:** Search and filter by severity level (`error`, `warn`, `info`, `debug`), text substring, or regular expressions.
 
 ### 2. API Request and Response Observability
+
 - **HTTP Interception:** Intercepts incoming requests and outgoing responses across Express, Fastify, and native Node.js HTTP servers.
 - **Payload Inspection:** Captures sanitized request bodies and response payloads (up to 512 KB default) for post-mortem analysis.
 - **Latency Tracking:** Measures request execution duration in milliseconds (`durationMs`).
@@ -265,12 +304,14 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 - **Route Exclusions:** Exclude high-frequency health endpoints or sensitive routes via globs (`/api/auth/*`), RegExps, predicates, or dynamically via the UI dashboard.
 
 ### 3. Application Health & System Diagnostics
+
 - **Dual-Tier Health Endpoint (SEC-05):** Minimal public `/api/health` probe for Kubernetes/load-balancer liveness checks; authenticated requests receive full diagnostics.
 - **System Memory Metrics:** Real-time visibility into heap used, heap total, RSS, and heap usage percentage.
 - **Runtime Metrics:** Uptime duration counter, Node.js runtime version, process ID (PID), OS platform, and CPU architecture.
 - **Database & Telemetry Health:** Storage connection state, dialect (`sqlite` / `mysql` / `postgres`), buffer utilization percentage, and throughput per second.
 
 ### 4. Operations & Security
+
 - **Zero Runtime Dependencies:** Exactly `dependencies: {}`. Zero supply-chain attack surface and pristine `npm audit` reports.
 - **Encrypted SQL Storage:** Encrypted local SQLite storage (`node:sqlite`) with auto-synchronized encrypted SQL file mirroring, MySQL, or PostgreSQL / TimescaleDB.
 - **Dashboard Light & Dark Themes:** Includes a newly introduced **Light Theme** in the web dashboard for comfortable viewing in bright environments, alongside the classic dark theme.
@@ -281,6 +322,7 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 - **CLI Password Recovery:** Emergency root password recovery tool (`npx tracernest-reset-admin`).
 
 ### 5. Alerts & Integrations
+
 - **Zero-Dependency SMTP Email:** Pure Node.js TLS/TCP client for dispatching incident reports to team inboxes.
 - **Microsoft Teams Incoming Webhooks:** Formats and dispatches incident Adaptive Cards directly to Teams channels.
 - **Automated Cooldown Throttling:** Built-in 30-second cooldown per channel prevents notification flooding during cascade failures.
@@ -355,6 +397,7 @@ TracerNest instruments the request-response lifecycle from entry to exit:
 ```
 
 ### Realistic Execution Boundaries
+
 - **In-Process Telemetry:** TracerNest executes inside the host Node.js application process.
 - **Process Exit Boundary:** If the Node.js process terminates abruptly due to a fatal OS signal (`SIGKILL`) or native C++ addon segmentation fault before the response completes, in-flight request logging cannot finish.
 - **Exception Capture:** For standard unhandled JavaScript exceptions or rejections, TracerNest's `stderr` interceptor captures the full stack trace before process exit.
@@ -374,12 +417,12 @@ When a production-only bug occurs, TracerNest enables rapid triage:
 
 ### Current Correlation Capabilities vs. Future Enhancements
 
-| Capability | Current Status | Description |
-| :--- | :--- | :--- |
-| **Timestamp Correlation** | **Supported** | Millisecond-precision timestamps across HTTP requests, stdout, and stderr. |
-| **Client IP Association** | **Supported** | Group requests and errors originating from the same client peer address. |
-| **Payload Inspection** | **Supported** | Full request and response payload capture with recursive sensitive-data redaction. |
-| **Log Source Separation** | **Supported** | Clear classification of `http`, `stdout`, `stderr`, and `api` log streams. |
+| Capability                  | Current Status                             | Description                                                                                                                                                                                                                                         |
+| :-------------------------- | :----------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Timestamp Correlation**   | **Supported**                              | Millisecond-precision timestamps across HTTP requests, stdout, and stderr.                                                                                                                                                                          |
+| **Client IP Association**   | **Supported**                              | Group requests and errors originating from the same client peer address.                                                                                                                                                                            |
+| **Payload Inspection**      | **Supported**                              | Full request and response payload capture with recursive sensitive-data redaction.                                                                                                                                                                  |
+| **Log Source Separation**   | **Supported**                              | Clear classification of `http`, `stdout`, `stderr`, and `api` log streams.                                                                                                                                                                          |
 | **Request Correlation IDs** | **Supported** (Context Linking on Roadmap) | Unique tracking ID assignment and incoming `X-Request-Id` / `traceparent` header capture and indexing are supported today. Automated `AsyncLocalStorage` context propagation linking console logs to parent HTTP requests is on the v2.0.0 roadmap. |
 
 ---
@@ -394,24 +437,25 @@ When a production-only bug occurs, TracerNest enables rapid triage:
 
 > [!IMPORTANT]
 > **Always register `app.use(tracer.middleware())` at the VERY TOP of your middleware pipeline:**
+>
 > 1. **Mount BEFORE CORS:** If your `cors` middleware restricts origins (such as a domain whitelist), visiting the dashboard via your server's public or Elastic IP (`https://<elastic-ip>/api/tracernest`) will be rejected by CORS with `Origin not allowed`, causing Express to return a 500 Internal Server Error. Placing TracerNest before CORS avoids this conflict.
-> 2. **Mount BEFORE Application Routes:** Express runs middleware sequentially. To capture and log incoming HTTP request bodies, status codes, and latency, TracerNest must wrap the request *before* it reaches your route controllers.
+> 2. **Mount BEFORE Application Routes:** Express runs middleware sequentially. To capture and log incoming HTTP request bodies, status codes, and latency, TracerNest must wrap the request _before_ it reaches your route controllers.
 > 3. **Never Mount AFTER Error Handlers:** Placing TracerNest below `app.use((err, req, res, next) => ...)` prevents it from receiving requests whenever any error occurs in your application.
 
 ```typescript
-import express from 'express';
-import cors from 'cors';
-import { TracerNestLogger } from 'tracernest-logger';
+import express from "express";
+import cors from "cors";
+import { TracerNestLogger } from "tracernest-logger";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 // Initialize TracerNest
 const tracer = new TracerNestLogger({
-  path: '/tracernest',              // Dashboard mount path
-  title: 'Production API Monitor',  // Custom UI title
-  bufferSize: 5000,                 // Ring buffer capacity
-  dataDir: './.tracernest'          // Storage directory
+  path: "/tracernest", // Dashboard mount path
+  title: "Production API Monitor", // Custom UI title
+  bufferSize: 5000, // Ring buffer capacity
+  dataDir: "./.tracernest", // Storage directory
 });
 
 // ============================================================
@@ -423,28 +467,28 @@ app.use(tracer.middleware());
 // ============================================================
 // 2. Application Middleware (CORS, Body Parsers, Cookies)
 // ============================================================
-app.use(cors({ origin: ['https://mydomain.com'], credentials: true }));
+app.use(cors({ origin: ["https://mydomain.com"], credentials: true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // ============================================================
 // 3. Application Routes
 // ============================================================
-app.get('/api/users', (req, res) => {
-  console.log('[Users] Fetching user directory');
-  res.json([{ id: 1, name: 'Alice' }]);
+app.get("/api/users", (req, res) => {
+  console.log("[Users] Fetching user directory");
+  res.json([{ id: 1, name: "Alice" }]);
 });
 
-app.post('/api/checkout', (req, res) => {
-  console.warn('[Checkout] Processing payment');
-  res.status(200).json({ status: 'confirmed' });
+app.post("/api/checkout", (req, res) => {
+  console.warn("[Checkout] Processing payment");
+  res.status(200).json({ status: "confirmed" });
 });
 
 // ============================================================
 // 4. LAST: Global Error Handling Middleware
 // ============================================================
 app.use((err, req, res, next) => {
-  res.status(500).json({ error: 'Internal Server Error' });
+  res.status(500).json({ error: "Internal Server Error" });
 });
 
 app.listen(PORT, () => {
@@ -456,13 +500,13 @@ app.listen(PORT, () => {
 ### 2. Fastify
 
 ```typescript
-import Fastify from 'fastify';
-import { TracerNestLogger } from 'tracernest-logger';
+import Fastify from "fastify";
+import { TracerNestLogger } from "tracernest-logger";
 
 const fastify = Fastify();
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({ path: "/tracernest" });
 
-fastify.addHook('onRequest', async (req, reply) => {
+fastify.addHook("onRequest", async (req, reply) => {
   const handled = await tracer.handleRequest(req.raw, reply.raw);
   if (handled) reply.hijack();
 });
@@ -473,17 +517,17 @@ fastify.listen({ port: 3000 });
 ### 3. Native Node.js HTTP Server
 
 ```typescript
-import { createServer } from 'node:http';
-import { TracerNestLogger } from 'tracernest-logger';
+import { createServer } from "node:http";
+import { TracerNestLogger } from "tracernest-logger";
 
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({ path: "/tracernest" });
 
 const server = createServer(async (req, res) => {
   const handled = await tracer.handleRequest(req, res);
   if (handled) return;
 
-  res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ message: 'Hello World' }));
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ message: "Hello World" }));
 });
 
 tracer.attach(server);
@@ -493,13 +537,15 @@ server.listen(3000);
 ### 4. Dedicated Standalone Port (Optional)
 
 ```typescript
-import { TracerNestLogger } from 'tracernest-logger';
+import { TracerNestLogger } from "tracernest-logger";
 
-const tracer = new TracerNestLogger({ path: '/tracernest' });
+const tracer = new TracerNestLogger({ path: "/tracernest" });
 
 // Listen on an isolated internal port
-tracer.listen(8001, '127.0.0.1', () => {
-  console.log('TracerNest standalone dashboard: http://127.0.0.1:8001/tracernest');
+tracer.listen(8001, "127.0.0.1", () => {
+  console.log(
+    "TracerNest standalone dashboard: http://127.0.0.1:8001/tracernest",
+  );
 });
 ```
 
@@ -517,6 +563,7 @@ When running in containerized environments (Docker, Kubernetes, AWS ECS, Google 
 > **You MUST pass `masterKey` explicitly in the initialization options (`new TracerNestLogger({ masterKey: '...' })`).**
 >
 > Passing `masterKey` during initialization ensures:
+>
 > 1. **Persistence When Containers Are Created Newly**: When a new container is deployed or replaced, it initializes with the exact same key without breaking existing encrypted data.
 > 2. **Continuous Decryption of Alert Secrets**: Encrypted Slack/Teams webhooks and SMTP email passwords remain decryptable across all container lifecycles.
 > 3. **Consistent Multi-Pod Clustering**: Multiple horizontally scaled containers/pods share the identical cryptographic secret.
@@ -525,20 +572,20 @@ When running in containerized environments (Docker, Kubernetes, AWS ECS, Google 
 #### Initialization in `app.js` / `server.ts`
 
 ```typescript
-import { TracerNestLogger } from 'tracernest-logger';
+import { TracerNestLogger } from "tracernest-logger";
 
 const tracer = new TracerNestLogger({
   // Mandatory in containers: pass persistent 32+ char key to ensure it stays across container recreations
-  masterKey: 'c8f1e4a7b2d5e8f3a1b4c7d0e3f6a9b2c5d8e1f4a7b0c3d6e9f2a5b8c1d4e7f0',
-  
+  masterKey: "c8f1e4a7b2d5e8f3a1b4c7d0e3f6a9b2c5d8e1f4a7b0c3d6e9f2a5b8c1d4e7f0",
+
   // Custom storage directory (optional, default: './.tracernest')
-  folder: './.tracernest',
+  folder: "./.tracernest",
 
   // Database dialect ('sqlite' or 'mysql')
-  dialect: 'mysql',
+  dialect: "mysql",
   mysql: {
-    pool: dbPool
-  }
+    pool: dbPool,
+  },
 });
 ```
 
@@ -565,7 +612,7 @@ CMD ["node", "dist/server.js"]
 
 ```yaml
 # docker-compose.yml
-version: '3.8'
+version: "3.8"
 services:
   app:
     build: .
@@ -583,6 +630,7 @@ volumes:
 
 > [!TIP]
 > **Docker Staging Checklist:**
+>
 > - Ensure Node.js `>= 22.5.0` is used for native SQLite (`node:sqlite`).
 > - **Mandatory:** Pass a persistent 32+ character `masterKey` in initialization options so encryption keys persist across container recreations.
 > - Mount a volume to `/app/.tracernest` so SQLite databases, audit trails, and journals persist if not using MySQL.
@@ -597,29 +645,29 @@ For multi-instance, auto-scaled clusters, Kubernetes pods, or PM2 cluster mode, 
 Pass your application's existing `mysql2` connection pool directly into `mysql.pool`. TracerNest will reuse your existing database connections, minimizing connection overhead:
 
 ```typescript
-import mysql from 'mysql2/promise'; // or 'mysql2'
-import { TracerNestLogger } from 'tracernest-logger';
+import mysql from "mysql2/promise"; // or 'mysql2'
+import { TracerNestLogger } from "tracernest-logger";
 
 // 1. Create your application's standard MySQL connection pool
 const dbPool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
+  host: process.env.DB_HOST || "127.0.0.1",
   port: Number(process.env.DB_PORT) || 3306,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0
+  queueLimit: 0,
 });
 
 // 2. Pass the existing pool into TracerNest
 const tracer = new TracerNestLogger({
-  path: '/tracernest',
-  dialect: 'mysql',
+  path: "/tracernest",
+  dialect: "mysql",
   mysql: {
-    pool: dbPool // Reuses your existing connection pool
+    pool: dbPool, // Reuses your existing connection pool
   },
-  tablePrefix: 'tracenest_' // Optional custom prefix (default: 'tracenest_')
+  tablePrefix: "tracenest_", // Optional custom prefix (default: 'tracenest_')
 });
 
 app.use(tracer.middleware());
@@ -631,22 +679,26 @@ If you prefer TracerNest to manage its own database connection:
 
 ```typescript
 const tracer = new TracerNestLogger({
-  path: '/tracernest',
-  dialect: 'mysql',
+  path: "/tracernest",
+  dialect: "mysql",
   mysql: {
-    host: process.env.DB_HOST || '127.0.0.1',
+    host: process.env.DB_HOST || "127.0.0.1",
     port: 3306,
-    user: process.env.DB_USER || 'tracernest_user',
+    user: process.env.DB_USER || "tracernest_user",
     password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || 'production_logs',
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : false
+    database: process.env.DB_NAME || "production_logs",
+    ssl:
+      process.env.NODE_ENV === "production"
+        ? { rejectUnauthorized: true }
+        : false,
   },
-  tablePrefix: 'prod_telemetry_'
+  tablePrefix: "prod_telemetry_",
 });
 ```
 
 > [!TIP]
 > **Automatic SQLite-to-MySQL Migration & Zero-Config Upgrades**:
+>
 > - **Seamless Auto-Migration**: If you change the initialization in `app.js` from SQLite to MySQL (`dialect: 'mysql'`), TracerNest automatically detects your existing SQLite database and migrates all data—including user accounts, encrypted alert integrations, audit logs, and historical terminal & HTTP logs—directly into MySQL.
 > - **Automatic SQLite Cleanup with Master Key Preservation**: Once migration to MySQL completes successfully, all SQLite files (`.sqlite`, `.sqlite-wal`, `.sqlite-shm`, `.sql`) are safely deleted to prevent outdated files from lingering in your project or container. **The persistent master key (`.master.key`) is strictly preserved** so your AES-256-GCM encryption tokens and secrets remain intact.
 > - **Continuous Schema Auto-Updates**: When new versions of TracerNest are installed, any newly added tables or columns (`ALTER TABLE ... ADD COLUMN ...`) are automatically applied upon startup with zero manual migration scripts or maintenance downtime.
@@ -658,15 +710,15 @@ TracerNest supports **PostgreSQL** and **TimescaleDB** with zero runtime depende
 #### Option A: Connection String (`postgres://` or `postgresql://`)
 
 ```typescript
-import { TracerNestLogger } from 'tracernest-logger';
+import { TracerNestLogger } from "tracernest-logger";
 
 const tracer = new TracerNestLogger({
-  dialect: 'postgres',
+  dialect: "postgres",
   postgres: {
     connectionString: process.env.DATABASE_URL, // postgres://user:pass@host:5432/tracernest?sslmode=require
-    max: 15 // Built-in connection pool size
+    max: 15, // Built-in connection pool size
   },
-  tablePrefix: 'prod_telemetry_'
+  tablePrefix: "prod_telemetry_",
 });
 ```
 
@@ -674,23 +726,24 @@ const tracer = new TracerNestLogger({
 
 ```typescript
 const tracer = new TracerNestLogger({
-  dialect: 'postgresql',
+  dialect: "postgresql",
   postgres: {
     connectionString: process.env.TIMESCALE_URL,
     timescaledb: {
       enabled: true,
-      timeColumn: 'recorded_at', // Optional TIMESTAMPTZ column (default: 'timestamp' BIGINT)
-      chunkTimeInterval: '1 day',
-      retentionInterval: '30 days',
-      hypertables: ['logs', 'audit'],
-      createExtension: true
-    }
-  }
+      timeColumn: "recorded_at", // Optional TIMESTAMPTZ column (default: 'timestamp' BIGINT)
+      chunkTimeInterval: "1 day",
+      retentionInterval: "30 days",
+      hypertables: ["logs", "audit"],
+      createExtension: true,
+    },
+  },
 });
 ```
 
 > [!TIP]
 > **Automatic SQLite-to-PostgreSQL Migration & Graceful Fallback**:
+>
 > - Switching from `dialect: 'sqlite'` to `dialect: 'postgres'` automatically migrates existing users, encrypted alerts, audit logs, and telemetry logs into PostgreSQL, cleans up `.sqlite`/`.sql` files, and preserves `.master.key`.
 > - If `timescaledb.enabled` is `true` on a standard PostgreSQL server without the TimescaleDB extension installed, TracerNest automatically falls back to standard PostgreSQL tables and indexes.
 
@@ -734,6 +787,7 @@ TracerNest provides native, first-class telemetry observability and real-time fl
 ```
 
 #### Step 1: Install Package
+
 Choose either Composer or npm:
 
 ```bash
@@ -745,7 +799,9 @@ npm install tracernest-logger
 ```
 
 #### Step 2: Automated Scaffolding & Kernel Definition
+
 TracerNest **automatically creates** all required files on runtime and defines the middleware in your Kernel:
+
 - **`config/tracernest.php`** — Auto-created on runtime if not present.
 - **`app/Http/Controllers/TracerNestController.php`** — Auto-created on runtime if not present.
 - **`app/Http/Middleware/TracerNestMiddleware.php`** — Auto-created on runtime if not present.
@@ -753,6 +809,7 @@ TracerNest **automatically creates** all required files on runtime and defines t
 - **Kernel Registration** — Automatically injects `TracerNestMiddleware` into `bootstrap/app.php` (Laravel 11/12/13) or `app/Http/Kernel.php` (Laravel 9/10), and binds dynamically in memory.
 
 You can also trigger the automated installer explicitly via CLI:
+
 ```bash
 # If using npm:
 npx tracernest-install-laravel
@@ -762,7 +819,9 @@ php artisan tracernest:install
 ```
 
 #### Step 3: Register in Laravel 13
+
 1. **Routes Registration (`routes/web.php`):** If installed via Composer, routes are loaded automatically. If installed via npm, ensure `routes.php` is mounted in `routes/web.php`:
+
 ```php
 use Illuminate\Support\Facades\Route;
 
@@ -771,6 +830,7 @@ require base_path('node_modules/tracernest-logger/integrations/laravel/routes.ph
 ```
 
 2. **In `bootstrap/app.php`**, register the telemetry middleware:
+
 ```php
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -791,6 +851,7 @@ return Application::configure(basePath: dirname(__DIR__))
 TracerNest provides full control over telemetry capture, storage, and redaction. You can configure options either through **Environment Variables (`.env`)** or in **`config/tracernest.php`**.
 
 ##### A. Via Environment Variables (`.env`)
+
 ```ini
 # Enable/disable telemetry globally (default: true)
 TRACERNEST_ENABLED=true
@@ -821,6 +882,7 @@ TRACERNEST_ENDPOINT=http://127.0.0.1:8001/tracernest
 ```
 
 ##### B. Via Configuration File (`config/tracernest.php`)
+
 ```php
 return [
     'enabled' => env('TRACERNEST_ENABLED', true),
@@ -865,31 +927,34 @@ return [
 
 ##### C. Complete Options Reference Table
 
-| Option Key | `.env` Variable | Type | Default | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `enabled` | `TRACERNEST_ENABLED` | `bool` | `true` | Master switch to enable or disable telemetry capture globally. |
-| `mode` | `TRACERNEST_MODE` | `string` | `'database'` | `'database'` (zero-overhead direct insert) or `'http'` (remote server ingest). |
-| `connection` | `TRACERNEST_DB_CONNECTION` | `string\|null` | `null` | Name of database connection from `config/database.php` (`null` = default DB). |
-| `table_prefix` | `TRACERNEST_TABLE_PREFIX` | `string` | `'tracenest_'` | Prefix for generated database tables (`tracenest_logs`, `tracenest_users`). |
-| `path` | `TRACERNEST_PATH` | `string` | `'/tracernest'` | URI prefix for the web dashboard on your Laravel server. Automatically synchronized with `endpoint` path if customized. |
-| `key` | `TRACERNEST_KEY` | `string` | `env('APP_KEY')` | Secret key used for HMAC session tokens and AES-256-GCM payload encryption. |
-| `endpoint` | `TRACERNEST_ENDPOINT` | `string` | `'http://127.0.0.1:8001/tracernest'` | Target URL when operating in remote `'http'` mode. Routing prefix is automatically synchronized to prevent 404s. |
-| `expose_root_api` | `TRACERNEST_EXPOSE_ROOT_API` | `bool` | `true` | Registers `/api/logs/ingest` and `/api/ingest` as root fallbacks to prevent 404s when microservices omit the route prefix. |
-| `exclude_routes` | &mdash; | `array` | `['/up', ...]` | Array of route paths or wildcards (`'/horizon/*'`) excluded from capture. |
-| `sanitize_fields`| &mdash; | `array` | `['password', ...]`| Parameter keys masked with `••••••••••••` before saving. |
-| `body_size_limit`| `TRACERNEST_BODY_LIMIT` | `int` | `65536` (64 KB) | Byte limit for request and response body storage to protect database RAM. |
-| `retention_days` | `TRACERNEST_RETENTION_DAYS` | `int` | `30` | Number of days to retain logs before automated expiration (`expires_at`). |
+| Option Key        | `.env` Variable              | Type           | Default                              | Purpose                                                                                                                    |
+| :---------------- | :--------------------------- | :------------- | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`         | `TRACERNEST_ENABLED`         | `bool`         | `true`                               | Master switch to enable or disable telemetry capture globally.                                                             |
+| `mode`            | `TRACERNEST_MODE`            | `string`       | `'database'`                         | `'database'` (zero-overhead direct insert) or `'http'` (remote server ingest).                                             |
+| `connection`      | `TRACERNEST_DB_CONNECTION`   | `string\|null` | `null`                               | Name of database connection from `config/database.php` (`null` = default DB).                                              |
+| `table_prefix`    | `TRACERNEST_TABLE_PREFIX`    | `string`       | `'tracenest_'`                       | Prefix for generated database tables (`tracenest_logs`, `tracenest_users`).                                                |
+| `path`            | `TRACERNEST_PATH`            | `string`       | `'/tracernest'`                      | URI prefix for the web dashboard on your Laravel server. Automatically synchronized with `endpoint` path if customized.    |
+| `key`             | `TRACERNEST_KEY`             | `string`       | `env('APP_KEY')`                     | Secret key used for HMAC session tokens and AES-256-GCM payload encryption.                                                |
+| `endpoint`        | `TRACERNEST_ENDPOINT`        | `string`       | `'http://127.0.0.1:8001/tracernest'` | Target URL when operating in remote `'http'` mode. Routing prefix is automatically synchronized to prevent 404s.           |
+| `expose_root_api` | `TRACERNEST_EXPOSE_ROOT_API` | `bool`         | `true`                               | Registers `/api/logs/ingest` and `/api/ingest` as root fallbacks to prevent 404s when microservices omit the route prefix. |
+| `exclude_routes`  | &mdash;                      | `array`        | `['/up', ...]`                       | Array of route paths or wildcards (`'/horizon/*'`) excluded from capture.                                                  |
+| `sanitize_fields` | &mdash;                      | `array`        | `['password', ...]`                  | Parameter keys masked with `••••••••••••` before saving.                                                                   |
+| `body_size_limit` | `TRACERNEST_BODY_LIMIT`      | `int`          | `65536` (64 KB)                      | Byte limit for request and response body storage to protect database RAM.                                                  |
+| `retention_days`  | `TRACERNEST_RETENTION_DAYS`  | `int`          | `30`                                 | Number of days to retain logs before automated expiration (`expires_at`).                                                  |
 
 #### Step 5: Laravel Monolog 3 Logging Integration (Optional)
+
 To also capture standard Laravel logs (`Log::info()`, `Log::error()`, `Log::warning()`) and PHP exception stack traces:
 
 1. Copy the Monolog handler:
+
 ```bash
 mkdir -p app/Logging
 cp node_modules/tracernest-logger/integrations/laravel/TracerNestMonologHandler.php app/Logging/
 ```
 
 2. In `config/logging.php`, add `tracernest` to your logging channels:
+
 ```php
 'channels' => [
     'stack' => [
@@ -907,6 +972,7 @@ cp node_modules/tracernest-logger/integrations/laravel/TracerNestMonologHandler.
 ```
 
 #### Step 6: Access Your Dashboard
+
 Start your Laravel server (`php artisan serve`, Laravel Herd, FrankenPHP, Docker, or Nginx):
 
 Navigate in your browser to: **`http://localhost:8000/tracernest`**
@@ -916,7 +982,7 @@ Navigate in your browser to: **`http://localhost:8000/tracernest`**
 - Intercepts all incoming API requests and visualizes execution times, status codes, and payloads live in real time.
 - Mounts all 25+ endpoints on your port (Authentication, RBAC User Management, Live SSE Log Streaming, Payload Decryption, NDJSON Export, System Health, Metrics, Retention Policies, Alert Integrations, and Excluded Routes).
 
-*For the complete routing table, Monolog 3 integration, and Docker examples, see the [Laravel 13 Documentation & Route Catalog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md).*
+_For the complete routing table, Monolog 3 integration, and Docker examples, see the [Laravel 13 Documentation & Route Catalog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md)._
 
 ---
 
@@ -928,6 +994,7 @@ A common operational question when deploying TracerNest with PHP and Laravel to 
 > **A: NO.** In production PHP deployments, **`node_modules` is NEVER required, NEVER accessed by web clients, and does NOT need to be deployed.**
 
 #### Why `node_modules` is Not Needed in Production
+
 1. **Self-Contained Standalone PHP Code**: When installed via `npx tracernest-install-laravel` or Composer auto-discovery, all required components are scaffolded directly into your application repository:
    - `config/tracernest.php` &mdash; Application configuration
    - `app/Http/Controllers/TracerNestController.php` &mdash; Telemetry & Auth controller
@@ -960,6 +1027,7 @@ A common operational question when deploying TracerNest with PHP and Laravel to 
    Ensure `node_modules/` is listed in your `.gitignore` and `.dockerignore`. Your production container or server does not need Node.js or npm installed at runtime.
 3. **Standard PHP Production Deploy Commands**:
    In your CI/CD pipeline, Laravel Forge deployment script, or Dockerfile:
+
    ```bash
    # Install PHP dependencies without dev packages
    composer install --no-dev --optimize-autoloader
@@ -970,6 +1038,7 @@ A common operational question when deploying TracerNest with PHP and Laravel to 
 
    # Start server (FrankenPHP, PHP-FPM, Octane, or Nginx)
    ```
+
 4. **Environment Configuration (`.env`)**:
    ```dotenv
    TRACERNEST_ENABLED=true
@@ -980,7 +1049,7 @@ A common operational question when deploying TracerNest with PHP and Laravel to 
    TRACERNEST_BODY_LIMIT=65536
    ```
 
-*TracerNest is 100% operational in production with zero npm runtime dependencies and zero external background daemons.*
+_TracerNest is 100% operational in production with zero npm runtime dependencies and zero external background daemons._
 
 ---
 
@@ -990,7 +1059,7 @@ You can specify where TracerNest initializes its storage files (SQLite database,
 
 ```typescript
 const tracer = new TracerNestLogger({
-  folder: './my-telemetry-storage', // Primary option: custom directory path
+  folder: "./my-telemetry-storage", // Primary option: custom directory path
   // Aliases supported:
   // storageDir: './my-telemetry-storage',
   // initFolder: './my-telemetry-storage',
@@ -1012,10 +1081,10 @@ By default, **all terminal logs (`process.stdout`, `process.stderr`, `console.lo
 
 ```typescript
 const tracer = new TracerNestLogger({
-  persistLogs: true,        // Enabled by default (set false for memory-only mode)
-  maxPersistedLogs: 50000,  // Max historical logs to retain in database (default: 50,000)
-  bufferSize: 5000,         // In-memory hot buffer capacity (default: 5,000)
-  dataDir: './.tracernest'  // SQLite database and encryption key directory
+  persistLogs: true, // Enabled by default (set false for memory-only mode)
+  maxPersistedLogs: 50000, // Max historical logs to retain in database (default: 50,000)
+  bufferSize: 5000, // In-memory hot buffer capacity (default: 5,000)
+  dataDir: "./.tracernest", // SQLite database and encryption key directory
 });
 ```
 
@@ -1025,50 +1094,58 @@ const tracer = new TracerNestLogger({
 
 ```typescript
 const tracer = new TracerNestLogger({
-  path: '/tracernest',              // Dashboard mount path (default: '/tracernest')
-  apiPrefix: '/api',                // Optional gateway prefix (e.g. '/api' for Nginx reverse proxies)
-  publicPath: '/api/tracernest',    // Optional external browser path (auto-detected if omitted)
-  title: 'Production Telemetry',    // Dashboard browser tab title
-  bufferSize: 5000,                 // Circular in-memory buffer capacity
-  persistLogs: true,                // Persist terminal logs (stdout/stderr) & HTTP logs across server restarts
-  maxPersistedLogs: 50000,          // Maximum historical logs retained in SQLite/MySQL
-  folder: './.tracernest',          // Dedicated initialization folder (aliases: storageDir, initFolder, dataDir)
-  initialAdmin: {                   // Optional pre-seeded admin (eliminates interactive web setup)
-    username: 'admin',
-    password: 'MasterPassword123!'
+  path: "/tracernest", // Dashboard mount path (default: '/tracernest')
+  apiPrefix: "/api", // Optional gateway prefix (e.g. '/api' for Nginx reverse proxies)
+  publicPath: "/api/tracernest", // Optional external browser path (auto-detected if omitted)
+  title: "Production Telemetry", // Dashboard browser tab title
+  bufferSize: 5000, // Circular in-memory buffer capacity
+  persistLogs: true, // Persist terminal logs (stdout/stderr) & HTTP logs across server restarts
+  maxPersistedLogs: 50000, // Maximum historical logs retained in SQLite/MySQL
+  folder: "./.tracernest", // Dedicated initialization folder (aliases: storageDir, initFolder, dataDir)
+  initialAdmin: {
+    // Optional pre-seeded admin (eliminates interactive web setup)
+    username: "admin",
+    password: "MasterPassword123!",
   },
-  disableSetupApi: false,           // Set true to disable POST /api/auth/setup in production
-  encryptionKey: 'your-32-character-payload-encryption-key', // 32+ char AES-256-GCM key to encrypt HTTP request & response payloads
-  masterKey: 'your-32-character-master-encryption-key',     // MANDATORY in containers: 32+ char master key (ensures key persists on recreation)
-  dialect: 'sqlite',                // 'sqlite' | 'mysql' | 'postgres' | 'postgresql'
-  mysql: {                          // Optional MySQL configuration (when dialect is 'mysql')
-    pool: dbPool                    // Existing mysql2 connection pool (or host, port, user, password, database)
+  disableSetupApi: false, // Set true to disable POST /api/auth/setup in production
+  encryptionKey: "your-32-character-payload-encryption-key", // 32+ char AES-256-GCM key to encrypt HTTP request & response payloads
+  masterKey: "your-32-character-master-encryption-key", // MANDATORY in containers: 32+ char master key (ensures key persists on recreation)
+  dialect: "sqlite", // 'sqlite' | 'mysql' | 'postgres' | 'postgresql'
+  mysql: {
+    // Optional MySQL configuration (when dialect is 'mysql')
+    pool: dbPool, // Existing mysql2 connection pool (or host, port, user, password, database)
   },
-  postgres: {                       // Optional PostgreSQL & TimescaleDB configuration (when dialect is 'postgres')
+  postgres: {
+    // Optional PostgreSQL & TimescaleDB configuration (when dialect is 'postgres')
     connectionString: process.env.DATABASE_URL, // or host/port/user/password/database or external pg.Pool
-    timescaledb: { enabled: true, chunkTimeInterval: '1 day', retentionInterval: '30 days' }
+    timescaledb: {
+      enabled: true,
+      chunkTimeInterval: "1 day",
+      retentionInterval: "30 days",
+    },
   },
-  tablePrefix: 'tracenest_',        // Persistent SQL table name prefix (default: 'tracenest_')
-  trustProxy: false,                // Reverse proxy trust (false | true | string[] | CIDR)
-  maxHttpBodyBytes: 524288,         // Max request/response body capture (512 KB)
-  interceptStdout: true,            // Intercept console.log
-  interceptStderr: true,            // Intercept console.error
-  interceptHttp: true,              // Intercept HTTP request & response payloads
-  encryptPayloads: true,            // Encrypt shared request/response payloads in telemetry (auto-enabled by default)
-  sensitiveHeaders: ['x-secret'],   // Custom header names to redact
-  sensitiveFieldKeys: ['card_no'],  // Custom JSON keys to redact
-  excludeRoutes: ['/healthz'],      // Routes excluded from HTTP logging
-  gracefulShutdown: true            // Automatic SIGINT/SIGTERM handling
+  tablePrefix: "tracenest_", // Persistent SQL table name prefix (default: 'tracenest_')
+  trustProxy: false, // Reverse proxy trust (false | true | string[] | CIDR)
+  maxHttpBodyBytes: 524288, // Max request/response body capture (512 KB)
+  interceptStdout: true, // Intercept console.log
+  interceptStderr: true, // Intercept console.error
+  interceptHttp: true, // Intercept HTTP request & response payloads
+  encryptPayloads: true, // Encrypt shared request/response payloads in telemetry (auto-enabled by default)
+  sensitiveHeaders: ["x-secret"], // Custom header names to redact
+  sensitiveFieldKeys: ["card_no"], // Custom JSON keys to redact
+  excludeRoutes: ["/healthz"], // Routes excluded from HTTP logging
+  gracefulShutdown: true, // Automatic SIGINT/SIGTERM handling
 });
 ```
 
-*For comprehensive options and advanced settings, visit the [Configuration Reference Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/configuration.md).*
+_For comprehensive options and advanced settings, visit the [Configuration Reference Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/configuration.md)._
 
 ---
 
 ## Security & Privacy
 
 TracerNest is hardened against common web and API attack vectors:
+
 - **AES-256-GCM Payload Encryption:** All captured HTTP request and response bodies are encrypted using the initialization `encryptionKey` (or `masterKey`/`secret`). Ciphertext payloads remain encrypted across RAM buffers, exports, and SSE streams, decryptable on-demand via the dashboard or `POST /api/logs/decrypt`.
 - **Scrypt Password Hashing:** Credentials protected by native `crypto.scrypt` with unique salts.
 - **Timing-Safe Verification (SEC-01):** Constant-time hash verification via `crypto.timingSafeEqual`.
@@ -1081,19 +1158,21 @@ TracerNest is hardened against common web and API attack vectors:
 ### Socket.dev & Supply-Chain Security Verification
 
 TracerNest is architected for strict static supply-chain verification on [Socket.dev](https://socket.dev/npm/package/tracernest-logger):
+
 - **Zero Runtime Dependencies (`dependencies: {}`):** Zero attack surface for nested dependency takeovers, malicious typosquats, or prototype pollutions.
 - **Zero Telemetry / No Phone-Home:** TracerNest transmits zero telemetry, metrics, or diagnostic data to third-party cloud servers. All logs remain 100% on your host machine.
 - **Verified Release Ownership & Provenance (`2.0.1+`):** Package releases published by an added collaborator (`2.0.1` onward) are from an **authenticated, authorized maintainer** explicitly granted publish permissions on npm and GitHub. All releases enforce 2FA and CI/CD cryptographic **npm Provenance** (`npm publish --provenance` via [`.github/workflows/publish.yml`](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/.github/workflows/publish.yml)) verifiable via `npm audit signatures`.
 
 #### Detailed Capability & Static Alert Analysis (Network Access, Filesystem Access, URL Strings)
 
-| Socket Capability | Modules Involved | Architectural Purpose & Safeguards |
-| :--- | :--- | :--- |
+| Socket Capability                                      | Modules Involved                                                                                  | Architectural Purpose & Safeguards                                                                                                                                                                                                                                                                                                                                                                         |
+| :----------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`networkAccess`** (`node:http`, `node:tls`, `fetch`) | `logvault.ts`, `handler.ts`, `http-logger.ts`, `server.ts`, `pg-client.ts`, `alert-dispatcher.ts` | Mounts the local dashboard/API server and intercepts host HTTP traffic (`node:http`). Optional remote PostgreSQL/TimescaleDB storage and SMTP alerting enforce strict `node:tls` (`rejectUnauthorized: true`, zero raw `node:net`). Microsoft Teams webhooks enforce `https:`, verified Microsoft/Office/Power Platform workflow domains, and SSRF IP/IMDS blocking. **Zero background network activity.** |
-| **`filesystemAccess`** (`node:fs`, `node:sqlite`) | `sql-store.ts`, `install-laravel.ts`, `server.ts` | Persists local encrypted SQLite WAL files, `.sql` exports, and restricted `0600` `.master.key` files inside the host-configured `dataDir` (cleaning obsolete SQLite files only after verified MySQL/PostgreSQL migration). CLI commands scaffold Laravel integration files and read explicit `--config` paths. |
-| **`urlStrings`** | `assets/*.svg`, `constants.ts` | Embedded dashboard UI is 100% air-gapped (`CSP default-src 'self'`). Microsoft Teams webhooks use Adaptive Card JSON without external `@context` URIs (`https://schema.org/extensions` removed). Only standard static SVG XML namespaces (`xmlns="http://www.w3.org/2000/svg"`) remain inside vector icon assets (never fetched over the network). |
+| **`filesystemAccess`** (`node:fs`, `node:sqlite`)      | `sql-store.ts`, `install-laravel.ts`, `server.ts`                                                 | Persists local encrypted SQLite WAL files, `.sql` exports, and restricted `0600` `.master.key` files inside the host-configured `dataDir` (cleaning obsolete SQLite files only after verified MySQL/PostgreSQL migration). CLI commands scaffold Laravel integration files and read explicit `--config` paths.                                                                                             |
+| **`urlStrings`**                                       | `assets/*.svg`, `constants.ts`                                                                    | Embedded dashboard UI is 100% air-gapped (`CSP default-src 'self'`). Microsoft Teams webhooks use Adaptive Card JSON without external `@context` URIs (`https://schema.org/extensions` removed). Only standard static SVG XML namespaces (`xmlns="http://www.w3.org/2000/svg"`) remain inside vector icon assets (never fetched over the network).                                                         |
 
 For organizations running **Socket.dev CI** gates, include TracerNest's declared observability capabilities in your root `socket.yml`:
+
 ```yaml
 # socket.yml
 project:
@@ -1120,26 +1199,27 @@ project:
 
 Complete architectural guides and deep dives are available in the [`docs/`](https://github.com/ankit-kumar-khandelwal/tracernest-logger/tree/main/docs) directory:
 
-| Guide | Topics Covered |
-| :--- | :--- |
-| [**Introduction & Design Goals**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/introduction.md) | Design philosophy, problem context, and architecture. |
-| [**Getting Started Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/getting-started.md) | Detailed installation and framework setup. |
-| [**Configuration Reference**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/configuration.md) | Full options catalog and usage examples. |
-| [**Application Logging**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/application-logging.md) | Console interception, framework support, and ring buffers. |
-| [**API Observability**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/api-observability.md) | Request/response interception, circular safety, and exclusions. |
-| [**Health & Diagnostics**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/health-monitoring.md) | Dual-tier health probes and system metrics. |
-| [**Security & Privacy**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/security.md) | Threat models, remediations, and production checklists. |
-| [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md) | Docker, Kubernetes, Nginx, and multi-instance clusters. |
-| [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md) | Native telemetry flight recorder for Laravel 13, 12 & 11. |
-| [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md) | Solutions to common operational edge cases. |
-| [**Architecture Deep Dive**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md) | Internal component topology and memory lifecycles. |
-| [**Production Debugging Playbook**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/production-debugging.md) | Step-by-step incident response playbook. |
+| Guide                                                                                                                                   | Topics Covered                                                  |
+| :-------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| [**Introduction & Design Goals**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/introduction.md)           | Design philosophy, problem context, and architecture.           |
+| [**Getting Started Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/getting-started.md)              | Detailed installation and framework setup.                      |
+| [**Configuration Reference**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/configuration.md)              | Full options catalog and usage examples.                        |
+| [**Application Logging**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/application-logging.md)            | Console interception, framework support, and ring buffers.      |
+| [**API Observability**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/api-observability.md)                | Request/response interception, circular safety, and exclusions. |
+| [**Health & Diagnostics**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/health-monitoring.md)             | Dual-tier health probes and system metrics.                     |
+| [**Security & Privacy**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/security.md)                        | Threat models, remediations, and production checklists.         |
+| [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md)                   | Docker, Kubernetes, Nginx, and multi-instance clusters.         |
+| [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md)                     | Native telemetry flight recorder for Laravel 13, 12 & 11.       |
+| [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md)              | Solutions to common operational edge cases.                     |
+| [**Architecture Deep Dive**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md)                | Internal component topology and memory lifecycles.              |
+| [**Production Debugging Playbook**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/production-debugging.md) | Step-by-step incident response playbook.                        |
 
 ---
 
 ## Versioning Policy
 
 TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
+
 - **Major (X.0.0):** Breaking API changes or schema modifications requiring explicit migration steps.
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
@@ -1151,6 +1231,7 @@ Current Release: **`2.0.3`**
 ## Community & Contributing
 
 We welcome contributions of all forms from the community!
+
 - **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, and PR submission guidelines.
 - **[Code of Conduct](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CODE_OF_CONDUCT.md):** Standards and expectations for an inclusive, welcoming community.
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.

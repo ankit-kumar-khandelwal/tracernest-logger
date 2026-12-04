@@ -19,6 +19,14 @@ export { StreamManager } from './core/stream-manager';
 export { AuditLogger } from './core/audit';
 export { TTLManager } from './core/ttl-manager';
 export { GracefulShutdownManager } from './core/graceful-shutdown';
+export {
+  TraceContextManager,
+  getActiveTraceContext,
+  runWithTraceContext,
+  injectTraceContextHeaders
+} from './core/trace-context';
+export { LogArchiver } from './core/archiver';
+export { RuntimeMonitor } from './core/runtime-monitor';
 export { CryptoSecurity } from './security/crypto';
 export { FastCrypto } from './security/fast-crypto';
 export { extractClientIp, extractRealIp } from './security/client-ip';
@@ -31,6 +39,10 @@ export { Sanitizer } from './security/sanitizer';
 export { AlertDispatcher } from './alerts/alert-dispatcher';
 export { HttpLogger } from './middleware/http-logger';
 export { HttpHandler } from './middleware/handler';
+export { tracernestFastify } from './middleware/fastify';
+export type { FastifyRequestLike, FastifyReplyLike, FastifyInstanceLike, FastifyPluginCallback } from './middleware/fastify';
+export { TracerNestInterceptor, TracerNestMiddleware, TracerNestModule } from './middleware/nestjs';
+export type { NestExecutionContextLike, NestCallHandlerLike } from './middleware/nestjs';
 export { getDashboardHtml, wrapDashboardHtml } from './ui/dashboard-html';
 
 export * from './types';
