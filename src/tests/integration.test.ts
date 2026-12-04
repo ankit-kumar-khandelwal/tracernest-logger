@@ -2766,6 +2766,50 @@ test('Security: AlertDispatcher SMTP CRLF, Dot-Stuffing & Teams Webhook SSRF Val
       'Teams sendTeams must reject cloud metadata endpoints and SSRF IP destinations'
     );
 
+    await assert.rejects(
+      async () => {
+        await dispatcher.sendTeams('https://evil-powerplatform.com/powerautomate/invoke', {
+          title: 'Alert',
+          level: 'error',
+          message: 'Error message',
+          timestamp: Date.now(),
+          source: 'test'
+        });
+      },
+      /Only verified Microsoft\/Office webhook domains are permitted/,
+      'Teams sendTeams must reject spoofed suffix lookalike domains'
+    );
+
+    // Verify modern Teams Workflows (Power Platform / Power Automate & Sovereign clouds) are accepted
+    const originalFetch = globalThis.fetch;
+    const dispatchedUrls: string[] = [];
+    (globalThis as any).fetch = async (url: string) => {
+      dispatchedUrls.push(String(url));
+      return { ok: true, status: 202, text: async () => '' };
+    };
+    try {
+      const workflowUrls = [
+        'https://default123abc.04.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke?api-version=1&sig=test',
+        'https://default123abc.01.environment.api.powerplatform.microsoft.us/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://default123abc.01.environment.api.powerplatform.microsoft.scloud/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://default123abc.01.environment.api.powerplatform.cn/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
+        'https://prod-12.westus.logic.azure.com:443/workflows/wf1/triggers/manual/paths/invoke',
+        'https://tenant.webhook.office.com/webhookb2/abc/IncomingWebhook/def/ghi'
+      ];
+      for (const wfUrl of workflowUrls) {
+        await dispatcher.sendTeams(wfUrl, {
+          title: 'Workflow Alert',
+          level: 'error',
+          message: 'Test Teams workflow alert',
+          timestamp: Date.now(),
+          source: 'test'
+        });
+      }
+      assert.strictEqual(dispatchedUrls.length, workflowUrls.length, 'All verified Microsoft Teams/Power Platform workflow domains must dispatch cleanly');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
     // 3. Verify handler.ts does not require or export node:fs
     const handlerSource = readFileSync('./src/middleware/handler.ts', 'utf8');
     assert.strictEqual(

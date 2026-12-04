@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.3] - 2026-12-04
+
+### Fixed
+- **Microsoft Teams Workflows & Power Platform Webhook Support (`src/alerts/alert-dispatcher.ts`):**
+  - Updated `AlertDispatcher.sendTeams()` (via `AlertDispatcher.isAllowedTeamsHost()`) to support modern Microsoft Teams Workflows and Power Automate HTTP trigger domains (`*.environment.api.powerplatform.com`, `*.powerplatform.com`, `*.powerautomate.com`, `*.azure-apihub.net`), as well as US Government / Sovereign / China cloud endpoints (`*.powerplatform.microsoft.us`, `*.powerplatform.microsoft.scloud`, `*.powerplatform.cn`, `*.logic.azure.us`, `*.logic.azure.cn`, `*.office365.us`, `*.microsoft.us`, `*.microsoft.scloud`), alongside legacy Office 365 Connectors (`*.webhook.office.com`, `outlook.office.com`, `outlook.office365.com`) and Azure Logic Apps (`*.logic.azure.com`).
+  - Added FQDN trailing-dot hostname normalization, embedded URL credential rejection, and trimmed URL dispatch to preserve signed workflow query parameters (`?sig=...`) while enforcing strict HTTPS, leading-dot subdomain matching, and SSRF protection.
+  - Added regression coverage in `src/tests/integration.test.ts` verifying verified Microsoft/Power Platform workflow domains and rejecting lookalike domains.
+  - Updated Socket `networkAccess` documentation in [`README.md`](README.md) to reflect Microsoft/Office/Power Platform workflow domains.
+
+---
+
+## [2.0.2] - 2026-12-03
+
+### Changed & Added
+- **Official `@tracernest.online` Contact Standardization:**
+  - Standardized official contact channels (`ankit@tracernest.online`, `info@tracernest.online`, `support@tracernest.online`, `security@tracernest.online`) across [`SECURITY.md`](SECURITY.md), [`ACCESSIBILITY.md`](ACCESSIBILITY.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`package.json`](package.json), [`composer.json`](composer.json), and [`README.md`](README.md).
+- **Automated GitHub Packages & Release Synchronization ([`.github/workflows/sync-github-packages.yml`](.github/workflows/sync-github-packages.yml)):**
+  - Added automated synchronization workflow from npm releases to GitHub Packages and GitHub Releases.
+
+---
+
 ## [2.0.1] - 2026-12-02
 
 ### Security & Supply-Chain Hardening
