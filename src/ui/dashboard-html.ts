@@ -3977,6 +3977,7 @@ ${brandTitleHtml}
       if (viewName === 'audit') loadAuditLogs();
       if (viewName === 'alerts') loadAlertConfigs();
       if (viewName === 'ttl') loadTTLConfig();
+      if (viewName === 'metrics' && typeof refreshRuntimeMetrics === 'function') refreshRuntimeMetrics();
     }
 
     // SSE Log Streaming (SEC-01: Uses short-lived single-use ticket or HttpOnly cookie, never long-lived bearer tokens in URL)

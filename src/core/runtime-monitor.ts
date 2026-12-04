@@ -133,7 +133,7 @@ export class RuntimeMonitor {
       current,
       history: [...this.history],
       alerts: {
-        highHeapUsage: current.heapUsagePercent >= this.heapWarningPercent,
+        highHeapUsage: current.heapUsedBytes > 64 * 1024 * 1024 && current.heapUsagePercent >= this.heapWarningPercent,
         eventLoopSpike: current.eventLoopLagMs.p99 >= this.lagSpikeThresholdMs
       }
     };
