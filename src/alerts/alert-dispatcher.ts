@@ -2,6 +2,32 @@ import { connect as tlsConnect } from 'node:tls';
 import { LogEntry } from '../types';
 import { SqlStore } from '../security/sql-store';
 
+const ALLOWED_TEAMS_EXACT_HOSTS = new Set([
+  'webhook.office.com',
+  'outlook.office.com',
+  'outlook.office365.com',
+  'api.powerplatform.com'
+]);
+
+const ALLOWED_TEAMS_DOMAIN_SUFFIXES = [
+  '.webhook.office.com',
+  '.office.com',
+  '.office365.com',
+  '.office365.us',
+  '.microsoft.com',
+  '.microsoft.us',
+  '.microsoft.scloud',
+  '.logic.azure.com',
+  '.logic.azure.us',
+  '.logic.azure.cn',
+  '.powerplatform.com',
+  '.powerplatform.microsoft.us',
+  '.powerplatform.microsoft.scloud',
+  '.powerplatform.cn',
+  '.powerautomate.com',
+  '.azure-apihub.net'
+];
+
 export class AlertDispatcher {
   private sqlStore: SqlStore;
   private lastAlertTimestamps: Map<string, number> = new Map();
@@ -220,6 +246,28 @@ export class AlertDispatcher {
   }
 
   /**
+   * Normalizes a hostname by lowercasing and stripping trailing dots without regex backtracking.
+   */
+  private static normalizeHost(rawHost: string): string {
+    let end = rawHost.length;
+    while (end > 0 && rawHost.charCodeAt(end - 1) === 46) {
+      end--;
+    }
+    return rawHost.slice(0, end).toLowerCase();
+  }
+
+  /**
+   * Checks whether a hostname belongs to an authentic Microsoft Teams, Office 365,
+   * Azure Logic Apps, or Power Platform / Power Automate workflow domain.
+   */
+  public static isAllowedTeamsHost(rawHost: string): boolean {
+    const host = AlertDispatcher.normalizeHost(rawHost);
+    if (!host) return false;
+    if (ALLOWED_TEAMS_EXACT_HOSTS.has(host)) return true;
+    return ALLOWED_TEAMS_DOMAIN_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  }
+
+  /**
    * Sends Microsoft Teams Adaptive Card / MessageCard via Incoming Webhook
    * Validates destination HTTPS domain and prevents SSRF to internal/private networks
    */
@@ -234,9 +282,10 @@ export class AlertDispatcher {
       throw new Error('Microsoft Teams Webhook URL is required');
     }
 
+    const trimmedUrl = webhookUrl.trim();
     let parsedUrl: URL;
     try {
-      parsedUrl = new URL(webhookUrl.trim());
+      parsedUrl = new URL(trimmedUrl);
     } catch {
       throw new Error('Invalid Microsoft Teams Webhook URL');
     }
@@ -245,20 +294,14 @@ export class AlertDispatcher {
       throw new Error('Microsoft Teams Webhook URL must use HTTPS');
     }
 
-    const host = parsedUrl.hostname.toLowerCase();
+    if (parsedUrl.username || parsedUrl.password) {
+      throw new Error('Microsoft Teams Webhook URL must not include embedded credentials');
+    }
 
-    // Verify webhook destination is on authentic Microsoft Teams / Office 365 domains
-    const isAllowedHost =
-      host.endsWith('.webhook.office.com') ||
-      host.endsWith('.office.com') ||
-      host.endsWith('.office365.com') ||
-      host.endsWith('.microsoft.com') ||
-      host.endsWith('.logic.azure.com') ||
-      host === 'webhook.office.com' ||
-      host === 'outlook.office.com' ||
-      host === 'outlook.office365.com';
+    const host = AlertDispatcher.normalizeHost(parsedUrl.hostname);
 
-    if (!isAllowedHost) {
+    // Verify webhook destination is on authentic Microsoft Teams / Office 365 / Power Platform domains
+    if (!AlertDispatcher.isAllowedTeamsHost(host)) {
       throw new Error(`Invalid Microsoft Teams Webhook domain '${host}'. Only verified Microsoft/Office webhook domains are permitted.`);
     }
 
@@ -316,7 +359,7 @@ export class AlertDispatcher {
       ]
     };
 
-    const res = await fetch(webhookUrl, {
+    const res = await fetch(trimmedUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(teamsMessage)
