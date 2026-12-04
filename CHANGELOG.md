@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] - 2026-12-04
+
+### Added
+- **OpenTelemetry W3C Trace Context & Baggage (#46):**
+  - Added `TraceContextManager`, `getActiveTraceContext`, `runWithTraceContext`, and `injectTraceContextHeaders` (`src/core/trace-context.ts`) with `AsyncLocalStorage` propagation across HTTP requests, terminal/API logs, Fastify, and NestJS.
+  - Validates `traceparent`, preserves `tracestate`, enforces baggage byte/item limits and sensitive-key redaction, supports `?traceId=...` filtering, and adds Trace ID correlation in the dashboard modal.
+- **Streaming NDJSON Archival & Automated Log Compaction (#45):**
+  - Added `LogArchiver` (`src/core/archiver.ts`) and `logger.archiveNow()` to stream expired logs in bounded batches through `zlib.createGzip()` into `.ndjson.gz` files, verifying archive integrity before deleting source rows.
+- **Real-Time V8 Memory & Event-Loop Monitoring Widget (#24):**
+  - Added `RuntimeMonitor` (`src/core/runtime-monitor.ts`), `GET /api/runtime/metrics`, and dependency-free SVG sparkline charts in the dashboard for V8 heap usage (`heapUsed`, `heapTotal`, `heap_size_limit`, `rss`) and `p50`/`p95`/`p99` event-loop lag.
+- **Fastify & NestJS Middleware Wrappers (#23):**
+  - Added zero-port `tracernestFastify` plugin (`src/middleware/fastify.ts`) and `TracerNestInterceptor` / `TracerNestMiddleware` / `TracerNestModule` (`src/middleware/nestjs.ts`).
+- **Comprehensive TypeScript Definitions & DX (#47):**
+  - Expanded `src/types.ts` and `src/index.ts` exports (`StorageAdapter`, `SqlQueryable`, typed `debug`/`info`/`warn`/`error` methods, JSDoc defaults) and added `package.json` `exports` map with strict-mode compilation tests.
+- **Docker Compose, Helm & Benchmark Recipes (#25):**
+  - Added production `Dockerfile`, `docker-compose.yml`, sidecar compose recipe (`deploy/docker/`), Helm chart (`deploy/helm/tracernest-logger/`), throughput benchmark (`scripts/benchmark.js`), and `docs/DEPLOYMENT.md`.
+
+---
+
 ## [2.0.3] - 2026-12-04
 
 ### Fixed

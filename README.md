@@ -59,7 +59,40 @@ app.listen(3000, () => {
 });
 ```
 
-### Option B: Laravel 13 (PHP 8.2+)
+### Option B: Fastify & NestJS (Zero Extra Port)
+
+```typescript
+// Fastify
+import Fastify from "fastify";
+import { TracerNestLogger, tracernestFastify } from "tracernest-logger";
+
+const fastify = Fastify();
+const tracer = new TracerNestLogger({ path: "/tracernest" });
+fastify.register(tracernestFastify(tracer));
+```
+
+```typescript
+// NestJS
+import { TracerNestLogger, TracerNestInterceptor, TracerNestMiddleware } from "tracernest-logger";
+
+const tracer = new TracerNestLogger({ path: "/tracernest" });
+app.useGlobalInterceptors(new TracerNestInterceptor(tracer));
+```
+
+### Option C: W3C Trace Context, NDJSON Archival & Runtime Monitor
+
+```typescript
+const tracer = new TracerNestLogger({
+  path: "/tracernest",
+  traceContext: { enabled: true, baggage: { maxBytes: 8192 } },
+  archive: { enabled: true, directory: "./logs/archive", interval: "daily", compression: "gzip", batchSize: 1000 },
+  runtimeMonitor: { enabled: true, samplingIntervalMs: 2000 }
+});
+```
+
+- **Docker, Kubernetes/Helm & Benchmarks:** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), `deploy/docker/`, `deploy/helm/tracernest-logger/`, and `node scripts/benchmark.js`.
+
+### Option D: Laravel 13 (PHP 8.2+)
 
 **Automated Setup (Zero Manual Copying):**
 
