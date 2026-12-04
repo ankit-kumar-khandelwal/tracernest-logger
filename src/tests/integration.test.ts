@@ -2790,6 +2790,7 @@ test('Security: AlertDispatcher SMTP CRLF, Dot-Stuffing & Teams Webhook SSRF Val
     try {
       const workflowUrls = [
         'https://default123abc.04.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke?api-version=1&sig=test',
+        'https://default123abc.04.environment.api.powerplatform.com./powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
         'https://default123abc.01.environment.api.powerplatform.microsoft.us/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
         'https://default123abc.01.environment.api.powerplatform.microsoft.scloud/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
         'https://default123abc.01.environment.api.powerplatform.cn/powerautomate/automations/direct/workflows/wf1/triggers/manual/paths/invoke',
@@ -2806,6 +2807,9 @@ test('Security: AlertDispatcher SMTP CRLF, Dot-Stuffing & Teams Webhook SSRF Val
         });
       }
       assert.strictEqual(dispatchedUrls.length, workflowUrls.length, 'All verified Microsoft Teams/Power Platform workflow domains must dispatch cleanly');
+      const isAllowedTeamsHost = (dispatcher.constructor as any).isAllowedTeamsHost as (host: string) => boolean;
+      assert.strictEqual(isAllowedTeamsHost(`attacker.invalid${'.'.repeat(20000)}`), false, 'Adversarial dot-heavy hostnames must fail fast in linear time');
+      assert.strictEqual(isAllowedTeamsHost(`${'.'.repeat(20000)}attacker.invalid`), false, 'Adversarial leading-dot hostnames must fail fast in linear time');
     } finally {
       globalThis.fetch = originalFetch;
     }

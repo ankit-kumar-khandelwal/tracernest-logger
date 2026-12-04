@@ -246,11 +246,22 @@ export class AlertDispatcher {
   }
 
   /**
+   * Normalizes a hostname by lowercasing and stripping trailing dots without regex backtracking.
+   */
+  private static normalizeHost(rawHost: string): string {
+    let end = rawHost.length;
+    while (end > 0 && rawHost.charCodeAt(end - 1) === 46) {
+      end--;
+    }
+    return rawHost.slice(0, end).toLowerCase();
+  }
+
+  /**
    * Checks whether a hostname belongs to an authentic Microsoft Teams, Office 365,
    * Azure Logic Apps, or Power Platform / Power Automate workflow domain.
    */
   public static isAllowedTeamsHost(rawHost: string): boolean {
-    const host = rawHost.toLowerCase().replace(/\.+$/, '');
+    const host = AlertDispatcher.normalizeHost(rawHost);
     if (!host) return false;
     if (ALLOWED_TEAMS_EXACT_HOSTS.has(host)) return true;
     return ALLOWED_TEAMS_DOMAIN_SUFFIXES.some((suffix) => host.endsWith(suffix));
@@ -287,7 +298,7 @@ export class AlertDispatcher {
       throw new Error('Microsoft Teams Webhook URL must not include embedded credentials');
     }
 
-    const host = parsedUrl.hostname.toLowerCase().replace(/\.+$/, '');
+    const host = AlertDispatcher.normalizeHost(parsedUrl.hostname);
 
     // Verify webhook destination is on authentic Microsoft Teams / Office 365 / Power Platform domains
     if (!AlertDispatcher.isAllowedTeamsHost(host)) {
