@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] - 2026-12-04
+
+### Added
+- **OpenTelemetry W3C Trace Context & Baggage (#46):**
+  - Added `TraceContextManager`, `getActiveTraceContext`, `runWithTraceContext`, and `injectTraceContextHeaders` (`src/core/trace-context.ts`) with `AsyncLocalStorage` propagation across HTTP requests, terminal/API logs, Fastify, and NestJS.
+  - Validates `traceparent`, preserves `tracestate`, enforces baggage byte/item limits and sensitive-key redaction, supports `?traceId=...` filtering, and adds Trace ID correlation in the dashboard modal.
+- **Streaming NDJSON Archival & Automated Log Compaction (#45):**
+  - Added `LogArchiver` (`src/core/archiver.ts`) and `logger.archiveNow()` to stream expired logs in bounded batches through `zlib.createGzip()` into `.ndjson.gz` files, verifying archive integrity before deleting source rows.
+- **Real-Time V8 Memory & Event-Loop Monitoring Widget (#24):**
+  - Added `RuntimeMonitor` (`src/core/runtime-monitor.ts`), `GET /api/runtime/metrics`, and dependency-free SVG sparkline charts in the dashboard for V8 heap usage (`heapUsed`, `heapTotal`, `heap_size_limit`, `rss`) and `p50`/`p95`/`p99` event-loop lag.
+- **Fastify & NestJS Middleware Wrappers (#23):**
+  - Added zero-port `tracernestFastify` plugin (`src/middleware/fastify.ts`) and `TracerNestInterceptor` / `TracerNestMiddleware` / `TracerNestModule` (`src/middleware/nestjs.ts`).
+- **Comprehensive TypeScript Definitions & DX (#47):**
+  - Expanded `src/types.ts` and `src/index.ts` exports (`StorageAdapter`, `SqlQueryable`, typed `debug`/`info`/`warn`/`error` methods, JSDoc defaults) and added `package.json` `exports` map with strict-mode compilation tests.
+- **Docker Compose, Helm & Benchmark Recipes (#25):**
+  - Added production `Dockerfile`, `docker-compose.yml`, sidecar compose recipe (`deploy/docker/`), Helm chart (`deploy/helm/tracernest-logger/`), throughput benchmark (`scripts/benchmark.js`), and `docs/DEPLOYMENT.md`.
+
+---
+
+## [2.0.3] - 2026-12-04
+
+### Fixed
+- **Microsoft Teams Workflows & Power Platform Webhook Support (`src/alerts/alert-dispatcher.ts`):**
+  - Updated `AlertDispatcher.sendTeams()` (via `AlertDispatcher.isAllowedTeamsHost()`) to support modern Microsoft Teams Workflows and Power Automate HTTP trigger domains (`*.environment.api.powerplatform.com`, `*.powerplatform.com`, `*.powerautomate.com`, `*.azure-apihub.net`), as well as US Government / Sovereign / China cloud endpoints (`*.powerplatform.microsoft.us`, `*.powerplatform.microsoft.scloud`, `*.powerplatform.cn`, `*.logic.azure.us`, `*.logic.azure.cn`, `*.office365.us`, `*.microsoft.us`, `*.microsoft.scloud`), alongside legacy Office 365 Connectors (`*.webhook.office.com`, `outlook.office.com`, `outlook.office365.com`) and Azure Logic Apps (`*.logic.azure.com`).
+  - Added FQDN trailing-dot hostname normalization, embedded URL credential rejection, and trimmed URL dispatch to preserve signed workflow query parameters (`?sig=...`) while enforcing strict HTTPS, leading-dot subdomain matching, and SSRF protection.
+  - Added regression coverage in `src/tests/integration.test.ts` verifying verified Microsoft/Power Platform workflow domains and rejecting lookalike domains.
+  - Updated Socket `networkAccess` documentation in [`README.md`](README.md) to reflect Microsoft/Office/Power Platform workflow domains.
+
+---
+
+## [2.0.2] - 2026-12-03
+
+### Changed & Added
+- **Official `@tracernest.online` Contact Standardization:**
+  - Standardized official contact channels (`ankit@tracernest.online`, `info@tracernest.online`, `support@tracernest.online`, `security@tracernest.online`) across [`SECURITY.md`](SECURITY.md), [`ACCESSIBILITY.md`](ACCESSIBILITY.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`package.json`](package.json), [`composer.json`](composer.json), and [`README.md`](README.md).
+- **Automated GitHub Packages & Release Synchronization ([`.github/workflows/sync-github-packages.yml`](.github/workflows/sync-github-packages.yml)):**
+  - Added automated synchronization workflow from npm releases to GitHub Packages and GitHub Releases.
+
+---
+
 ## [2.0.3] - 2026-12-04
 
 ### Added

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { LogEntry, LogLevel, HttpLogMetadata, RouteFilterRule, ExcludedRouteRule, TrustProxyOption } from '../types';
+import { LogEntry, LogLevel, HttpLogMetadata, RouteFilterRule, ExcludedRouteRule, TrustProxyOption, TraceContext, TraceContextConfig } from '../types';
 import { Sanitizer } from '../security/sanitizer';
 import { FastCrypto } from '../security/fast-crypto';
 import { RingBuffer } from '../core/ring-buffer';
@@ -8,6 +8,7 @@ import { StreamManager } from '../core/stream-manager';
 import { TTLManager } from '../core/ttl-manager';
 import { AlertDispatcher } from '../alerts/alert-dispatcher';
 import { extractClientIp, extractRealIp } from '../security/client-ip';
+import { TraceContextManager } from '../core/trace-context';
 
 export class HttpLogger {
   private ringBuffer: RingBuffer;
@@ -24,6 +25,8 @@ export class HttpLogger {
   private trustProxy?: TrustProxyOption;
   private encryptionKey?: string;
   private encryptPayloads: boolean;
+  private traceContextConfig?: TraceContextConfig;
+  private traceContextEnabled: boolean;
 
   constructor(options: {
     ringBuffer: RingBuffer;
@@ -39,6 +42,7 @@ export class HttpLogger {
     customPatterns?: RegExp[];
     encryptionKey?: string;
     encryptPayloads?: boolean;
+    traceContext?: boolean | TraceContextConfig;
   }) {
     this.ringBuffer = options.ringBuffer;
     this.streamManager = options.streamManager;
@@ -51,6 +55,14 @@ export class HttpLogger {
     this.customPatterns = options.customPatterns;
     this.encryptionKey = options.encryptionKey;
     this.encryptPayloads = options.encryptPayloads ?? Boolean(options.encryptionKey);
+    if (options.traceContext === false) {
+      this.traceContextEnabled = false;
+    } else if (typeof options.traceContext === 'object') {
+      this.traceContextEnabled = options.traceContext.enabled !== false;
+      this.traceContextConfig = options.traceContext;
+    } else {
+      this.traceContextEnabled = true;
+    }
 
     const defaultSensitiveHeaders = [
       'authorization',
@@ -175,6 +187,15 @@ export class HttpLogger {
       const clientIp = this.getClientIp(req);
       const realIp = this.getRealIp(req);
       const safeHeaders = this.sanitizeHeaders(req.headers);
+      const traceCtx: TraceContext | undefined = this.traceContextEnabled
+        ? TraceContextManager.extractFromHeaders(req.headers, this.traceContextConfig)
+        : undefined;
+
+      if (traceCtx && this.traceContextConfig?.propagateResponseHeaders && typeof res.setHeader === 'function') {
+        try {
+          res.setHeader('traceparent', TraceContextManager.formatTraceparent(traceCtx));
+        } catch {}
+      }
 
       // 1. Capture Request Body
       let reqBodyBuffer = '';
@@ -350,7 +371,8 @@ export class HttpLogger {
           message,
           raw: message,
           metadata: {
-            http: httpMeta
+            http: httpMeta,
+            ...(traceCtx ? { trace: traceCtx } : {})
           }
         };
 
@@ -365,8 +387,107 @@ export class HttpLogger {
         this.alertDispatcher.dispatch(entry);
       });
 
-      next();
+      if (traceCtx) {
+        TraceContextManager.runWithContext(traceCtx, () => next());
+      } else {
+        next();
+      }
     };
+  }
+
+  /**
+   * Shared helper for framework integrations (Fastify, NestJS) to record a sanitized,
+   * optionally encrypted HTTP log entry through the central TracerNest pipeline.
+   */
+  public recordHttpEvent(params: {
+    method: string;
+    url: string;
+    statusCode: number;
+    durationMs: number;
+    headers?: Record<string, string | string[] | undefined>;
+    requestBody?: any;
+    responseBody?: any;
+    clientIp?: string;
+    realIp?: string;
+    trace?: TraceContext;
+    extraExcludeRoutes?: RouteFilterRule[];
+  }): void {
+    const method = (params.method || 'GET').toUpperCase();
+    const rawUrl = params.url || '/';
+    const cleanUrl = rawUrl.split('?')[0];
+
+    const fakeReq = { method, url: rawUrl, headers: params.headers || {} } as IncomingMessage;
+    if (this.isRouteExcluded(fakeReq, rawUrl)) return;
+    if (params.extraExcludeRoutes && params.extraExcludeRoutes.length > 0) {
+      const saved = this.excludeRoutes;
+      this.excludeRoutes = params.extraExcludeRoutes;
+      const excludedExtra = this.isRouteExcluded(fakeReq, rawUrl);
+      this.excludeRoutes = saved;
+      if (excludedExtra) return;
+    }
+
+    const safeUrl = this.sanitizeUrl(rawUrl);
+    const safeHeaders = this.sanitizeHeaders(params.headers || {});
+    let parsedReq = params.requestBody !== undefined && params.requestBody !== null
+      ? (typeof params.requestBody === 'string'
+          ? Sanitizer.redactSensitive(params.requestBody, this.customPatterns)
+          : this.sanitizeObject(params.requestBody))
+      : undefined;
+    let parsedRes = params.responseBody !== undefined && params.responseBody !== null
+      ? (typeof params.responseBody === 'string'
+          ? Sanitizer.redactSensitive(params.responseBody, this.customPatterns)
+          : this.sanitizeObject(params.responseBody))
+      : undefined;
+
+    if (this.encryptPayloads && this.encryptionKey && parsedReq !== undefined) {
+      parsedReq = this.encryptPayload(parsedReq);
+    }
+    if (this.encryptPayloads && this.encryptionKey && parsedRes !== undefined) {
+      parsedRes = this.encryptPayload(parsedRes);
+    }
+
+    const isEncrypted = Boolean(
+      this.encryptPayloads &&
+      this.encryptionKey &&
+      ((parsedReq && parsedReq.encrypted) || (parsedRes && parsedRes.encrypted))
+    );
+
+    const statusCode = params.statusCode || 200;
+    const level: LogLevel = statusCode >= 500 ? 'error' : statusCode >= 400 ? 'warn' : 'info';
+    const trace = params.trace ?? TraceContextManager.getActiveContext();
+
+    const httpMeta: HttpLogMetadata = {
+      method,
+      url: safeUrl,
+      path: cleanUrl,
+      statusCode,
+      durationMs: params.durationMs,
+      clientIp: params.clientIp || '127.0.0.1',
+      ...(params.realIp ? { realIp: params.realIp } : {}),
+      headers: safeHeaders,
+      requestBody: parsedReq,
+      responseBody: parsedRes,
+      encrypted: isEncrypted
+    };
+
+    const message = `HTTP [${method}] ${safeUrl} - ${statusCode} (${params.durationMs}ms)`;
+    const entry: LogEntry = {
+      id: `http_${Date.now()}_${randomBytes(4).toString('hex')}`,
+      timestamp: Date.now(),
+      level,
+      source: 'http',
+      message,
+      raw: message,
+      metadata: {
+        http: httpMeta,
+        ...(trace ? { trace } : {})
+      }
+    };
+
+    this.ttlManager.applyTTL(entry);
+    this.ringBuffer.push(entry);
+    this.streamManager.broadcast(entry);
+    this.alertDispatcher.dispatch(entry);
   }
 
   private isRouteExcluded(req: IncomingMessage, url: string): boolean {

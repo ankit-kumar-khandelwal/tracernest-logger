@@ -16,6 +16,9 @@ import { TTLManager } from './ttl-manager';
 import { HttpLogger } from '../middleware/http-logger';
 import { HttpHandler } from '../middleware/handler';
 import { GracefulShutdownManager } from './graceful-shutdown';
+import { TraceContextManager } from './trace-context';
+import { LogArchiver } from './archiver';
+import { RuntimeMonitor } from './runtime-monitor';
 import { TelemetryClient } from '../telemetry/telemetry-client';
 
 export class TracerNestLogger {
@@ -34,6 +37,8 @@ export class TracerNestLogger {
   public readonly httpLogger: HttpLogger;
   public readonly httpHandler: HttpHandler;
   public readonly shutdownManager: GracefulShutdownManager;
+  public readonly archiver: LogArchiver;
+  public readonly runtimeMonitor: RuntimeMonitor;
   public readonly telemetry: TelemetryClient;
   public readonly basePath: string;
   public readonly publicPath: string;
@@ -125,13 +130,19 @@ export class TracerNestLogger {
     this.auditLogger = new AuditLogger(1000, this.sqlStore);
     this.rateLimiter = new RateLimiter(effectiveConfig.rateLimit);
 
-    // 3. Initialize TTL Manager
+    // 3. Initialize TTL Manager & Archiver
     this.ttlManager = new TTLManager({
       config: effectiveConfig.ttl,
       ringBuffer: this.ringBuffer,
       sqlStore: this.sqlStore,
-      maxPersistedLogs: effectiveConfig.maxPersistedLogs
+      maxPersistedLogs: effectiveConfig.maxPersistedLogs,
+      skipSqlPurge: effectiveConfig.archive?.enabled === true
     });
+
+    this.archiver = new LogArchiver(this.sqlStore, effectiveConfig.archive);
+    if (this.archiver.isEnabled()) {
+      this.archiver.start();
+    }
 
     // 4. HTTP Application Request/Response Interceptor
     let basePath = effectiveConfig.path || effectiveConfig.basePath || DEFAULT_BASE_PATH;
@@ -163,7 +174,8 @@ export class TracerNestLogger {
       excludeRoutes: effectiveConfig.excludeRoutes || effectiveConfig.excludePaths || effectiveConfig.ignoreRoutes,
       customPatterns: effectiveConfig.customRedactionPatterns,
       encryptionKey: activeEncryptionKey,
-      encryptPayloads: shouldEncryptPayloads
+      encryptPayloads: shouldEncryptPayloads,
+      traceContext: effectiveConfig.traceContext
     });
 
     // Load persisted UI-configured excluded routes
@@ -177,6 +189,12 @@ export class TracerNestLogger {
       redactSensitive: effectiveConfig.redactSensitive ?? true,
       customPatterns: effectiveConfig.customRedactionPatterns,
       callback: (entry) => {
+        if (effectiveConfig.traceContext !== false) {
+          const activeTrace = TraceContextManager.getActiveContext();
+          if (activeTrace) {
+            entry.metadata = { ...(entry.metadata || {}), trace: activeTrace };
+          }
+        }
         // Apply TTL rule
         this.ttlManager.applyTTL(entry);
         this.ringBuffer.push(entry);
@@ -193,6 +211,8 @@ export class TracerNestLogger {
       );
     }
 
+    this.runtimeMonitor = new RuntimeMonitor(effectiveConfig.runtimeMonitor);
+
     // 6. HTTP Middleware & Dashboard Handler
     this.httpHandler = new HttpHandler({
       config: effectiveConfig,
@@ -206,7 +226,8 @@ export class TracerNestLogger {
       auditLogger: this.auditLogger,
       rateLimiter: this.rateLimiter,
       secret: this.secret,
-      httpLogger: this.httpLogger
+      httpLogger: this.httpLogger,
+      runtimeMonitor: this.runtimeMonitor
     });
 
     // 7. Graceful Shutdown Management
@@ -288,9 +309,13 @@ export class TracerNestLogger {
   }
 
   /**
-   * Programmatic logging helper
+   * Programmatic logging helper. Automatically correlates active W3C trace context when present.
    */
   public log(level: LogLevel, message: string, metadata?: Record<string, unknown>): void {
+    const activeTrace = this.config.traceContext !== false ? TraceContextManager.getActiveContext() : undefined;
+    const mergedMetadata = activeTrace
+      ? { ...(metadata || {}), trace: activeTrace }
+      : metadata;
     const entry: any = {
       id: `log_${Date.now()}_${CryptoSecurity.generateSecret(4)}`,
       timestamp: Date.now(),
@@ -298,12 +323,32 @@ export class TracerNestLogger {
       source: 'api' as const,
       message,
       raw: message,
-      metadata
+      metadata: mergedMetadata
     };
     this.ttlManager.applyTTL(entry);
     this.ringBuffer.push(entry);
     this.streamManager.broadcast(entry);
     this.alertDispatcher.dispatch(entry);
+  }
+
+  /** Log a debug-level message */
+  public debug(message: string, metadata?: Record<string, unknown>): void {
+    this.log('debug', message, metadata);
+  }
+
+  /** Log an info-level message */
+  public info(message: string, metadata?: Record<string, unknown>): void {
+    this.log('info', message, metadata);
+  }
+
+  /** Log a warn-level message */
+  public warn(message: string, metadata?: Record<string, unknown>): void {
+    this.log('warn', message, metadata);
+  }
+
+  /** Log an error-level message */
+  public error(message: string, metadata?: Record<string, unknown>): void {
+    this.log('error', message, metadata);
   }
 
   /**
@@ -358,6 +403,13 @@ export class TracerNestLogger {
   }
 
   /**
+   * Triggers a streaming NDJSON archival & log compaction run immediately
+   */
+  public async archiveNow(now?: number) {
+    return this.archiver.archiveNow(now);
+  }
+
+  /**
    * Deletes remote usage telemetry records (if enabled/assigned) and clears local telemetry state.
    */
   public async deleteTelemetryData(): Promise<{ deleted: boolean; installationId?: string }> {
@@ -372,7 +424,7 @@ export class TracerNestLogger {
   }
 
   /**
-   * Cleanly stop interception, SSE streams, background rate limiter, TTL manager, telemetry, SQL store, and server
+   * Cleanly stop interception, SSE streams, background rate limiter, TTL manager, archiver, telemetry, SQL store, and server
    */
   public stop(): void {
     this.telemetry.stop();
@@ -380,6 +432,8 @@ export class TracerNestLogger {
     this.interceptor.restore();
     this.streamManager.destroy();
     this.ttlManager.destroy();
+    this.archiver.stop();
+    this.runtimeMonitor.destroy();
     this.rateLimiter.destroy();
     this.sqlStore.close();
     if (this.server) {

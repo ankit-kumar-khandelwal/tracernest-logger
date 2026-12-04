@@ -17,6 +17,132 @@ export interface HttpLogMetadata {
   decrypted?: boolean;
 }
 
+export interface TraceContext {
+  /** 32-character lowercase hex W3C trace ID */
+  traceId: string;
+  /** 16-character lowercase hex W3C span ID for the current operation */
+  spanId: string;
+  /** 16-character lowercase hex W3C parent span ID when extracted from an upstream request */
+  parentSpanId?: string;
+  /** 2-character lowercase hex W3C trace flags (e.g. '01' for sampled) */
+  traceFlags: string;
+  /** Whether the sampled bit is set in traceFlags */
+  sampled: boolean;
+  /** Sanitized W3C tracestate header value */
+  traceState?: string;
+  /** Sanitized W3C baggage key-value pairs */
+  baggage?: Record<string, string>;
+}
+
+export interface BaggageConfig {
+  /** Enable W3C baggage parsing and propagation. @default true */
+  enabled?: boolean;
+  /** Maximum baggage header size in bytes. @default 8192 */
+  maxBytes?: number;
+  /** Maximum number of baggage entries to parse/serialize. @default 64 */
+  maxItems?: number;
+  /** Additional baggage keys whose values should be masked as [REDACTED]. */
+  redactedKeys?: string[];
+  /** Baggage keys to exclude completely from parsing and propagation. */
+  excludedKeys?: string[];
+  /** Optional allowlist of baggage keys; when set, only listed keys are retained. */
+  allowKeys?: string[];
+}
+
+export interface TraceContextConfig {
+  /** Enable W3C Trace Context (traceparent, tracestate, baggage) extraction & propagation. @default true */
+  enabled?: boolean;
+  /** Baggage parsing, redaction, and size-limit options. */
+  baggage?: BaggageConfig;
+  /** Attach traceparent header to HTTP responses. @default false */
+  propagateResponseHeaders?: boolean;
+}
+
+export interface ArchiveConfig {
+  /** Enable streaming NDJSON archival and compaction of expired logs. @default false */
+  enabled?: boolean;
+  /** Directory where compressed archive files are written. @default './logs/archive' */
+  directory?: string;
+  /** Archival schedule interval ('hourly' | 'daily' | 'weekly' | milliseconds). @default 'daily' */
+  interval?: 'hourly' | 'daily' | 'weekly' | number;
+  /** Compression format for archived NDJSON files. @default 'gzip' */
+  compression?: 'gzip' | 'none';
+  /** Number of log records fetched and streamed per database batch. @default 1000 */
+  batchSize?: number;
+  /** Archive logs older than this age in seconds when no per-log expiresAt is set. */
+  maxAgeSeconds?: number;
+  /** Verify that the output archive file is non-empty before deleting source records. @default true */
+  verifyArchive?: boolean;
+}
+
+export interface ArchiveResult {
+  archivedCount: number;
+  deletedCount: number;
+  filePath?: string;
+  skipped?: boolean;
+  reason?: string;
+}
+
+export interface RuntimeMonitorConfig {
+  /** Enable real-time V8 memory & event-loop lag monitoring. @default true */
+  enabled?: boolean;
+  /** Sampling interval in milliseconds. @default 2000 */
+  samplingIntervalMs?: number;
+  /** Maximum number of historical samples kept in memory. @default 60 */
+  historySize?: number;
+  /** Event-loop lag p99 threshold in ms to flag a latency spike. @default 100 */
+  lagSpikeThresholdMs?: number;
+  /** Heap utilization percentage threshold to flag memory pressure. @default 85 */
+  heapWarningPercent?: number;
+}
+
+export interface RuntimeMetricsSample {
+  timestamp: number;
+  heapUsedBytes: number;
+  heapTotalBytes: number;
+  heapLimitBytes: number;
+  rssBytes: number;
+  externalBytes: number;
+  heapUsagePercent: number;
+  eventLoopLagMs: {
+    p50: number;
+    p95: number;
+    p99: number;
+    max: number;
+    mean: number;
+  };
+}
+
+export interface RuntimeMetricsSnapshot {
+  enabled: boolean;
+  samplingIntervalMs: number;
+  current: RuntimeMetricsSample;
+  history: RuntimeMetricsSample[];
+  alerts: {
+    highHeapUsage: boolean;
+    eventLoopSpike: boolean;
+  };
+}
+
+export interface StorageAdapter {
+  appendLog(entry: LogEntry): void | Promise<void>;
+  queryLogs(options?: LogQueryOptions, now?: number): LogQueryResult | Promise<LogQueryResult>;
+  clearLogs(): void | Promise<void>;
+  close?(): void | Promise<void>;
+}
+
+export interface FastifyPluginOptions {
+  /** Custom route exclusions for Fastify HTTP logging. */
+  excludeRoutes?: RouteFilterRule[];
+  /** Whether to mount the TracerNest dashboard & API on this Fastify instance. @default true */
+  mountDashboard?: boolean;
+}
+
+export interface NestInterceptorOptions {
+  /** Custom route exclusions for NestJS HTTP interceptor logging. */
+  excludeRoutes?: RouteFilterRule[];
+}
+
 export interface LogEntry {
   id: string;
   timestamp: number;
@@ -25,7 +151,7 @@ export interface LogEntry {
   source: 'stdout' | 'stderr' | 'api' | 'http' | 'internal';
   message: string;
   raw: string;
-  metadata?: Record<string, unknown> & { http?: HttpLogMetadata };
+  metadata?: Record<string, unknown> & { http?: HttpLogMetadata; trace?: TraceContext };
   tags?: string[];
 }
 
@@ -85,6 +211,7 @@ export interface LogQueryOptions {
   limit?: number;
   offset?: number;
   source?: string;
+  traceId?: string;
   order?: 'asc' | 'desc';
   sortBy?: 'timestamp' | 'level';
 }
@@ -178,16 +305,22 @@ export interface AlertIntegrationRecord {
 
 export type DatabaseDialect = 'sqlite' | 'mysql' | 'postgres' | 'postgresql';
 
+export interface SqlQueryable {
+  query(sql: string, params?: any[]): Promise<any>;
+  [key: string]: any;
+}
+
 export interface MySqlConfig {
   host?: string;
   port?: number;
   user?: string;
   password?: string;
   database?: string;
-  ssl?: any;
+  ssl?: boolean | Record<string, unknown>;
   /** Existing mysql2 pool or connection instance from the host application */
-  client?: any;
-  pool?: any;
+  client?: SqlQueryable;
+  /** Existing mysql2 pool instance from the host application */
+  pool?: SqlQueryable;
 }
 
 export interface TimescaleDbConfig {
@@ -219,11 +352,11 @@ export interface PostgresConfig {
   user?: string;
   password?: string;
   database?: string;
-  ssl?: boolean | Record<string, any>;
+  ssl?: boolean | Record<string, unknown>;
   /** Existing pg.Pool or compatible pool instance from the host application */
-  pool?: any;
+  pool?: SqlQueryable;
   /** Existing pg.Client or compatible client instance from the host application */
-  client?: any;
+  client?: SqlQueryable;
   /** Maximum number of connections in the built-in zero-dependency pool (default: 10) */
   max?: number;
   /** Alias for max */
@@ -569,6 +702,23 @@ export interface TracerNestLoggerConfig {
    * Default: false
    */
   disableSetupApi?: boolean;
+
+  /**
+   * W3C Trace Context (traceparent, tracestate, baggage) extraction & AsyncLocalStorage propagation.
+   * Default: true
+   */
+  traceContext?: boolean | TraceContextConfig;
+
+  /**
+   * Streaming NDJSON archival and automated log compaction configuration.
+   */
+  archive?: ArchiveConfig;
+
+  /**
+   * Real-time V8 memory & event-loop lag monitoring widget configuration.
+   * Default: true
+   */
+  runtimeMonitor?: boolean | RuntimeMonitorConfig;
 
   /**
    * Explicitly optional boolean preference for privacy-first usage telemetry (`true` | `false`).

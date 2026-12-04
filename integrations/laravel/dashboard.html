@@ -2216,6 +2216,24 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest Logo" style="width:100%; h
 
     <!-- VIEW 1: TERMINAL & HTTP LOGS (Errsole-Grade Listing & Search) -->
     <div id="viewLogs" class="view-panel active">
+      <div id="runtimeMonitorWidget" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:0.75rem; padding:0.6rem 0.9rem; background:var(--bg-secondary); border-bottom:1px solid var(--border-color); align-items:center;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
+          <div style="min-width:0;">
+            <div style="font-size:0.7rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary);">V8 Heap Memory <span id="rtHeapAlert" style="display:none; color:#ef4444; font-weight:700;">[HIGH]</span></div>
+            <div id="rtHeapSummary" style="font-family:var(--font-mono); font-size:0.82rem; font-weight:600; color:var(--text-primary);">-- MB / -- MB (--%)</div>
+            <div id="rtHeapSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary);">Limit: -- MB | RSS: -- MB</div>
+          </div>
+          <svg id="rtHeapChart" width="120" height="34" viewBox="0 0 120 34" style="flex-shrink:0; overflow:visible;"></svg>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
+          <div style="min-width:0;">
+            <div style="font-size:0.7rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary);">Event-Loop Lag <span id="rtLagAlert" style="display:none; color:#f59e0b; font-weight:700;">[SPIKE]</span></div>
+            <div id="rtLagSummary" style="font-family:var(--font-mono); font-size:0.82rem; font-weight:600; color:var(--text-primary);">p50: --ms | p95: --ms | p99: --ms</div>
+            <div id="rtLagSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary);">Sampling: 2000ms</div>
+          </div>
+          <svg id="rtLagChart" width="120" height="34" viewBox="0 0 120 34" style="flex-shrink:0; overflow:visible;"></svg>
+        </div>
+      </div>
       <div class="toolbar">
         <div class="search-box">
           <span class="search-icon-embed">
@@ -3263,6 +3281,7 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
           <span id="lmSourcePill" class="source-label">STDOUT</span>
           <h3 style="font-size:0.95rem; font-weight:700; color:var(--text-primary); letter-spacing:-0.01em; margin:0;">Full Inspect Log</h3>
           <span id="lmIdBadge" class="modal-id-badge" onclick="copyModalId()" title="Click to copy Log ID"></span>
+          <span id="lmTraceBadge" class="modal-id-badge" style="display:none; cursor:pointer; background:rgba(56,189,248,0.14); color:#38bdf8;" onclick="filterByTraceId(this.dataset.traceId)" title="Click to correlate all logs for this Trace ID"></span>
         </div>
         <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
           <button class="btn btn-sm" id="btnModalPrev" onclick="navigateModalLog(-1)" title="Previous Log (Left Arrow)">
@@ -4419,6 +4438,19 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
       showToast('Log ID copied to clipboard');
     }
 
+    function filterByTraceId(traceId) {
+      if (!traceId) return;
+      const input = document.getElementById('searchInput');
+      if (input) {
+        input.value = traceId;
+      }
+      closeLogModal();
+      if (typeof loadLogs === 'function') {
+        loadLogs();
+      }
+      showToast('Filtering logs by Trace ID');
+    }
+
     function copyModalUrl() {
       if (!currentModalEntry?.metadata?.http?.url) return;
       navigator.clipboard.writeText(currentModalEntry.metadata.http.url);
@@ -4687,6 +4719,19 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
         if (idBadge) {
           idBadge.textContent = 'ID: ' + (entry.id || '-');
           idBadge.dataset.id = entry.id || '';
+        }
+
+        const traceBadge = document.getElementById('lmTraceBadge');
+        if (traceBadge) {
+          const traceId = entry.metadata && entry.metadata.trace && entry.metadata.trace.traceId;
+          if (traceId) {
+            traceBadge.textContent = 'Trace: ' + traceId.slice(0, 12) + '... (Correlate)';
+            traceBadge.dataset.traceId = traceId;
+            traceBadge.style.display = 'inline-flex';
+          } else {
+            traceBadge.style.display = 'none';
+            traceBadge.dataset.traceId = '';
+          }
         }
 
         let timeFormatted = '-';
@@ -6648,6 +6693,62 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
         }
       }
     }
+
+    function renderSparkline(svgId, values, color, maxVal) {
+      const svg = document.getElementById(svgId);
+      if (!svg || !values || values.length === 0) return;
+      const w = 120;
+      const h = 34;
+      const pad = 2;
+      const top = Math.max(maxVal || 1, ...values, 0.1);
+      const pts = values.map((v, i) => {
+        const x = values.length === 1 ? w : (i / (values.length - 1)) * w;
+        const y = h - pad - ((Math.max(0, v) / top) * (h - pad * 2));
+        return x.toFixed(1) + ',' + y.toFixed(1);
+      }).join(' ');
+      svg.innerHTML = '<polyline fill="none" stroke="' + color + '" stroke-width="1.8" points="' + pts + '" />';
+    }
+
+    let runtimeTimer = null;
+    async function refreshRuntimeMetrics() {
+      const widget = document.getElementById('runtimeMonitorWidget');
+      if (!widget || !token) return;
+      try {
+        const res = await fetch(`${BASE_PATH}/api/runtime/metrics`, { headers: getAuthHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || data.enabled === false || !data.current) {
+          widget.style.display = 'none';
+          return;
+        }
+        widget.style.display = 'grid';
+        const c = data.current;
+        const toMb = (b) => (b / (1024 * 1024)).toFixed(1);
+        const heapSum = document.getElementById('rtHeapSummary');
+        const heapSub = document.getElementById('rtHeapSub');
+        const heapAlert = document.getElementById('rtHeapAlert');
+        if (heapSum) heapSum.textContent = toMb(c.heapUsedBytes) + ' MB / ' + toMb(c.heapTotalBytes) + ' MB (' + c.heapUsagePercent + '%)';
+        if (heapSub) heapSub.textContent = 'Limit: ' + toMb(c.heapLimitBytes) + ' MB | RSS: ' + toMb(c.rssBytes) + ' MB';
+        if (heapAlert) heapAlert.style.display = data.alerts?.highHeapUsage ? 'inline' : 'none';
+
+        const lagSum = document.getElementById('rtLagSummary');
+        const lagSub = document.getElementById('rtLagSub');
+        const lagAlert = document.getElementById('rtLagAlert');
+        const lag = c.eventLoopLagMs || {};
+        if (lagSum) lagSum.textContent = 'p50: ' + lag.p50 + 'ms | p95: ' + lag.p95 + 'ms | p99: ' + lag.p99 + 'ms';
+        if (lagSub) lagSub.textContent = 'Sampling: ' + (data.samplingIntervalMs || 2000) + 'ms | Max: ' + (lag.max ?? 0) + 'ms';
+        if (lagAlert) lagAlert.style.display = data.alerts?.eventLoopSpike ? 'inline' : 'none';
+
+        const hist = data.history || [];
+        renderSparkline('rtHeapChart', hist.map(s => s.heapUsagePercent), '#38bdf8', 100);
+        renderSparkline('rtLagChart', hist.map(s => s.eventLoopLagMs?.p99 || 0), '#a855f7', 10);
+
+        if (!runtimeTimer && data.samplingIntervalMs) {
+          runtimeTimer = setInterval(refreshRuntimeMetrics, Math.max(1000, data.samplingIntervalMs));
+        }
+      } catch {}
+    }
+    setTimeout(refreshRuntimeMetrics, 800);
 
     // Initial Setup Onboarding
     async function handleInitialSetup(e) {
