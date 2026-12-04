@@ -2280,24 +2280,6 @@ ${brandTitleHtml}
 
     <!-- VIEW 1: TERMINAL & HTTP LOGS (Errsole-Grade Listing & Search) -->
     <div id="viewLogs" class="view-panel active">
-      <div id="runtimeMonitorWidget" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:0.75rem; padding:0.6rem 0.9rem; background:var(--bg-secondary); border-bottom:1px solid var(--border-color); align-items:center;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
-          <div style="min-width:0;">
-            <div style="font-size:0.7rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary);">V8 Heap Memory <span id="rtHeapAlert" style="display:none; color:#ef4444; font-weight:700;">[HIGH]</span></div>
-            <div id="rtHeapSummary" style="font-family:var(--font-mono); font-size:0.82rem; font-weight:600; color:var(--text-primary);">-- MB / -- MB (--%)</div>
-            <div id="rtHeapSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary);">Limit: -- MB | RSS: -- MB</div>
-          </div>
-          <svg id="rtHeapChart" width="120" height="34" viewBox="0 0 120 34" style="flex-shrink:0; overflow:visible;"></svg>
-        </div>
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
-          <div style="min-width:0;">
-            <div style="font-size:0.7rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary);">Event-Loop Lag <span id="rtLagAlert" style="display:none; color:#f59e0b; font-weight:700;">[SPIKE]</span></div>
-            <div id="rtLagSummary" style="font-family:var(--font-mono); font-size:0.82rem; font-weight:600; color:var(--text-primary);">p50: --ms | p95: --ms | p99: --ms</div>
-            <div id="rtLagSub" style="font-family:var(--font-mono); font-size:0.68rem; color:var(--text-secondary);">Sampling: 2000ms</div>
-          </div>
-          <svg id="rtLagChart" width="120" height="34" viewBox="0 0 120 34" style="flex-shrink:0; overflow:visible;"></svg>
-        </div>
-      </div>
       <div class="toolbar">
         <div class="search-box">
           <span class="search-icon-embed">
@@ -2860,6 +2842,41 @@ ${brandTitleHtml}
             <div class="metric-tile">
               <div style="font-size:0.75rem; color:var(--text-muted); text-transform:uppercase;">Buffer Usage</div>
               <div id="mBuffer" style="font-size:1.4rem; font-weight:700; color:var(--accent-warning); font-family:var(--font-mono); margin-top:0.3rem;">0%</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Real-Time V8 Memory & Event-Loop Monitoring Card -->
+        <div id="runtimeMonitorWidget" class="card" style="margin-top:1.25rem;">
+          <div class="card-header">
+            <div class="card-title">
+              <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 14 10 11 13 13 17 9"/></svg>
+              <span>Real-Time V8 Memory &amp; Event-Loop Monitor</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+              <span id="rtHeapAlert" style="display:none; background:rgba(239,68,68,0.16); color:#ef4444; border:1px solid rgba(239,68,68,0.35); padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700;">HIGH HEAP</span>
+              <span id="rtLagAlert" style="display:none; background:rgba(245,158,11,0.16); color:#f59e0b; border:1px solid rgba(245,158,11,0.35); padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700;">LAG SPIKE</span>
+            </div>
+          </div>
+          <div class="metrics-kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
+            <div class="metric-tile" style="display:flex; align-items:center; justify-content:space-between; gap:1rem;">
+              <div style="min-width:0; flex:1;">
+                <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:600;">V8 Heap Utilization</div>
+                <div id="rtHeapSummary" style="font-size:1.15rem; font-weight:700; color:var(--accent-primary); font-family:var(--font-mono); margin-top:0.3rem;">-- MB / -- MB (--%)</div>
+                <div style="height:4px; background:rgba(148,163,184,0.18); border-radius:2px; margin:8px 0 6px; overflow:hidden;">
+                  <div id="rtHeapBar" style="height:100%; width:0%; background:#38bdf8; transition:width 0.3s ease;"></div>
+                </div>
+                <div id="rtHeapSub" style="font-size:0.74rem; color:var(--text-secondary); font-family:var(--font-mono);">Limit: -- MB | RSS: -- MB</div>
+              </div>
+              <svg id="rtHeapChart" width="180" height="54" viewBox="0 0 180 54" style="flex-shrink:0; background:rgba(56,189,248,0.06); border:1px solid var(--border-color); border-radius:6px;"></svg>
+            </div>
+            <div class="metric-tile" style="display:flex; align-items:center; justify-content:space-between; gap:1rem;">
+              <div style="min-width:0; flex:1;">
+                <div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:600;">Event-Loop Lag (Percentiles)</div>
+                <div id="rtLagSummary" style="font-size:1.05rem; font-weight:700; color:var(--text-primary); font-family:var(--font-mono); margin-top:0.3rem;">p50: --ms | p95: --ms | p99: --ms</div>
+                <div id="rtLagSub" style="font-size:0.74rem; color:var(--text-secondary); font-family:var(--font-mono); margin-top:0.65rem;">Sampling: 2000ms</div>
+              </div>
+              <svg id="rtLagChart" width="180" height="54" viewBox="0 0 180 54" style="flex-shrink:0; background:rgba(168,85,247,0.06); border:1px solid var(--border-color); border-radius:6px;"></svg>
             </div>
           </div>
         </div>
@@ -3834,6 +3851,9 @@ ${brandTitleHtml}
       const appDashboard = document.getElementById('appDashboard');
       if (authScreen) authScreen.classList.add('hidden');
       if (appDashboard) appDashboard.style.display = 'flex';
+      if (typeof refreshRuntimeMetrics === 'function') {
+        refreshRuntimeMetrics();
+      }
     }
 
     async function init() {
@@ -3957,6 +3977,7 @@ ${brandTitleHtml}
       if (viewName === 'audit') loadAuditLogs();
       if (viewName === 'alerts') loadAlertConfigs();
       if (viewName === 'ttl') loadTTLConfig();
+      if (viewName === 'metrics' && typeof refreshRuntimeMetrics === 'function') refreshRuntimeMetrics();
     }
 
     // SSE Log Streaming (SEC-01: Uses short-lived single-use ticket or HttpOnly cookie, never long-lived bearer tokens in URL)
@@ -4369,7 +4390,7 @@ ${brandTitleHtml}
           '<span class="status-badge ' + safeStatusClass + '">' + safeStatusCode + '</span>' +
           '<span class="log-content-text" style="font-family:var(--font-mono); color:var(--text-primary); font-weight:600;" title="' + escapeHtml(urlStr) + '">' + highlightSearch(displayUrl) + '</span>';
         if (safeDuration) {
-          httpHtml += '<span style="color:var(--text-secondary); font-size:0.75rem; white-space:nowrap;">' + safeDuration + '</span>';
+          httpHtml += '<span style="color:var(--text-secondary); font-size:0.75rem; white-space:nowrap; margin-left:auto; padding-right:0.6rem;">' + safeDuration + '</span>';
         }
         httpHtml += '</div>';
         msg.innerHTML = httpHtml;
@@ -6743,16 +6764,20 @@ ${brandTitleHtml}
     function renderSparkline(svgId, values, color, maxVal) {
       const svg = document.getElementById(svgId);
       if (!svg || !values || values.length === 0) return;
-      const w = 120;
-      const h = 34;
-      const pad = 2;
+      const w = 180;
+      const h = 54;
+      const pad = 5;
       const top = Math.max(maxVal || 1, ...values, 0.1);
-      const pts = values.map((v, i) => {
-        const x = values.length === 1 ? w : (i / (values.length - 1)) * w;
+      const ptsArr = values.map((v, i) => {
+        const x = values.length === 1 ? w - pad : pad + (i / (values.length - 1)) * (w - pad * 2);
         const y = h - pad - ((Math.max(0, v) / top) * (h - pad * 2));
         return x.toFixed(1) + ',' + y.toFixed(1);
-      }).join(' ');
-      svg.innerHTML = '<polyline fill="none" stroke="' + color + '" stroke-width="1.8" points="' + pts + '" />';
+      });
+      const pts = ptsArr.join(' ');
+      const areaPts = pad + ',' + (h - pad) + ' ' + pts + ' ' + (w - pad) + ',' + (h - pad);
+      svg.innerHTML =
+        '<polygon fill="' + color + '" fill-opacity="0.14" points="' + areaPts + '" />' +
+        '<polyline fill="none" stroke="' + color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="' + pts + '" />';
     }
 
     let runtimeTimer = null;
@@ -6767,14 +6792,20 @@ ${brandTitleHtml}
           widget.style.display = 'none';
           return;
         }
-        widget.style.display = 'grid';
+        widget.style.display = 'block';
         const c = data.current;
         const toMb = (b) => (b / (1024 * 1024)).toFixed(1);
         const heapSum = document.getElementById('rtHeapSummary');
         const heapSub = document.getElementById('rtHeapSub');
+        const heapBar = document.getElementById('rtHeapBar');
         const heapAlert = document.getElementById('rtHeapAlert');
         if (heapSum) heapSum.textContent = toMb(c.heapUsedBytes) + ' MB / ' + toMb(c.heapTotalBytes) + ' MB (' + c.heapUsagePercent + '%)';
         if (heapSub) heapSub.textContent = 'Limit: ' + toMb(c.heapLimitBytes) + ' MB | RSS: ' + toMb(c.rssBytes) + ' MB';
+        if (heapBar) {
+          const pct = Math.min(100, Math.max(0, Number(c.heapUsagePercent) || 0));
+          heapBar.style.width = pct + '%';
+          heapBar.style.background = pct >= 85 ? '#ef4444' : pct >= 65 ? '#f59e0b' : '#38bdf8';
+        }
         if (heapAlert) heapAlert.style.display = data.alerts?.highHeapUsage ? 'inline' : 'none';
 
         const lagSum = document.getElementById('rtLagSummary');
