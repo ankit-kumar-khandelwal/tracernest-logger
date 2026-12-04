@@ -1,5 +1,5 @@
 import v8 from 'node:v8';
-import { monitorEventLoopDelay, IntervalHistogram } from 'node:perf_hooks';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { RuntimeMetricsSample, RuntimeMetricsSnapshot, RuntimeMonitorConfig } from '../types';
 
 function nsToMs(ns: number): number {
@@ -14,7 +14,7 @@ export class RuntimeMonitor {
   private readonly lagSpikeThresholdMs: number;
   private readonly heapWarningPercent: number;
   private readonly history: RuntimeMetricsSample[] = [];
-  private histogram: IntervalHistogram | null = null;
+  private histogram: ReturnType<typeof monitorEventLoopDelay> | null = null;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(config?: boolean | RuntimeMonitorConfig) {
