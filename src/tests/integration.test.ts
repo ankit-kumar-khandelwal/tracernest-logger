@@ -2341,8 +2341,8 @@ test('Integration: Persistent Terminal and HTTP Logs Across Server Restarts', as
     const queryBefore = tracer2.ringBuffer.query({ limit: 100 }, now);
     assert.strictEqual(queryBefore.total, 5, 'All active logs must be queryable from DB');
 
-    // Wait 70ms for test_ttl_short TTL to complete
-    await new Promise(r => setTimeout(r, 70));
+    // Wait 100ms for test_ttl_short (50ms) TTL to complete cleanly even under CI timer jitter
+    await new Promise(r => setTimeout(r, 100));
 
     // After 70ms: test_ttl_short TTL is completed -> swept and purged
     const swept = tracer2.ttlManager.sweep();
