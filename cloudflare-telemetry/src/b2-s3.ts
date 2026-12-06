@@ -10,6 +10,8 @@
  * - Request timeouts (`AbortController`) to prevent hung subrequests
  */
 
+import { ErrorCode, OperationalError, StorageBudget, StorageOperation, safeS3Code } from './diagnostics';
+
 export interface ListedObjectEntry {
   key: string;
   size: number;
@@ -45,16 +47,17 @@ export interface ObjectVersionRef {
   versionId?: string;
 }
 
-export class PreconditionFailedError extends Error {
+export class PreconditionFailedError extends OperationalError {
   public readonly status = 412;
-  constructor(key: string) {
-    super(`Precondition failed (412) updating object ${key}`);
+  constructor(_key?: string, details?: ConstructorParameters<typeof OperationalError>[1]) {
+    super('STORAGE_CONFLICT', details);
     this.name = 'PreconditionFailedError';
   }
 }
 
 export interface TelemetryObjectStore {
-  getJson<T>(key: string): Promise<T | null>;
+  storageBudget?(): StorageBudget;
+  getJson<T>(key: string, options?: { requireObject?: boolean }): Promise<T | null>;
   getJsonWithMeta?<T>(key: string): Promise<{ data: T; etag?: string } | null>;
   putJson(key: string, value: unknown, options?: { ifMatch?: string; ifNoneMatch?: "*" }): Promise<{ etag?: string } | void>;
   deleteObject(key: string): Promise<void>;
@@ -89,6 +92,102 @@ export interface B2S3Config {
 const EMPTY_SHA256_HEX = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const DEFAULT_REQUEST_TIMEOUT_MS = 8000;
 const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+type StorageResult = {
+  text: string;
+  status: number;
+  headers: Headers;
+  operation: StorageOperation;
+  operationDurationMs: number;
+};
+
+function storageError(result: StorageResult, code?: ErrorCode): OperationalError {
+  let s3Code = safeS3Code(extractTagValue(result.text, 'Code'));
+  if (!s3Code && result.text.startsWith('{')) {
+    try {
+      s3Code = safeS3Code(JSON.parse(result.text)?.code);
+    } catch {
+      // The HTTP status still classifies malformed upstream error bodies.
+    }
+  }
+  const details = {
+    operation: result.operation, upstreamStatus: result.status, s3Code,
+    operationDurationMs: result.operationDurationMs
+  };
+  const status = result.status;
+  if (code) return new OperationalError(code, details);
+  if (status === 412 || s3Code === 'ConditionalRequestConflict' || s3Code === 'PreconditionFailed') {
+    return new PreconditionFailedError(undefined, details);
+  }
+  switch (s3Code) {
+    case 'InvalidAccessKeyId': case 'InvalidAccessKey': case 'InvalidCredentials': case 'InvalidSecurity':
+    case 'InvalidToken': case 'ExpiredToken': case 'TokenRefreshRequired': case 'bad_auth_token': case 'expired_auth_token':
+      return new OperationalError('STORAGE_CREDENTIALS', details);
+    case 'AuthorizationHeaderMalformed': case 'AuthorizationQueryParametersError': case 'PermanentRedirect':
+    case 'TemporaryRedirect': case 'IncorrectEndpoint': case 'IllegalLocationConstraintException': case 'InvalidRegion':
+      return new OperationalError('STORAGE_REGION_MISMATCH', details);
+    case 'SignatureDoesNotMatch': case 'InvalidSignatureException': case 'RequestTimeTooSkewed': case 'RequestExpired':
+      return new OperationalError('STORAGE_SIGNATURE', details);
+    case 'AccessDenied': case 'AllAccessDisabled': case 'unauthorized': case 'access_denied':
+      return new OperationalError('STORAGE_ACCESS_DENIED', details);
+    case 'NoSuchBucket':
+      return new OperationalError('STORAGE_BUCKET_NOT_FOUND', details);
+    case 'NoSuchKey': case 'NoSuchVersion':
+      return new OperationalError('STORAGE_OBJECT_NOT_FOUND', details);
+    case 'OperationAborted':
+      return new OperationalError('STORAGE_CONFLICT', details);
+    case 'SlowDown': case 'Throttling': case 'TooManyRequests': case 'too_many_requests':
+      return new OperationalError('STORAGE_THROTTLED', details);
+    case 'RequestTimeout': case 'RequestTimeoutException':
+      return new OperationalError('STORAGE_TIMEOUT', details);
+    case 'MalformedXML':
+      return new OperationalError('STORAGE_INVALID_XML', details);
+  }
+  if (status >= 300 && status < 400) return new OperationalError('STORAGE_REGION_MISMATCH', details);
+  if (status === 401) return new OperationalError('STORAGE_CREDENTIALS', details);
+  if (status === 403) return new OperationalError('STORAGE_ACCESS_DENIED', details);
+  if (status === 404) return new OperationalError('STORAGE_NOT_FOUND', details);
+  if (status === 408) return new OperationalError('STORAGE_TIMEOUT', details);
+  if (status === 413 || s3Code === 'EntityTooLarge') return new OperationalError('STORAGE_OBJECT_TOO_LARGE', details);
+  if (status === 429) return new OperationalError('STORAGE_THROTTLED', details);
+  if (status >= 500) return new OperationalError('STORAGE_UPSTREAM', details);
+  return new OperationalError('STORAGE_HTTP', details);
+}
+
+function successful(result: StorageResult): boolean {
+  return result.status >= 200 && result.status < 300;
+}
+
+function validateXml(result: StorageResult, expectedRoot: string): void {
+  const text = result.text.trim().replace(/^<\?xml\s+[^?]*\?>\s*/, '');
+  const tokens = /<\/?([A-Za-z_][\w:.-]*)(?:\s+[\w:.-]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))*\s*\/?>/gy;
+  const stack: string[] = [];
+  let offset = 0;
+  let roots = 0;
+  const invalid = () => storageError(result, 'STORAGE_INVALID_XML');
+  while (offset < text.length) {
+    const next = text.indexOf('<', offset);
+    const between = text.slice(offset, next < 0 ? undefined : next);
+    if ((!stack.length && between.trim()) || (between && /&(?!amp;|lt;|gt;|apos;|quot;|#\d+;|#x[\da-fA-F]+;)/.test(between))) throw invalid();
+    if (next < 0) break;
+    tokens.lastIndex = next;
+    const token = tokens.exec(text);
+    if (!token) throw invalid();
+    const [mark, name] = token;
+    if (mark.startsWith('</')) {
+      if (stack.pop() !== name) throw invalid();
+    } else {
+      if (!stack.length && (++roots !== 1 || name !== expectedRoot)) throw invalid();
+      if (!mark.endsWith('/>')) {
+        if (stack.length >= 32) throw invalid();
+        stack.push(name);
+      }
+    }
+    offset = tokens.lastIndex;
+  }
+  if (roots !== 1 || stack.length) throw invalid();
+}
 
 export function encodeRfc3986(input: string): string {
   return encodeURIComponent(input).replace(
@@ -367,18 +466,6 @@ export function normalizeKeyPrefix(prefix?: string): string {
   return clean ? `${clean}/` : '';
 }
 
-async function drainResponseBody(res: Response): Promise<void> {
-  try {
-    if (res.body && typeof res.body.cancel === 'function') {
-      await res.body.cancel();
-    } else {
-      await res.arrayBuffer();
-    }
-  } catch {
-    // Ignore body drain errors on cleanup
-  }
-}
-
 function normalizeEtag(etagHeader: string | null): string | undefined {
   if (!etagHeader) return undefined;
   const trimmed = etagHeader.trim();
@@ -504,11 +591,13 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
   private readonly keyPrefix: string;
   private readonly requestTimeoutMs: number;
   private readonly maxResponseBytes: number;
+  private readonly requestLimit: number;
   private remainingRequests: number;
 
   constructor(config: B2S3Config) {
     this.maxResponseBytes = config.maxResponseBytes ?? 1048576;
-    this.remainingRequests = config.maxSubrequests ?? 40;
+    this.requestLimit = config.maxSubrequests ?? 40;
+    this.remainingRequests = this.requestLimit;
     this.endpoint = config.endpoint.trim().replace(/\/+$/, '');
     this.region = (config.region || parseB2RegionFromEndpoint(this.endpoint) || 'us-west-004').trim();
     this.bucketName = config.bucketName.trim();
@@ -520,9 +609,54 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
         ? config.requestTimeoutMs
         : DEFAULT_REQUEST_TIMEOUT_MS;
 
-    if (!this.endpoint || !this.bucketName || !this.keyId || !this.applicationKey) {
-      throw new Error('Incomplete Backblaze B2 S3 configuration');
+    const fields = [
+      ['B2_S3_ENDPOINT', this.endpoint], ['B2_BUCKET_NAME', this.bucketName],
+      ['B2_KEY_ID', this.keyId], ['B2_APPLICATION_KEY', this.applicationKey]
+    ] as const;
+    for (const [binding, value] of fields) {
+      if (!value) throw new OperationalError('CONFIG_MISSING', { binding, operation: 'initialize_storage' });
     }
+    let endpoint: URL;
+    try {
+      endpoint = new URL(this.endpoint);
+    } catch {
+      throw new OperationalError('CONFIG_INVALID', { binding: 'B2_S3_ENDPOINT', operation: 'initialize_storage' });
+    }
+    const endpointRegion = parseB2RegionFromEndpoint(this.endpoint);
+    const local = endpoint.hostname === 'localhost' || endpoint.hostname === '127.0.0.1';
+    if ((endpoint.protocol !== 'https:' && !(local && endpoint.protocol === 'http:')) ||
+      endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      (endpoint.hostname.endsWith('.backblazeb2.com') && (!endpointRegion || endpoint.pathname !== '/' || endpoint.port))) {
+      throw new OperationalError('CONFIG_INVALID', { binding: 'B2_S3_ENDPOINT', operation: 'initialize_storage' });
+    }
+    if (!/^[a-z0-9-]+$/.test(this.region)) {
+      throw new OperationalError('CONFIG_INVALID', { binding: 'B2_REGION', operation: 'initialize_storage' });
+    }
+    if (endpointRegion && this.region !== endpointRegion) {
+      throw new OperationalError('CONFIG_REGION_MISMATCH', { binding: 'B2_REGION', operation: 'initialize_storage' });
+    }
+    if (/[\u0000-\u001f\u007f]/.test(config.keyPrefix ?? '') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(this.keyPrefix)) {
+      throw new OperationalError('CONFIG_INVALID', { binding: 'B2_KEY_PREFIX', operation: 'initialize_storage' });
+    }
+    for (const [binding, value] of fields.slice(1)) {
+      if (/\s|[\u0000-\u001f\u007f]/.test(value) ||
+        (binding === 'B2_BUCKET_NAME' && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(value))) {
+        throw new OperationalError('CONFIG_INVALID', { binding, operation: 'initialize_storage' });
+      }
+    }
+    for (const [binding, value] of [
+      ['TELEMETRY_STORAGE_TIMEOUT_MS', config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS],
+      ['TELEMETRY_MAX_STORAGE_RESPONSE_BYTES', this.maxResponseBytes],
+      ['TELEMETRY_COMPACT_MAX_SUBREQUESTS', this.requestLimit]
+    ] as const) {
+      if (!Number.isSafeInteger(value) || value <= 0 || (binding === 'TELEMETRY_STORAGE_TIMEOUT_MS' && value > 2147483647)) {
+        throw new OperationalError('CONFIG_INVALID', { binding, operation: 'initialize_storage' });
+      }
+    }
+  }
+
+  storageBudget(): StorageBudget {
+    return { limit: this.requestLimit, used: this.requestLimit - this.remainingRequests, remaining: this.remainingRequests };
   }
 
   private fullKey(key: string): string {
@@ -537,13 +671,39 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
     return fullKey;
   }
 
-  private async fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-    if (this.remainingRequests <= 0) throw new Error('Storage request budget exhausted');
+  private async request(
+    operation: StorageOperation,
+    params: Omit<SignedRequestParams, 'endpoint' | 'region' | 'bucketName' | 'keyId' | 'applicationKey'>
+  ): Promise<StorageResult> {
+    const started = Date.now();
+    if (this.remainingRequests <= 0) {
+      throw new OperationalError('STORAGE_BUDGET_EXHAUSTED', { operation, requiredSubrequests: 1, operationDurationMs: 0 });
+    }
+    let signed: Awaited<ReturnType<typeof signS3Request>>;
+    try {
+      signed = await signS3Request({
+        ...params, endpoint: this.endpoint, region: this.region, bucketName: this.bucketName,
+        keyId: this.keyId, applicationKey: this.applicationKey
+      });
+    } catch {
+      throw new OperationalError('STORAGE_SIGNING', { operation, operationDurationMs: Date.now() - started });
+    }
+    // A concurrent signer may have consumed the last slot while Web Crypto yielded.
+    if (this.remainingRequests <= 0) {
+      throw new OperationalError('STORAGE_BUDGET_EXHAUSTED', {
+        operation, requiredSubrequests: 1, operationDurationMs: Date.now() - started
+      });
+    }
     this.remainingRequests--;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    let upstreamStatus: number | undefined;
     try {
-      const res = await fetch(url, { ...init, signal: controller.signal, redirect: 'error' });
+      const res = await fetch(signed.url, {
+        method: params.method, headers: signed.headers, body: params.bodyBytes as BodyInit | undefined,
+        signal: controller.signal, redirect: 'manual'
+      });
+      upstreamStatus = res.status;
       const reader = res.body?.getReader();
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -553,7 +713,12 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
             const { done, value } = await reader.read();
             if (done) break;
             size += value.byteLength;
-            if (size > this.maxResponseBytes) { controller.abort(); throw new Error('Storage response too large'); }
+            if (size > this.maxResponseBytes) {
+              controller.abort();
+              throw new OperationalError('STORAGE_RESPONSE_TOO_LARGE', {
+                operation, upstreamStatus, operationDurationMs: Date.now() - started
+              });
+            }
             chunks.push(value);
           }
         } finally { reader.releaseLock(); }
@@ -561,50 +726,42 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
       const bytes = new Uint8Array(size);
       let offset = 0;
       for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-      return new Response([204, 205, 304].includes(res.status) ? null : bytes, { status: res.status, headers: res.headers });
-    } finally { clearTimeout(timer); }
+      return { text: textDecoder.decode(bytes), status: res.status, headers: res.headers, operation, operationDurationMs: Date.now() - started };
+    } catch (error) {
+      if (error instanceof OperationalError) throw error;
+      const platformBudget = error instanceof Error && /^Too many subrequests\.?$/.test(error.message);
+      throw new OperationalError(platformBudget ? 'STORAGE_BUDGET_EXHAUSTED'
+        : controller.signal.aborted ? 'STORAGE_TIMEOUT' : 'STORAGE_NETWORK', {
+        operation, upstreamStatus, operationDurationMs: Date.now() - started
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  public async getJson<T>(key: string): Promise<T | null> {
-    const res = await this.getJsonWithMeta<T>(key);
+  public async getJson<T>(key: string, options?: { requireObject?: boolean }): Promise<T | null> {
+    const res = await this.getJsonWithMeta<T>(key, options);
     return res ? res.data : null;
   }
 
-  public async getJsonWithMeta<T>(key: string): Promise<{ data: T; etag?: string } | null> {
-    const signed = await signS3Request({
+  public async getJsonWithMeta<T>(key: string, options?: { requireObject?: boolean }): Promise<{ data: T; etag?: string } | null> {
+    const result = await this.request('get_object', {
       method: 'GET',
-      endpoint: this.endpoint,
-      region: this.region,
-      bucketName: this.bucketName,
-      key: this.fullKey(key),
-      keyId: this.keyId,
-      applicationKey: this.applicationKey
+      key: this.fullKey(key)
     });
-
-    const res = await this.fetchWithTimeout(signed.url, {
-      method: 'GET',
-      headers: signed.headers
-    });
-
-    if (res.status === 404) {
-      await drainResponseBody(res);
-      return null;
+    if (!successful(result)) {
+      const error = storageError(result);
+      if (error.code === 'STORAGE_OBJECT_NOT_FOUND' && !options?.requireObject) return null;
+      throw error;
     }
-
-    const text = await res.text();
-    if (!res.ok) {
-      if (text.includes('<Code>NoSuchKey</Code>')) {
-        return null;
-      }
-      throw new Error(`B2 GET ${key} failed (${res.status})`);
+    const etag = normalizeEtag(result.headers.get('etag'));
+    try {
+      const data = JSON.parse(result.text) as T;
+      if (data === null) throw new Error();
+      return { data, ...(etag ? { etag } : {}) };
+    } catch {
+      throw storageError(result, 'STORAGE_INVALID_JSON');
     }
-
-    if (!text.trim()) return null;
-    const etag = normalizeEtag(res.headers.get('etag'));
-    return {
-      data: JSON.parse(text) as T,
-      ...(etag ? { etag } : {})
-    };
   }
 
   public async putJson(
@@ -612,71 +769,39 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
     value: unknown,
     options?: { ifMatch?: string; ifNoneMatch?: "*" }
   ): Promise<{ etag?: string }> {
-    const bodyBytes = textEncoder.encode(JSON.stringify(value));
+    let bodyBytes: Uint8Array;
+    try {
+      const serialized = JSON.stringify(value);
+      if (serialized === undefined) throw new Error();
+      bodyBytes = textEncoder.encode(serialized);
+    } catch {
+      throw new OperationalError('STORAGE_SERIALIZATION', { operation: 'put_object' });
+    }
     const extraHeaders: Record<string, string> = {};
-    if (bodyBytes.byteLength > this.maxResponseBytes) throw new Error('Storage object too large');
-    if (options?.ifMatch && options?.ifNoneMatch) throw new Error('Conflicting conditions');
+    if (bodyBytes.byteLength > this.maxResponseBytes) throw new OperationalError('STORAGE_OBJECT_TOO_LARGE', { operation: 'put_object' });
+    if (options?.ifMatch && options?.ifNoneMatch) throw new OperationalError('STORAGE_INVALID_CONDITION', { operation: 'put_object' });
     if (options?.ifNoneMatch) extraHeaders['if-none-match'] = options.ifNoneMatch;
     if (options?.ifMatch) {
       extraHeaders['if-match'] = options.ifMatch;
     }
 
-    const signed = await signS3Request({
+    const result = await this.request('put_object', {
       method: 'PUT',
-      endpoint: this.endpoint,
-      region: this.region,
-      bucketName: this.bucketName,
       key: this.fullKey(key),
       bodyBytes,
       contentType: 'application/json; charset=utf-8',
-      ...(Object.keys(extraHeaders).length > 0 ? { extraHeaders } : {}),
-      keyId: this.keyId,
-      applicationKey: this.applicationKey
+      ...(Object.keys(extraHeaders).length > 0 ? { extraHeaders } : {})
     });
-
-    const res = await this.fetchWithTimeout(signed.url, {
-      method: 'PUT',
-      headers: signed.headers,
-      body: bodyBytes
-    });
-
-    if (res.status === 412) {
-      await drainResponseBody(res);
-      throw new PreconditionFailedError(key);
-    }
-
-    if (!res.ok) {
-      await drainResponseBody(res);
-      throw new Error(`B2 PUT ${key} failed (${res.status})`);
-    }
-    const etag = normalizeEtag(res.headers.get('etag'));
-    await drainResponseBody(res);
+    if (!successful(result)) throw storageError(result);
+    const etag = normalizeEtag(result.headers.get('etag'));
     return etag ? { etag } : {};
   }
 
   public async deleteObject(key: string): Promise<void> {
-    const signed = await signS3Request({
-      method: 'DELETE',
-      endpoint: this.endpoint,
-      region: this.region,
-      bucketName: this.bucketName,
-      key: this.fullKey(key),
-      keyId: this.keyId,
-      applicationKey: this.applicationKey
-    });
-
-    const res = await this.fetchWithTimeout(signed.url, {
-      method: 'DELETE',
-      headers: signed.headers
-    });
-
-    if (res.status === 404 || res.status === 204 || res.ok) {
-      await drainResponseBody(res);
-      return;
-    }
-
-    await drainResponseBody(res);
-    throw new Error(`B2 DELETE ${key} failed (${res.status})`);
+    const result = await this.request('delete_object', { method: 'DELETE', key: this.fullKey(key) });
+    if (successful(result)) return;
+    const error = storageError(result);
+    if (error.code !== 'STORAGE_OBJECT_NOT_FOUND') throw error;
   }
 
   public async deleteObjects(keys: string[]): Promise<number> {
@@ -716,31 +841,23 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
         .join('')}</Delete>`;
       const bodyBytes = textEncoder.encode(xmlBody);
 
-      const signed = await signS3Request({
+      if (bodyBytes.byteLength > this.maxResponseBytes) {
+        throw new OperationalError('STORAGE_OBJECT_TOO_LARGE', { operation: 'delete_objects' });
+      }
+      const result = await this.request('delete_objects', {
         method: 'POST',
-        endpoint: this.endpoint,
-        region: this.region,
-        bucketName: this.bucketName,
         queryParams: [['delete', '']],
         bodyBytes,
         contentType: 'application/xml',
-        includeContentMd5: true,
-        keyId: this.keyId,
-        applicationKey: this.applicationKey
+        includeContentMd5: true
       });
-
-      const res = await this.fetchWithTimeout(signed.url, {
-        method: 'POST',
-        headers: signed.headers,
-        body: bodyBytes
-      });
-
-      const responseText = await res.text();
-      if (!res.ok) {
-        throw new Error(`B2 DeleteObjects failed (${res.status})`);
-      }
-      if (responseText.includes('<Error>')) {
-        throw new Error(`B2 DeleteObjects partial error`);
+      if (!successful(result)) throw storageError(result);
+      if (result.status !== 204) {
+        validateXml(result, 'DeleteResult');
+        if (/<Error\b[^>]*>/.test(result.text)) {
+          const error = storageError(result);
+          throw error.code === 'STORAGE_HTTP' ? storageError(result, 'STORAGE_PARTIAL_DELETE') : error;
+        }
       }
       deletedTotal += batch.length;
     }
@@ -768,27 +885,17 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
       queryParams.push(['max-keys', String(Math.min(1000, Math.floor(options.maxKeys)))]);
     }
 
-    const signed = await signS3Request({
-      method: 'GET',
-      endpoint: this.endpoint,
-      region: this.region,
-      bucketName: this.bucketName,
-      queryParams,
-      keyId: this.keyId,
-      applicationKey: this.applicationKey
-    });
-
-    const res = await this.fetchWithTimeout(signed.url, {
-      method: 'GET',
-      headers: signed.headers
-    });
-
-    const xmlText = await res.text();
-    if (!res.ok) {
-      throw new Error(`B2 ListObjectsV2 failed (${res.status})`);
+    const result = await this.request('list_objects_v2', { method: 'GET', queryParams });
+    if (!successful(result)) throw storageError(result);
+    validateXml(result, 'ListBucketResult');
+    const parsed = parseListObjectsV2Xml(result.text);
+    const truncated = extractTagValue(result.text, 'IsTruncated');
+    if ((truncated !== 'true' && truncated !== 'false') ||
+      (parsed.isTruncated && (!parsed.nextContinuationToken || parsed.nextContinuationToken === options.continuationToken)) ||
+      parsed.objects.length !== (result.text.match(/<Contents>/g)?.length ?? 0) ||
+      parsed.commonPrefixes.length !== (result.text.match(/<CommonPrefixes>/g)?.length ?? 0)) {
+      throw storageError(result, 'STORAGE_INVALID_XML');
     }
-
-    const parsed = parseListObjectsV2Xml(xmlText);
     return {
       objects: parsed.objects.map((o) => ({ ...o, key: this.stripPrefix(o.key) })),
       commonPrefixes: parsed.commonPrefixes.map((p) => this.stripPrefix(p)),
@@ -817,27 +924,18 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
       queryParams.push(['max-keys', String(Math.min(1000, Math.floor(options.maxKeys)))]);
     }
 
-    const signed = await signS3Request({
-      method: 'GET',
-      endpoint: this.endpoint,
-      region: this.region,
-      bucketName: this.bucketName,
-      queryParams,
-      keyId: this.keyId,
-      applicationKey: this.applicationKey
-    });
-
-    const res = await this.fetchWithTimeout(signed.url, {
-      method: 'GET',
-      headers: signed.headers
-    });
-
-    const xmlText = await res.text();
-    if (!res.ok) {
-      throw new Error(`B2 ListObjectVersions failed (${res.status})`);
+    const result = await this.request('list_object_versions', { method: 'GET', queryParams });
+    if (!successful(result)) throw storageError(result);
+    validateXml(result, 'ListVersionsResult');
+    const parsed = parseListObjectVersionsXml(result.text);
+    const truncated = extractTagValue(result.text, 'IsTruncated');
+    if ((truncated !== 'true' && truncated !== 'false') ||
+      (parsed.isTruncated && (!parsed.nextKeyMarker ||
+        (parsed.nextKeyMarker === (options.keyMarker && this.fullKey(options.keyMarker)) &&
+          parsed.nextVersionIdMarker === options.versionIdMarker))) ||
+      parsed.versions.length !== (result.text.match(/<(?:Version|DeleteMarker)>/g)?.length ?? 0)) {
+      throw storageError(result, 'STORAGE_INVALID_XML');
     }
-
-    const parsed = parseListObjectVersionsXml(xmlText);
     return {
       versions: parsed.versions.map((v) => ({ ...v, key: this.stripPrefix(v.key) })),
       isTruncated: parsed.isTruncated,
