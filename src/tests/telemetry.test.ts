@@ -23,25 +23,20 @@ function loadTelemetryWorkerModules() {
     }).outputText;
   };
 
-  const b2Mod: { exports: any } = { exports: {} };
-  const b2Script = new vm.Script(
-    `(function(exports, require, module, __filename, __dirname) { ${compileFile('b2-s3.ts')}\n})`
-  );
-  b2Script.runInThisContext()(b2Mod.exports, require, b2Mod, join(srcDir, 'b2-s3.ts'), srcDir);
-
-  const workerMod: { exports: any } = { exports: {} };
-  const customRequire = (id: string) => {
-    if (id === './b2-s3' || id === './b2-s3.ts') {
-      return b2Mod.exports;
-    }
-    return require(id);
+  const modules = new Map<string, { exports: any }>();
+  const load = (fileName: string): any => {
+    const cached = modules.get(fileName);
+    if (cached) return cached.exports;
+    const module = { exports: {} };
+    modules.set(fileName, module);
+    const script = new vm.Script(
+      `(function(exports, require, module, __filename, __dirname) { ${compileFile(fileName)}\n})`
+    );
+    const localRequire = (id: string) => id.startsWith('./') ? load(id.slice(2) + '.ts') : require(id);
+    script.runInThisContext()(module.exports, localRequire, module, join(srcDir, fileName), srcDir);
+    return module.exports;
   };
-  const workerScript = new vm.Script(
-    `(function(exports, require, module, __filename, __dirname) { ${compileFile('worker.ts')}\n})`
-  );
-  workerScript.runInThisContext()(workerMod.exports, customRequire, workerMod, join(srcDir, 'worker.ts'), srcDir);
-
-  return { workerMod: workerMod.exports, b2Mod: b2Mod.exports };
+  return { workerMod: load('worker.ts'), b2Mod: load('b2-s3.ts') };
 }
 
 interface StoredVersion {
@@ -689,6 +684,217 @@ test('Telemetry: Backblaze B2 S3 client signs SigV4 requests, rejects unsupporte
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Telemetry: B2 failures have typed operations, bounded retryability and safe upstream metadata', async (t) => {
+  const { b2Mod } = loadTelemetryWorkerModules();
+  const config = {
+    endpoint: 'https://s3.us-west-004.backblazeb2.com', region: 'us-west-004',
+    bucketName: 'private-bucket', keyId: 'private-key-id', applicationKey: 'private-key',
+    keyPrefix: 'private-prefix', requestTimeoutMs: 250, maxResponseBytes: 512, maxSubrequests: 2
+  };
+  const privateValue = 'private-prefix/private-installation?private-signed-url';
+  let upstream: (init?: RequestInit) => Promise<Response> = async () => new Response('', { status: 500 });
+  t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
+    assert.equal(init?.redirect, 'manual');
+    return upstream(init);
+  });
+  for (const [status, s3Code, code, retryable] of [
+    [403, 'InvalidAccessKeyId', 'STORAGE_CREDENTIALS', false],
+    [403, 'AccessDenied', 'STORAGE_ACCESS_DENIED', false],
+    [403, 'SignatureDoesNotMatch', 'STORAGE_SIGNATURE', false],
+    [400, 'AuthorizationHeaderMalformed', 'STORAGE_REGION_MISMATCH', false],
+    [301, 'PermanentRedirect', 'STORAGE_REGION_MISMATCH', false],
+    [404, 'NoSuchBucket', 'STORAGE_BUCKET_NOT_FOUND', false],
+    [404, 'NotFound', 'STORAGE_NOT_FOUND', false],
+    [429, 'SlowDown', 'STORAGE_THROTTLED', true],
+    [400, 'MalformedXML', 'STORAGE_INVALID_XML', false],
+    [503, 'ServiceUnavailable', 'STORAGE_UPSTREAM', true]
+  ] as const) {
+    upstream = async () => new Response(`<Error><Code>${s3Code}</Code><Message>${privateValue}</Message></Error>`, { status });
+    const store = new b2Mod.B2S3ObjectStore(config);
+    await assert.rejects(store.getJson(privateValue), (error: any) => {
+      assert.equal(error.code, code);
+      assert.equal(error.details.operation, 'get_object');
+      assert.equal(error.details.upstreamStatus, status);
+      assert.equal(error.details.s3Code, s3Code);
+      assert(error.details.operationDurationMs >= 0);
+      assert(!error.message.includes(privateValue));
+      assert.deepEqual(store.storageBudget(), { limit: 2, used: 1, remaining: 1 });
+      assert.equal(error.retryable, retryable);
+      return true;
+    });
+  }
+  const store = new b2Mod.B2S3ObjectStore({ ...config, maxSubrequests: 20 });
+  upstream = async () => new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 });
+  assert.equal(await store.getJson(privateValue), null);
+  await store.deleteObject(privateValue);
+  upstream = async () => new Response('{invalid json');
+  await assert.rejects(store.getJson(privateValue), { code: 'STORAGE_INVALID_JSON' });
+  for (const xml of ['<html></html>', '<ListBucketResult><Contents></ListBucketResult>',
+    '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>']) {
+    upstream = async () => new Response(xml);
+    await assert.rejects(store.listObjectsPage({ prefix: privateValue }), { code: 'STORAGE_INVALID_XML' });
+  }
+  upstream = async () => new Response('<html/>');
+  await assert.rejects(store.listObjectVersionsPage({ prefix: privateValue }), { code: 'STORAGE_INVALID_XML' });
+  upstream = async () => new Response('<Error><Code>ConditionalRequestConflict</Code></Error>', { status: 409 });
+  await assert.rejects(store.putJson(privateValue, {}, { ifMatch: '"etag"' }), (error: any) =>
+    error instanceof b2Mod.PreconditionFailedError && error.details.upstreamStatus === 409);
+  upstream = async () => new Response('<DeleteResult><Error><Code>AccessDenied</Code></Error></DeleteResult>');
+  await assert.rejects(store.deleteObjects(['first', 'second']), { code: 'STORAGE_ACCESS_DENIED' });
+  upstream = async () => new Response('x'.repeat(513));
+  await assert.rejects(store.getJson(privateValue), { code: 'STORAGE_RESPONSE_TOO_LARGE' });
+  await assert.rejects(store.putJson(privateValue, { oversized: 'x'.repeat(513) }), { code: 'STORAGE_OBJECT_TOO_LARGE' });
+  upstream = async () => { throw new TypeError(privateValue); };
+  await assert.rejects(store.getJson(privateValue), { code: 'STORAGE_NETWORK' });
+  upstream = async (init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error(privateValue)), { once: true });
+  });
+  await assert.rejects(new b2Mod.B2S3ObjectStore({ ...config, requestTimeoutMs: 5 }).getJson(privateValue),
+    { code: 'STORAGE_TIMEOUT' });
+  let sent = 0;
+  upstream = async () => { sent++; return new Response('{}'); };
+  const limited = new b2Mod.B2S3ObjectStore({ ...config, maxSubrequests: 1 });
+  const concurrent = await Promise.allSettled(Array.from({ length: 4 }, () => limited.getJson(privateValue)));
+  assert.equal(sent, 1);
+  assert.equal(concurrent.filter((result) => result.status === 'rejected' && result.reason.code === 'STORAGE_BUDGET_EXHAUSTED').length, 3);
+});
+
+test('Telemetry: stats stages, cron and readiness produce correlated and allowlisted diagnostics', async (t) => {
+  const { workerMod } = loadTelemetryWorkerModules();
+  const worker = workerMod.default;
+  const secrets = {
+    path: '24c95150-b39a-47ad-9f0a-cca430f83530',
+    token: 'admin-sensitive-bearer-token-2468013579',
+    ip: '203.0.113.98',
+    payload: 'private-payload-and-signed-url',
+    key: 'private-b2-application-key',
+    header: 'private-authorization-header',
+    bucket: 'private-bucket-name',
+    prefix: 'private-object-prefix'
+  };
+  const env = {
+    B2_S3_ENDPOINT: 'https://s3.us-west-004.backblazeb2.com', B2_REGION: 'us-west-004',
+    B2_BUCKET_NAME: secrets.bucket, B2_KEY_ID: 'private-key-id', B2_APPLICATION_KEY: secrets.key,
+    B2_KEY_PREFIX: secrets.prefix, TELEMETRY_ADMIN_TOKEN: secrets.token, TELEMETRY_RATE_LIMIT_SECRET: 's'.repeat(40)
+  };
+  const lines: any[] = [];
+  for (const level of ['error', 'warn', 'info', 'debug'] as const) {
+    t.mock.method(console, level, (line: string) => {
+      for (const secret of Object.values(secrets)) assert(!line.includes(secret));
+      lines.push(JSON.parse(line));
+    });
+  }
+  const request = (path = '/v1/stats', auth = true, method = 'GET') => new Request(
+    `https://telemetry.tracernest.online${path}?private=${secrets.payload}`, {
+      method, headers: { ...(auth ? { Authorization: `Bearer ${secrets.token}` } : {}), 'CF-Connecting-IP': secrets.ip }
+    }
+  );
+  const failure = async (binding: object, stage: string, code: string, operation?: string) => {
+    const start = lines.length;
+    const response = await worker.fetch(request(), { ...env, ...binding });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'Service temporarily unavailable' });
+    assert.match(response.headers.get('x-request-id')!, /^[\da-f-]{36}$/);
+    const errors = lines.slice(start).filter(line => line.level === 'error');
+    assert.equal(errors.length, 1);
+    const [log] = errors;
+    assert.equal(log.requestId, response.headers.get('x-request-id'));
+    assert.equal(log.stage, stage);
+    assert.equal(log.code, code);
+    assert.equal(log.httpStatus, 503);
+    if (operation) assert.equal(log.operation, operation);
+    assert(typeof log.message === 'string' && log.durationMs >= 0 && log.stageDurationMs >= 0 && log.operationDurationMs >= 0);
+    return log;
+  };
+  const emptyList = () => new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>');
+  const list = (keys: string[]) => new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${keys
+    .map(key => `<Contents><Key>${secrets.prefix}/${key}</Key><Size>1</Size></Contents>`).join('')}</ListBucketResult>`);
+  const missing = () => new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 });
+  const denied = () => new Response(`<Error><Code>AccessDenied</Code><Message>${Object.values(secrets).join(' ')}</Message></Error>`,
+    { status: 403, headers: { 'x-private-auth': secrets.header } });
+  let respond = (_url: URL, _init?: RequestInit): Response => emptyList();
+  let writes = 0;
+  let gets = 0;
+  t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    if (init?.method === 'PUT' || init?.method === 'DELETE') writes++;
+    if (init?.method === 'GET' && !url.searchParams.has('list-type')) gets++;
+    return respond(url, init);
+  });
+  const absent = await failure({ B2_APPLICATION_KEY: undefined }, 'storage_initialization', 'CONFIG_MISSING', 'initialize_storage');
+  assert.equal(absent.binding, 'B2_APPLICATION_KEY');
+  assert.equal(absent.storageSubrequestsUsed, 0);
+  await failure({ B2_S3_ENDPOINT: 'https://name:private-b2-application-key@example.org' }, 'storage_initialization', 'CONFIG_INVALID');
+  await failure({ B2_REGION: 'us-east-005' }, 'storage_initialization', 'CONFIG_REGION_MISMATCH');
+  await failure({ TELEMETRY_COMPACT_MAX_SUBREQUESTS: '60' }, 'storage_initialization', 'CONFIG_INVALID');
+  respond = denied;
+  const badList = await failure({}, 'dirty_date_listing', 'STORAGE_ACCESS_DENIED', 'list_objects_v2');
+  assert.equal(badList.s3Code, 'AccessDenied');
+  assert.equal(badList.upstreamStatus, 403);
+  assert.equal(badList.storageSubrequestsUsed, 1);
+  assert.equal(badList.storageSubrequestsRemaining, 31);
+  assert.equal(badList.retryable, false);
+  respond = (url) => url.searchParams.has('list-type') ? emptyList() : new Response('{ invalid cache');
+  await failure({}, 'cache_retrieval', 'STORAGE_INVALID_JSON', 'get_object');
+  respond = (url) => url.searchParams.has('list-type') ? list(['dirty/2026-12-01.flag']) : denied();
+  const compact = await failure({}, 'compaction', 'STORAGE_ACCESS_DENIED', 'get_object');
+  assert.equal(compact.step, 'lock_read');
+  assert.equal(compact.compactionSubrequestsUsed, 1);
+  const rollupKey = 'rollups/months/2026-12/0.json';
+  const month = (url: URL) => url.searchParams.get('prefix')?.endsWith('rollups/months/');
+  respond = (url) => url.searchParams.has('list-type') ? (month(url) ? denied() : emptyList()) : missing();
+  assert.equal((await failure({}, 'monthly_rollup_retrieval', 'STORAGE_ACCESS_DENIED')).step, 'monthly_list');
+  respond = (url) => url.searchParams.has('list-type') ? (month(url) ? list([rollupKey]) : emptyList()) : missing();
+  assert.equal((await failure({}, 'monthly_rollup_retrieval', 'STORAGE_OBJECT_NOT_FOUND')).step, 'monthly_read');
+  respond = (url) => url.searchParams.has('list-type') ? (month(url) ? list([rollupKey]) : emptyList())
+    : url.pathname.endsWith(rollupKey) ? new Response('{"installations":{"unsafe":null}}') : missing();
+  await failure({}, 'statistics_calculation', 'STATS_AGGREGATION_FAILED', 'calculate_statistics');
+  respond = (url, init) => init?.method === 'PUT' ? denied() : url.searchParams.has('list-type') ? emptyList() : missing();
+  await failure({}, 'cache_persistence', 'STORAGE_ACCESS_DENIED', 'put_object');
+  respond = (url) => url.searchParams.has('list-type')
+    ? (month(url) ? list(Array.from({ length: 29 }, (_, i) => `rollups/months/${i}.json`)) : emptyList()) : missing();
+  const beforeGets = gets;
+  const budget = await failure({}, 'monthly_rollup_retrieval', 'STORAGE_BUDGET_EXHAUSTED', 'check_budget');
+  assert.equal(budget.monthlyRollups, 29);
+  assert.equal(budget.storageSubrequestsUsed, 3);
+  assert.equal(budget.storageSubrequestsRemaining, 29);
+  assert.equal(budget.requiredSubrequests, 30);
+  assert.equal(gets - beforeGets, 1, 'Only the cache should be read before the failed preflight');
+
+  respond = () => emptyList();
+  const beforeReadyWrites = writes;
+  const unauthorized = await worker.fetch(request('/v1/admin/ready', false), env);
+  assert.equal(unauthorized.status, 401);
+  const ready = await worker.fetch(request('/v1/admin/ready'), { ...env, TELEMETRY_LOG_LEVEL: 'info' });
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), { status: 'ready' });
+  assert.notEqual(ready.headers.get('x-request-id'), unauthorized.headers.get('x-request-id'));
+  assert.equal(lines.at(-1).invocation, 'readiness');
+  assert.equal(lines.at(-1).storageSubrequestsUsed, 1);
+  for (let i = 0; i < 4; i++) assert.equal((await worker.fetch(request('/v1/admin/ready'), env)).status, 200);
+  assert.equal((await worker.fetch(request('/v1/admin/ready'), env)).status, 429);
+  assert.equal(writes, beforeReadyWrites);
+
+  const route = await worker.fetch(request(`/v1/installations/${secrets.path}`, true, 'DELETE'),
+    { ...env, B2_KEY_ID: undefined, TELEMETRY_LOG_LEVEL: 'debug' });
+  assert.equal(route.status, 503);
+  assert(lines.some(line => line.level === 'debug' && line.requestId === route.headers.get('x-request-id')));
+  assert.equal(lines.at(-1).invocation, 'installation_delete');
+  const count = lines.length;
+  await worker.fetch(request('/health'), { ...env, TELEMETRY_LOG_LEVEL: 'error' });
+  assert.equal(lines.length, count);
+  await worker.scheduled({ cron: '*/5 * * * *' }, { ...env, B2_KEY_ID: undefined });
+  assert.equal(lines.at(-1).invocation, 'scheduled_compaction');
+  assert.equal(lines.at(-1).stage, 'storage_initialization');
+  respond = denied;
+  let scheduledPromise: Promise<unknown> | undefined;
+  await worker.scheduled({ cron: '0 3 * * *' }, env, { waitUntil(p: Promise<unknown>) { scheduledPromise = p; } });
+  await scheduledPromise;
+  assert.equal(lines.at(-1).invocation, 'scheduled_retention');
+  assert.equal(lines.at(-1).stage, 'compaction');
+  assert.equal(lines.at(-1).errorType, undefined);
 });
 
 test('Telemetry: Cloudflare Worker + Backblaze B2 object collector handles deduplication, sharded incremental rollups, production stats, rate limiting, retention & authorized deletion', async () => {
