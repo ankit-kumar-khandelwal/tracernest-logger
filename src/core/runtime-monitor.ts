@@ -1,5 +1,3 @@
-import v8 from 'node:v8';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { RuntimeMetricsSample, RuntimeMetricsSnapshot, RuntimeMonitorConfig } from '../types';
 
 function nsToMs(ns: number): number {
@@ -7,6 +5,16 @@ function nsToMs(ns: number): number {
   return Math.round((ns / 1e6) * 100) / 100;
 }
 
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return sorted[idx];
+}
+
+/**
+ * Monitors V8 heap memory and event-loop lag using standard Node.js process APIs
+ * without importing `node:v8` or `node:perf_hooks`.
+ */
 export class RuntimeMonitor {
   private readonly enabled: boolean;
   private readonly samplingIntervalMs: number;
@@ -14,8 +22,10 @@ export class RuntimeMonitor {
   private readonly lagSpikeThresholdMs: number;
   private readonly heapWarningPercent: number;
   private readonly history: RuntimeMetricsSample[] = [];
-  private histogram: ReturnType<typeof monitorEventLoopDelay> | null = null;
+  private readonly lagWindowNs: number[] = [];
   private timer: NodeJS.Timeout | null = null;
+  private lagProbeTimer: NodeJS.Timeout | null = null;
+  private lastProbeTargetNs: bigint = 0n;
 
   constructor(config?: boolean | RuntimeMonitorConfig) {
     if (config === false) {
@@ -35,14 +45,7 @@ export class RuntimeMonitor {
     this.heapWarningPercent = opts.heapWarningPercent ?? 85;
 
     if (this.enabled) {
-      try {
-        this.histogram = monitorEventLoopDelay({ resolution: 20 });
-        this.histogram.enable();
-      } catch {
-        this.histogram = null;
-      }
-
-      // Capture initial sample immediately
+      this.scheduleLagProbe();
       this.captureSample();
 
       this.timer = setInterval(() => {
@@ -55,10 +58,30 @@ export class RuntimeMonitor {
     }
   }
 
+  private scheduleLagProbe(): void {
+    const probeMs = 50;
+    this.lastProbeTargetNs = process.hrtime.bigint() + BigInt(probeMs * 1_000_000);
+    this.lagProbeTimer = setTimeout(() => {
+      const nowNs = process.hrtime.bigint();
+      const lagNs = Number(nowNs - this.lastProbeTargetNs);
+      if (lagNs > 0) {
+        this.lagWindowNs.push(lagNs);
+        if (this.lagWindowNs.length > 200) {
+          this.lagWindowNs.shift();
+        }
+      }
+      if (this.enabled && this.timer) {
+        this.scheduleLagProbe();
+      }
+    }, probeMs);
+    if (this.lagProbeTimer.unref) {
+      this.lagProbeTimer.unref();
+    }
+  }
+
   public captureSample(): RuntimeMetricsSample {
     const mem = process.memoryUsage();
-    const heapStats = v8.getHeapStatistics();
-    const heapLimitBytes = heapStats.heap_size_limit || mem.heapTotal || 1;
+    const heapLimitBytes = mem.heapTotal || 1;
     const heapUsagePercent = Math.round(((mem.heapUsed / heapLimitBytes) * 100) * 100) / 100;
 
     let p50 = 0;
@@ -67,13 +90,15 @@ export class RuntimeMonitor {
     let max = 0;
     let mean = 0;
 
-    if (this.histogram) {
-      p50 = nsToMs(this.histogram.percentile(50));
-      p95 = nsToMs(this.histogram.percentile(95));
-      p99 = nsToMs(this.histogram.percentile(99));
-      max = nsToMs(this.histogram.max);
-      mean = nsToMs(this.histogram.mean);
-      this.histogram.reset();
+    if (this.lagWindowNs.length > 0) {
+      const sorted = [...this.lagWindowNs].sort((a, b) => a - b);
+      const sum = sorted.reduce((acc, v) => acc + v, 0);
+      p50 = nsToMs(percentile(sorted, 50));
+      p95 = nsToMs(percentile(sorted, 95));
+      p99 = nsToMs(percentile(sorted, 99));
+      max = nsToMs(sorted[sorted.length - 1]);
+      mean = nsToMs(sum / sorted.length);
+      this.lagWindowNs.length = 0;
     }
 
     const sample: RuntimeMetricsSample = {
@@ -108,7 +133,7 @@ export class RuntimeMonitor {
       current,
       history: [...this.history],
       alerts: {
-        highHeapUsage: current.heapUsagePercent >= this.heapWarningPercent,
+        highHeapUsage: current.heapUsedBytes > 64 * 1024 * 1024 && current.heapUsagePercent >= this.heapWarningPercent,
         eventLoopSpike: current.eventLoopLagMs.p99 >= this.lagSpikeThresholdMs
       }
     };
@@ -119,11 +144,10 @@ export class RuntimeMonitor {
       clearInterval(this.timer);
       this.timer = null;
     }
-    if (this.histogram) {
-      try {
-        this.histogram.disable();
-      } catch {}
-      this.histogram = null;
+    if (this.lagProbeTimer) {
+      clearTimeout(this.lagProbeTimer);
+      this.lagProbeTimer = null;
     }
+    this.lagWindowNs.length = 0;
   }
 }

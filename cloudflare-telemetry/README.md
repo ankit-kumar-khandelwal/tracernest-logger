@@ -57,9 +57,6 @@ npx wrangler secret put B2_APPLICATION_KEY
 
 npx wrangler secret put TELEMETRY_ADMIN_TOKEN
 # Enter a high-entropy 32+ character secret token
-
-npx wrangler secret put TELEMETRY_RATE_LIMIT_SECRET
-# Enter a separate high-entropy secret of at least 32 characters
 ```
 
 ### 4. Manual Deployment
@@ -80,60 +77,8 @@ Ensure `telemetry.tracernest.online` Custom Domain is attached **only** to `trac
 | `POST /v1/events` (alias `/v1/telemetry`) | Rate-limited + `X-TracerNest-Install-Secret` + Nonce/Timestamp | Registers initial activation or records secret-verified daily heartbeat |
 | `DELETE /v1/installations/:id` (alias `POST /v1/installations/delete`) | Rate-limited owner `X-TracerNest-Install-Secret` + Nonce/Timestamp **OR** `Bearer TELEMETRY_ADMIN_TOKEN` | Permanently deletes installation record, pending/legacy markers, all B2 object versions, and rollup references |
 | `GET /v1/stats` | `Bearer TELEMETRY_ADMIN_TOKEN` | Returns DAU, WAU, MAU, `totalRetained`, `production` breakdown, adoption & D1/D7/D30 retention |
-| `GET /v1/admin/ready` | `Bearer TELEMETRY_ADMIN_TOKEN`, rate limited | Runs one read-only B2 ListObjectsV2 request within the configured prefix |
 | `POST /v1/admin/compact` | `Bearer TELEMETRY_ADMIN_TOKEN` | Runs one bounded compaction pass from `pending/` & checkpoints into sharded rollups |
 | `POST /v1/admin/prune` | `Bearer TELEMETRY_ADMIN_TOKEN` | Executes bounded UTC retention pruning and B2 version cleanup |
-
----
-
-## Operational diagnostics
-
-`/health` reports that the Worker is running. It performs no storage requests. The admin readiness endpoint checks connectivity, signing, bucket access, and listing scope. It performs no writes and does not test object reads, conditional writes, deletion, or aggregation.
-
-Set `TELEMETRY_LOG_LEVEL` in Wrangler to `error`, `warn` (default), `info`, or `debug`. Errors include the operation, lifecycle stage, safe message and code, retryability, upstream status and an allowlisted S3 code when present, elapsed time, and the invocation's actual storage subrequests used, remaining and limit. The public HTTP body stays generic. Every Worker response includes its generated `X-Request-ID`. Match it to `requestId` in the structured log. Scheduled invocations have their own IDs and distinguish compaction from retention.
-
-`warn` includes fallbacks that recover an operation, such as a failed edge rate limiter or nonce cache. `info` adds one completion record per invocation. `debug` adds stage transitions. Use the default for ordinary operation on the Free plan. Logs emitted by this Worker omit request paths, storage keys, headers, credential values, client IPs, object contents and upstream messages. Cloudflare's tail event envelope can independently include request URLs. Keep unfiltered tail output private, especially for the legacy installation deletion URL.
-
-| Codes | What to check |
-| --- | --- |
-| `CONFIG_MISSING`, `CONFIG_INVALID`, `CONFIG_REGION_MISMATCH` | The log names the relevant binding when available. Match the Backblaze S3 endpoint and region to the private bucket card. Use the B2 application key ID and key, and verify the bucket and key prefix scope. |
-| `STORAGE_CREDENTIALS`, `STORAGE_SIGNATURE`, `STORAGE_REGION_MISMATCH` | Check the allowlisted provider error code, the key pair and the endpoint/region. Signature rejection can also indicate an incorrect signing time. Redirects are recorded and never followed. |
-| `STORAGE_ACCESS_DENIED`, `STORAGE_BUCKET_NOT_FOUND`, `STORAGE_OBJECT_NOT_FOUND`, `STORAGE_NOT_FOUND` | Check bucket name, key scope and the capability for the logged operation. A normal cache miss stays a miss. A rollup that disappears after listing fails the scan instead of lowering counts. An ambiguous 404 is distinct from an explicit missing bucket or key. |
-| `STORAGE_NETWORK`, `STORAGE_TIMEOUT`, `STORAGE_THROTTLED`, `STORAGE_UPSTREAM`, `STORAGE_HTTP` | Check the upstream status, retryability and operation. The timeout covers the request and response stream. |
-| `STORAGE_INVALID_JSON`, `STORAGE_INVALID_XML`, `STORAGE_RESPONSE_TOO_LARGE`, `STORAGE_OBJECT_TOO_LARGE`, `STORAGE_SERIALIZATION` | Check response shape, storage limits and any recent data or schema changes. Raw bodies are omitted from logs. |
-| `STORAGE_CONFLICT`, `STORAGE_MISSING_ETAG`, `STORAGE_INVALID_CONDITION`, `STORAGE_PARTIAL_DELETE`, `STORAGE_SIGNING` | Inspect conditional-write, batch-delete, or signing failures. Existing ETag retries and lease ownership rules still apply. |
-| `STORAGE_BUDGET_EXHAUSTED` | Compare `storageSubrequestsUsed`, `storageSubrequestsRemaining`, `requiredSubrequests`, `monthlyRollups` and `compactionSubrequestsUsed`. Do not raise the limit as a first response. |
-| `DIRTY_LIST_FAILED`, `CACHE_READ_FAILED`, `CACHE_WRITE_FAILED`, `ROLLUP_READ_FAILED`, `STATS_AGGREGATION_FAILED`, `COMPACTION_FAILED`, `RETENTION_FAILED`, `SCHEDULED_FAILED`, `READINESS_LIST_FAILED`, `WORKER_OPERATION_FAILED` | The stage or step identifies where the operation failed. If an error already has a specific B2 classification, the log preserves that code. |
-| `EDGE_RATE_LIMIT_FAILED`, `EDGE_NONCE_CACHE_FAILED`, `QUOTA_CHECK_FAILED`, `REQUEST_BODY_READ_FAILED` | Check platform bindings or stream behavior. Existing fallback guards and HTTP responses remain in effect. |
-
-The default Worker budget is 32 B2 requests per invocation. A clean stats cache miss uses one dirty-date list, one cache read, at least one monthly listing, one read per rollup shard, and one cache write. With one listing page that leaves space for at most 28 rollup reads. Inline compaction uses the same budget. Its leases, deletion tombstones, checkpoints, and conditional retries can consume more of the remaining allowance. The Worker now checks whether the complete rollup scan and cache write fit before reading the shards. It does not publish a partial scan as a complete statistic. Scheduled retention also shares one budget with its initial compaction pass. A ready probe can therefore succeed while stats or retention hit the budget.
-
-### Windows CMD troubleshooting
-
-Run these from the repository root. The dry run bundles the Worker without creating a deployment.
-
-```cmd
-npx tsc --noEmit -p cloudflare-telemetry\tsconfig.json
-npm run build
-npm test
-cd cloudflare-telemetry
-npx wrangler deploy --dry-run --outdir "%TEMP%\tracernest-telemetry-dry-run"
-```
-
-When ready to deploy manually, run the following inside `cloudflare-telemetry` and leave the second command running in its own terminal.
-
-```cmd
-npx wrangler deploy
-npx wrangler tail tracernest-telemetry --format pretty
-```
-
-In another CMD window, check liveness first. Then use the masked prompt to send the existing token through curl's standard input. Run the command once per endpoint and match the returned `X-Request-ID` in the tail. No credential appears in the curl command-line arguments.
-
-```cmd
-curl.exe -sS -i https://telemetry.tracernest.online/health
-powershell -NoProfile -Command "$cred=[pscredential]::new('admin',(Read-Host 'Existing admin token' -AsSecureString)); $q=[char]34; ('header = '+$q+'Authorization: Bearer '+$cred.GetNetworkCredential().Password+$q) | curl.exe --config - -sS -i 'https://telemetry.tracernest.online/v1/admin/ready'"
-powershell -NoProfile -Command "$cred=[pscredential]::new('admin',(Read-Host 'Existing admin token' -AsSecureString)); $q=[char]34; ('header = '+$q+'Authorization: Bearer '+$cred.GetNetworkCredential().Password+$q) | curl.exe --config - -sS -i 'https://telemetry.tracernest.online/v1/stats'"
-```
 
 ---
 

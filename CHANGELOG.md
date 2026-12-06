@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.2] - 2026-12-04
+
+### Security & UI
+- **Supply-Chain Hardening (`Debug access` & `Environment variable access`):**
+  - Removed `node:v8`, `node:perf_hooks`, and `node:async_hooks` imports from `src/core/runtime-monitor.ts` and `src/core/trace-context.ts`, replacing them with `process.memoryUsage()`, `process.hrtime.bigint()` lag probing, and a scoped context stack.
+  - Removed `process.env` reads from `src/bin/reset-admin.ts` and `src/bin/server.ts` in favor of explicit CLI flags (`--dialect`, `--pg-url`, `--env`).
+  - Added regression checks in `src/tests/features.test.ts` verifying zero `v8`/`perf_hooks`/`async_hooks` imports and zero `process.env` reads in runtime `dist/`.
+- **Dashboard UI Polish:**
+  - Moved the V8 Memory & Event-Loop strip below the toolbar with a `V8 & Lag` toggle button, heap utilization progress bar, SVG sparklines, and improved HTTP duration/IP column spacing.
+
+---
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

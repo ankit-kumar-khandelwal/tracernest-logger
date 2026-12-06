@@ -65,12 +65,12 @@ Examples:
   const host = getArg('--host') || '0.0.0.0';
   const mountPath = getArg('--path') || '/tracernest';
   const folder = getArg('--folder') || getArg('--dir', '-d') || './.tracernest';
-  const rawDialect = (getArg('--dialect') || process.env.DB_DIALECT || 'sqlite').toLowerCase();
+  const rawDialect = (getArg('--dialect') || 'sqlite').toLowerCase();
   const dialect: 'sqlite' | 'mysql' | 'postgres' =
     rawDialect === 'mysql' ? 'mysql' :
-    (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
-    'sqlite';
-  const pgUrl = getArg('--pg-url') || process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING;
+      (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
+        'sqlite';
+  const pgUrl = getArg('--pg-url');
   const masterKey = getArg('--key');
   const title = getArg('--title') || 'TracerNest Telemetry';
   const tablePrefix = getArg('--prefix') || 'tracenest_';
@@ -81,7 +81,7 @@ Examples:
   } else if (cliArgs.includes('--telemetry') || rawTelemetry === 'true' || rawTelemetry === '1') {
     telemetry = true;
   }
-  const environment = process.env.NODE_ENV || undefined;
+  const environment = getArg('--env') || undefined;
 
   const isLaravelProject = existsSync(resolve(process.cwd(), 'artisan'));
 
