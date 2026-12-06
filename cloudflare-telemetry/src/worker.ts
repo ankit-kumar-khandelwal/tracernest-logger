@@ -26,6 +26,7 @@ import {
   TelemetryObjectStore,
   parseB2RegionFromEndpoint
 } from './b2-s3';
+import { BindingName, Diagnostics, Invocation, OperationalError } from './diagnostics';
 
 export interface EdgeRateLimitResult {
   success: boolean;
@@ -63,6 +64,7 @@ export interface TelemetryWorkerEnv {
   TELEMETRY_COMPACT_MAX_SUBREQUESTS?: string;
   TELEMETRY_REQUIRE_ADMIN_DELETE?: string;
   TELEMETRY_PURGE_VERSIONS?: string;
+  TELEMETRY_LOG_LEVEL?: string;
 }
 
 export interface ValidatedTelemetryEvent {
@@ -239,11 +241,6 @@ function methodNotAllowed(allowed: string[]): Response {
   return jsonResponse({ error: 'Method Not Allowed' }, 405, { Allow: allowed.join(', ') });
 }
 
-function sanitizeOperationalError(err: unknown): string {
-  const msg = err instanceof Error ? err.name : 'Error';
-  return msg.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 48) || 'Error';
-}
-
 function constantTimeEqual(a: string, b: string): boolean {
   const ab = textEncoder.encode(a);
   const bb = textEncoder.encode(b);
@@ -269,9 +266,16 @@ export async function deriveInstallationSecretHash(installationId: string, secre
   return sha256Hex(`tn-inst-v1:${installationId.toLowerCase()}:${secret}`);
 }
 
-function isAuthorizedAdmin(request: Request, env: TelemetryWorkerEnv): boolean {
+function isAuthorizedAdmin(request: Request, env: TelemetryWorkerEnv, diagnostics?: Diagnostics): boolean {
   const token = env.TELEMETRY_ADMIN_TOKEN;
-  if (!token || token.length < 16) return false;
+  if (!token || token.length < 16) {
+    if (request.headers.has('authorization')) {
+      diagnostics?.recovered(new OperationalError(token ? 'CONFIG_INVALID' : 'CONFIG_MISSING', {
+        binding: 'TELEMETRY_ADMIN_TOKEN', operation: 'verify_admin'
+      }), 'CONFIG_INVALID', 'verify_admin');
+    }
+    return false;
+  }
   const authHeader = request.headers.get('authorization') || '';
   if (!authHeader.startsWith('Bearer ')) return false;
   const provided = authHeader.slice(7).trim();
@@ -342,7 +346,11 @@ export function _resetRateLimitsForTests(): void {
 
 async function getClientBucketKey(request: Request, env: TelemetryWorkerEnv, scope: string): Promise<string> {
   const secret = env.TELEMETRY_RATE_LIMIT_SECRET;
-  if (!secret || secret.length < 32) throw new Error('Missing rate limit secret');
+  if (!secret || secret.length < 32) {
+    throw new OperationalError(secret ? 'CONFIG_INVALID' : 'CONFIG_MISSING', {
+      binding: 'TELEMETRY_RATE_LIMIT_SECRET', operation: 'rate_limit'
+    });
+  }
   const key = await crypto.subtle.importKey('raw', textEncoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const digest = await crypto.subtle.sign('HMAC', key, textEncoder.encode(request.headers.get('cf-connecting-ip') || 'anon'));
   return `${scope}:${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')}`;
@@ -352,7 +360,8 @@ async function checkEdgeRateLimit(
   limiter: EdgeRateLimiterBinding | undefined,
   key: string,
   fallbackMax: number,
-  windowMs: number
+  windowMs: number,
+  diagnostics?: Diagnostics
 ): Promise<{ allowed: boolean; retryAfterSec: number }> {
   if (limiter && typeof limiter.limit === 'function') {
     try {
@@ -360,8 +369,8 @@ async function checkEdgeRateLimit(
       if (!outcome.success) {
         return { allowed: false, retryAfterSec: Math.max(1, Math.ceil(windowMs / 1000)) };
       }
-    } catch {
-      // Fall through cleanly to local bucket guard if binding throws unexpectedly
+    } catch (error) {
+      diagnostics?.recovered(error, 'EDGE_RATE_LIMIT_FAILED', 'rate_limit');
     }
   }
   const local = checkRateLimit(key, fallbackMax, windowMs);
@@ -385,7 +394,7 @@ function checkAndRecordIsolateNonce(nonceKey: string, expiresAtMs: number, nowMs
   return true;
 }
 
-async function tryCheckEdgeCacheNonce(nonceKey: string, ttlSec: number): Promise<boolean> {
+async function tryCheckEdgeCacheNonce(nonceKey: string, ttlSec: number, diagnostics?: Diagnostics): Promise<boolean> {
   try {
     if (typeof caches === 'undefined' || !(caches as any).default) {
       return true;
@@ -403,14 +412,16 @@ async function tryCheckEdgeCacheNonce(nonceKey: string, ttlSec: number): Promise
       })
     );
     return true;
-  } catch {
+  } catch (error) {
+    diagnostics?.recovered(error, 'EDGE_NONCE_CACHE_FAILED', 'nonce_cache');
     return true;
   }
 }
 
 async function readBoundedBodyText(
   request: Request,
-  maxBytes: number
+  maxBytes: number,
+  diagnostics?: Diagnostics
 ): Promise<{ ok: true; text: string } | { ok: false; status: 400 | 413 }> {
   const contentLengthHeader = request.headers.get('content-length');
   if (contentLengthHeader !== null) {
@@ -440,14 +451,19 @@ async function readBoundedBodyText(
         if (totalBytes > maxBytes) {
           try {
             await reader.cancel();
-          } catch { }
+          } catch (error) {
+            diagnostics?.recovered(error, 'REQUEST_BODY_READ_FAILED', 'read_body');
+          }
           return { ok: false, status: 413 };
         }
         chunks.push(value);
       }
     }
-  } catch {
+  } catch (error) {
+    diagnostics?.recovered(error, 'REQUEST_BODY_READ_FAILED', 'read_body');
     return { ok: false, status: 400 };
+  } finally {
+    reader.releaseLock();
   }
 
   const merged = new Uint8Array(totalBytes);
@@ -524,6 +540,16 @@ function shouldPurgeVersions(env: TelemetryWorkerEnv): boolean {
   return (env.TELEMETRY_PURGE_VERSIONS || 'true').toLowerCase() !== 'false';
 }
 
+function storageSetting(env: TelemetryWorkerEnv, binding: BindingName, fallback: number, min: number, max: number): number {
+  const raw = env[binding];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new OperationalError('CONFIG_INVALID', { binding, operation: 'initialize_storage' });
+  }
+  return value;
+}
+
 export function resolveObjectStore(env: TelemetryWorkerEnv): TelemetryObjectStore {
   if (env.OBJECT_STORE) {
     return env.OBJECT_STORE;
@@ -541,10 +567,21 @@ export function resolveObjectStore(env: TelemetryWorkerEnv): TelemetryObjectStor
     keyId,
     applicationKey,
     keyPrefix: env.B2_KEY_PREFIX,
-    requestTimeoutMs: parseNumberSetting(env.TELEMETRY_STORAGE_TIMEOUT_MS, 8000, 100),
-    maxResponseBytes: parseNumberSetting(env.TELEMETRY_MAX_STORAGE_RESPONSE_BYTES, 1048576, 2048),
-    maxSubrequests: resolveCompactMaxSubrequests(env)
+    requestTimeoutMs: storageSetting(env, 'TELEMETRY_STORAGE_TIMEOUT_MS', 8000, 100, 2147483647),
+    maxResponseBytes: storageSetting(env, 'TELEMETRY_MAX_STORAGE_RESPONSE_BYTES', 1048576, 2048, Number.MAX_SAFE_INTEGER),
+    maxSubrequests: storageSetting(env, 'TELEMETRY_COMPACT_MAX_SUBREQUESTS', DEFAULT_COMPACT_MAX_SUBREQUESTS, 12, 44)
   });
+}
+
+function openStore(env: TelemetryWorkerEnv, diagnostics: Diagnostics): TelemetryObjectStore {
+  diagnostics.begin('storage_initialization', 'CONFIG_INVALID', 'initialize_storage');
+  if (!env.OBJECT_STORE) {
+    const limit = resolveCompactMaxSubrequests(env);
+    diagnostics.trackBudget(() => ({ limit, used: 0, remaining: limit }));
+  }
+  const store = resolveObjectStore(env);
+  diagnostics.trackBudget(() => store.storageBudget?.());
+  return store;
 }
 
 function installationKey(id: string): string {
@@ -595,17 +632,27 @@ async function mapWithConcurrency<T, R>(
 ): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let idx = 0;
+  let failed = false;
+  let firstError: unknown;
   const workerCount = Math.max(1, Math.min(concurrency, items.length));
 
   const runners = Array.from({ length: workerCount }, async () => {
-    while (true) {
+    while (!failed) {
       const current = idx++;
       if (current >= items.length) break;
-      results[current] = await fn(items[current]);
+      try {
+        results[current] = await fn(items[current]);
+      } catch (error) {
+        if (!failed) {
+          firstError = error;
+          failed = true;
+        }
+      }
     }
   });
 
   await Promise.all(runners);
+  if (failed) throw firstError;
   return results;
 }
 
@@ -621,7 +668,7 @@ async function getJsonWithOptionalMeta<T>(
 }
 
 function requireEtag(etag?: string): string {
-  if (!etag) throw new Error('Conditional update requires ETag');
+  if (!etag) throw new OperationalError('STORAGE_MISSING_ETAG', { operation: 'put_object' });
   return etag;
 }
 
@@ -844,7 +891,8 @@ function mergeSnapshot(
 async function checkDailyRegistrationQuota(
   store: TelemetryObjectStore,
   today: string,
-  cap: number
+  cap: number,
+  diagnostics?: Diagnostics
 ): Promise<boolean> {
   if (cap <= 0) return true;
   const memCount = isolateDailyCounts.get(today) || 0;
@@ -864,8 +912,8 @@ async function checkDailyRegistrationQuota(
     if (rollup && rollup.activeCount >= cap) {
       return false;
     }
-  } catch {
-    // Non-fatal soft check
+  } catch (error) {
+    diagnostics?.recovered(error, 'QUOTA_CHECK_FAILED', 'registration_quota');
   }
   return true;
 }
@@ -883,6 +931,7 @@ export async function recordTelemetryEvent(
     enforceAuth?: boolean;
     dailyCap?: number;
     registrationEnabled?: boolean;
+    diagnostics?: Diagnostics;
   }
 ): Promise<{
   statusCode: number;
@@ -913,7 +962,8 @@ export async function recordTelemetryEvent(
       const allowedCap = await checkDailyRegistrationQuota(
         store,
         evt.activityDate,
-        options?.dailyCap ?? DEFAULT_DAILY_MAX_NEW_REGISTRATIONS
+        options?.dailyCap ?? DEFAULT_DAILY_MAX_NEW_REGISTRATIONS,
+        options?.diagnostics
       );
       if (!allowedCap) {
         return { statusCode: 429, deduplicatedSameDay: false, error: 'Daily ingestion quota exceeded' };
@@ -1270,7 +1320,8 @@ async function drainDeletionTombstones(
 export async function compactDirtyDates(
   store: TelemetryObjectStore,
   maxSubrequestBudget = DEFAULT_COMPACT_MAX_SUBREQUESTS,
-  batchSize = DEFAULT_COMPACT_BATCH_SIZE
+  batchSize = DEFAULT_COMPACT_BATCH_SIZE,
+  diagnostics?: Diagnostics
 ): Promise<{
   compactedDates: string[];
   processedObjects: number;
@@ -1281,6 +1332,7 @@ export async function compactDirtyDates(
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   // 1. Acquire short-lived lease lock to prevent concurrent compaction overwrite races
+  diagnostics?.at('lock_read');
   const lockWrap = await getJsonWithOptionalMeta<CompactionLockRecord>(store, COMPACTION_LOCK_KEY);
   subrequestsUsed++;
   if (lockWrap && lockWrap.data.expiresAt > Date.now()) {
@@ -1289,6 +1341,7 @@ export async function compactDirtyDates(
 
   let myLockEtag: string | undefined;
   try {
+    diagnostics?.at('lock_acquire');
     const lockPutRes = await store.putJson(
       COMPACTION_LOCK_KEY,
       { owner: runId, expiresAt: Date.now() + COMPACTION_LOCK_TTL_MS } satisfies CompactionLockRecord,
@@ -1309,15 +1362,18 @@ export async function compactDirtyDates(
 
   try {
     // 2. Drain any queued large-history deletion tombstones first
+    diagnostics?.at('tombstone_cleanup');
     subrequestsUsed += await drainDeletionTombstones(
       store,
       Math.max(0, Math.floor((maxSubrequestBudget - subrequestsUsed) / 3))
     );
 
+    diagnostics?.at('checkpoint_read');
     const checkpointWrap = await getJsonWithOptionalMeta<CompactionCheckpointRecord>(store, COMPACTION_CHECKPOINT_KEY);
     subrequestsUsed++;
     const checkpoint = checkpointWrap?.data || null;
 
+    diagnostics?.at('dirty_list');
     const dirtyPage = await store.listObjectsPage({ prefix: 'dirty/', maxKeys: 100 });
     subrequestsUsed++;
 
@@ -1353,6 +1409,7 @@ export async function compactDirtyDates(
       const safeBatchLimit = Math.max(1, Math.min(batchSize, Math.floor((remainingBudget - 10) / 4)));
 
       // Check partitioned pending queue first
+      diagnostics?.at('pending_list');
       const pendingPage = await store.listObjectsPage({
         prefix: `pending/${dateStr}/`,
         maxKeys: safeBatchLimit
@@ -1365,6 +1422,7 @@ export async function compactDirtyDates(
 
       if (pendingPage.objects.length === 0) {
         // Check legacy daily/{date}/seen/ markers with resumable continuationToken
+        diagnostics?.at('legacy_list');
         const legacyPage = await store.listObjectsPage({
           prefix: `daily/${dateStr}/seen/`,
           maxKeys: safeBatchLimit,
@@ -1380,6 +1438,7 @@ export async function compactDirtyDates(
         pendingPage.objects.length > 0 ? pendingPage.objects.map((o) => o.key) : legacyPageKeys;
 
       if (keysToRead.length > 0) {
+        diagnostics?.at('activity_read');
         const records = await mapWithConcurrency(keysToRead, B2_FETCH_CONCURRENCY, (k) =>
           store.getJson<PendingActivityRecord>(k)
         );
@@ -1404,6 +1463,7 @@ export async function compactDirtyDates(
 
         if (batchIds.length > 0) {
           // Atomically merge batch into daily rollup using ETag If-Match
+          diagnostics?.at('daily_rollup_update');
           await updateJsonAtomic<DailyRollup>(
             store,
             dailyRollupKey(dateStr),
@@ -1434,6 +1494,7 @@ export async function compactDirtyDates(
             byShard.set(shard, bucket);
           }
 
+          diagnostics?.at('monthly_rollup_update');
           for (const [shard, shardSnaps] of byShard.entries()) {
             await updateJsonAtomic<MonthlyRollup>(
               store,
@@ -1459,6 +1520,7 @@ export async function compactDirtyDates(
 
         // Delete compacted `pending/` objects so subsequent runs process only remaining items
         if (pendingPage.objects.length > 0) {
+          diagnostics?.at('pending_delete');
           await store.deleteObjects(keysToRead);
           subrequestsUsed++;
         }
@@ -1467,6 +1529,7 @@ export async function compactDirtyDates(
       const morePending = pendingPage.isTruncated;
       if (morePending || legacyHasMore) {
         // Persist resumable checkpoint so next invocation picks up cleanly without stalling
+        diagnostics?.at('checkpoint_write');
         await store.putJson(COMPACTION_CHECKPOINT_KEY, {
           activeDate: dateStr,
           ...(legacyToken ? { legacyContinuationToken: legacyToken } : {}),
@@ -1478,9 +1541,11 @@ export async function compactDirtyDates(
       }
 
       // Finished all items for `dateStr`: remove dirty flag and checkpoint
+      diagnostics?.at('dirty_delete');
       await store.deleteObject(dirtyDateKey(dateStr));
       subrequestsUsed++;
       if (checkpoint?.activeDate === dateStr) {
+        diagnostics?.at('checkpoint_delete');
         await store.deleteObject(COMPACTION_CHECKPOINT_KEY);
         subrequestsUsed++;
       }
@@ -1490,6 +1555,7 @@ export async function compactDirtyDates(
     }
 
     if (processedObjects > 0 || compactedDates.length > 0) {
+      diagnostics?.at('cache_invalidate');
       await store.deleteObject(STATS_CACHE_KEY);
     }
 
@@ -1514,8 +1580,11 @@ export async function compactDirtyDates(
           await store.deleteObject(COMPACTION_LOCK_KEY);
         }
       }
-    } catch {
-      // PreconditionFailed or transient error: lock also auto-expires after COMPACTION_LOCK_TTL_MS
+    } catch (error) {
+      // A replaced lease is expected. Other cleanup failures leave the lease to expire naturally.
+      if (!(error instanceof PreconditionFailedError)) {
+        diagnostics?.recovered(error, 'COMPACTION_FAILED', 'execute', 'lock_release');
+      }
     }
   }
 }
@@ -1534,8 +1603,10 @@ export async function queryTelemetryStats(
   nowMs = Date.now(),
   cacheTtlMs = DEFAULT_STATS_CACHE_TTL_SEC * 1000,
   compactBatchSize = DEFAULT_COMPACT_BATCH_SIZE,
-  compactMaxSubrequests = DEFAULT_COMPACT_MAX_SUBREQUESTS
+  compactMaxSubrequests = DEFAULT_COMPACT_MAX_SUBREQUESTS,
+  diagnostics?: Diagnostics
 ): Promise<Record<string, unknown>> {
+  diagnostics?.begin('statistics_calculation', 'STATS_AGGREGATION_FAILED', 'calculate_statistics');
   const today = formatUtcDate(nowMs);
   const wauStart = shiftUtcDate(nowMs, -6);
   const mauStart = shiftUtcDate(nowMs, -29);
@@ -1543,8 +1614,10 @@ export async function queryTelemetryStats(
   const day7Cutoff = shiftUtcDate(nowMs, -7);
   const day30Cutoff = shiftUtcDate(nowMs, -30);
 
+  diagnostics?.begin('dirty_date_listing', 'DIRTY_LIST_FAILED', 'list_objects_v2');
   const dirtyPage = await store.listObjectsPage({ prefix: 'dirty/', maxKeys: 50 });
   if (dirtyPage.objects.length === 0 && cacheTtlMs > 0) {
+    diagnostics?.begin('cache_retrieval', 'CACHE_READ_FAILED', 'get_object');
     const cached = await store.getJson<StatsCacheRecord>(STATS_CACHE_KEY);
     if (
       cached &&
@@ -1552,21 +1625,28 @@ export async function queryTelemetryStats(
       !cached.partial &&
       nowMs - cached.generatedAt <= cacheTtlMs
     ) {
+      if (!cached.stats || typeof cached.stats !== 'object' || Array.isArray(cached.stats)) {
+        throw new OperationalError('CACHE_READ_FAILED', { operation: 'get_object', retryable: false });
+      }
       return cached.stats;
     }
   }
 
   let compactionPartial = false;
   if (dirtyPage.objects.length > 0) {
-    const compaction = await compactDirtyDates(
-      store,
-      Math.min(24, compactMaxSubrequests),
-      compactBatchSize
-    );
-    compactionPartial = compaction.remainingDirtyDates > 0;
+    diagnostics?.begin('compaction', 'COMPACTION_FAILED');
+    const before = store.storageBudget?.().used;
+    try {
+      const compaction = await compactDirtyDates(store, Math.min(24, compactMaxSubrequests), compactBatchSize, diagnostics);
+      compactionPartial = compaction.remainingDirtyDates > 0;
+    } finally {
+      if (before !== undefined) diagnostics?.recordCompaction((store.storageBudget?.().used ?? before) - before);
+    }
   }
 
   // Load monthly rollups (supports both sharded `rollups/months/YYYY-MM/{shard}.json` and legacy `rollups/months/YYYY-MM.json`)
+  diagnostics?.begin('monthly_rollup_retrieval', 'ROLLUP_READ_FAILED', 'list_objects_v2');
+  diagnostics?.at('monthly_list');
   const monthKeys: string[] = [];
   let monthToken: string | undefined;
   do {
@@ -1580,18 +1660,42 @@ export async function queryTelemetryStats(
         monthKeys.push(obj.key);
       }
     }
+    if (page.isTruncated && (!page.nextContinuationToken || page.nextContinuationToken === monthToken)) {
+      throw new OperationalError('STORAGE_INVALID_XML', { operation: 'list_objects_v2' });
+    }
     monthToken = page.isTruncated ? page.nextContinuationToken : undefined;
   } while (monthToken && monthKeys.length < 300);
 
-  // Bounded concurrency fetch to stay within Cloudflare outbound socket limits
-  const monthRollups = await mapWithConcurrency(monthKeys, B2_FETCH_CONCURRENCY, (k) =>
-    store.getJson<MonthlyRollup>(k)
-  );
+  diagnostics?.recordRollups(monthKeys.length);
+  const remaining = store.storageBudget?.().remaining;
+  const requiredSubrequests = monthKeys.length + (!compactionPartial && cacheTtlMs > 0 ? 1 : 0);
+  if (monthToken || (remaining !== undefined && requiredSubrequests > remaining)) {
+    diagnostics?.at('monthly_read');
+    throw new OperationalError('STORAGE_BUDGET_EXHAUSTED', {
+      operation: 'check_budget', requiredSubrequests, retryable: dirtyPage.objects.length > 0
+    });
+  }
 
+  // Bounded concurrency fetch to stay within Cloudflare outbound socket limits
+  diagnostics?.at('monthly_read');
+  const monthRollups = await mapWithConcurrency(monthKeys, B2_FETCH_CONCURRENCY, async (key) => {
+    const rollup = await store.getJson<MonthlyRollup>(key, { requireObject: true });
+    if (!rollup) throw new OperationalError('STORAGE_OBJECT_NOT_FOUND', { operation: 'get_object' });
+    return rollup;
+  });
+
+  diagnostics?.begin('statistics_calculation', 'STATS_AGGREGATION_FAILED', 'calculate_statistics');
   const allInstalls = new Map<string, CompactInstallSnapshot>();
   for (const rollup of monthRollups) {
-    if (!rollup || !rollup.installations) continue;
+    if (!rollup.installations || typeof rollup.installations !== 'object' || Array.isArray(rollup.installations)) {
+      throw new OperationalError('STATS_AGGREGATION_FAILED', { operation: 'calculate_statistics' });
+    }
     for (const [id, snap] of Object.entries(rollup.installations)) {
+      if (!snap || typeof snap !== 'object' ||
+        ![snap.v, snap.rt, snap.fw, snap.st, snap.env].every((value) => typeof value === 'string') ||
+        ![snap.fs, snap.ls].every((value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value))) {
+        throw new OperationalError('STATS_AGGREGATION_FAILED', { operation: 'calculate_statistics' });
+      }
       allInstalls.set(id, mergeSnapshot(allInstalls.get(id), snap));
     }
   }
@@ -1703,6 +1807,7 @@ export async function queryTelemetryStats(
   };
 
   if (!compactionPartial && cacheTtlMs > 0) {
+    diagnostics?.begin('cache_persistence', 'CACHE_WRITE_FAILED', 'put_object');
     await store.putJson(STATS_CACHE_KEY, {
       asOfUtcDate: today,
       generatedAt: nowMs,
@@ -1723,7 +1828,7 @@ export async function runRetentionPrune(
   store: TelemetryObjectStore,
   retentionDays: number,
   nowMs = Date.now(),
-  options?: { purgeVersions?: boolean; maxSubrequests?: number; compactBatchSize?: number }
+  options?: { purgeVersions?: boolean; maxSubrequests?: number; compactBatchSize?: number; diagnostics?: Diagnostics }
 ): Promise<{
   pruned: boolean;
   retentionDays: number;
@@ -1739,12 +1844,17 @@ export async function runRetentionPrune(
   const purgeVersions = options?.purgeVersions !== false;
   let subrequestsUsed = 0;
 
+  const diagnostics = options?.diagnostics;
+  diagnostics?.begin('compaction', 'COMPACTION_FAILED');
   await compactDirtyDates(
     store,
     Math.min(20, maxBudget),
-    options?.compactBatchSize ?? DEFAULT_COMPACT_BATCH_SIZE
+    options?.compactBatchSize ?? DEFAULT_COMPACT_BATCH_SIZE,
+    diagnostics
   );
 
+  diagnostics?.begin('retention', 'RETENTION_FAILED');
+  diagnostics?.at('expired_activity');
   const cutoffDate = shiftUtcDate(nowMs, -retentionDays);
   let deletedObjects = 0;
   let hasMore = false;
@@ -1823,6 +1933,7 @@ export async function runRetentionPrune(
   }
 
   // 2. Prune expired installations across monthly rollups (bounded by remaining subrequests)
+  diagnostics?.at('expired_installations');
   if (subrequestsUsed + 4 <= maxBudget) {
     const monthPage = await store.listObjectsPage({ prefix: 'rollups/months/', maxKeys: 100 });
     subrequestsUsed++;
@@ -1872,6 +1983,7 @@ export async function runRetentionPrune(
     }
 
     for (const entry of loadedMonths) {
+      diagnostics?.at('expired_rollups');
       if (subrequestsUsed + 1 > maxBudget) {
         hasMore = true;
         break;
@@ -1901,6 +2013,7 @@ export async function runRetentionPrune(
     hasMore = true;
   }
 
+  diagnostics?.at('cache_invalidate');
   await store.deleteObject(STATS_CACHE_KEY);
 
   return {
@@ -1912,317 +2025,366 @@ export async function runRetentionPrune(
   };
 }
 
+function invocationForPath(path: string): Invocation {
+  switch (path) {
+    case '/': return 'root';
+    case '/health': return 'health';
+    case '/favicon.ico': return 'favicon';
+    case '/v1/events': case '/v1/telemetry': return 'ingestion';
+    case '/v1/stats': return 'stats';
+    case '/v1/admin/compact': return 'admin_compact';
+    case '/v1/admin/prune': return 'admin_prune';
+    case '/v1/admin/ready': return 'readiness';
+    default: return path.startsWith('/v1/installations/') ? 'installation_delete' : 'unknown';
+  }
+}
+
+async function handleRequest(request: Request, env: TelemetryWorkerEnv, diagnostics: Diagnostics): Promise<Response> {
+  const method = request.method.toUpperCase();
+  let path = '/';
+  try {
+    path = new URL(request.url).pathname;
+  } catch {
+    return jsonResponse({ error: 'Bad Request' }, 400);
+  }
+  diagnostics.invocation = invocationForPath(path);
+  if (path === '/') {
+    if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
+    return jsonResponse({
+      status: 'online',
+      service: 'TracerNest Telemetry',
+      health: '/health'
+    });
+  }
+
+  if (path === '/favicon.ico') {
+    if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
+    return new Response(null, {
+      status: 204,
+      headers: { ...SECURITY_HEADERS, 'Cache-Control': 'public, max-age=86400' }
+    });
+  }
+
+  if (path === '/health') {
+    if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
+    return jsonResponse({
+      status: 'ok',
+      service: 'tracernest-telemetry',
+      storage: 'backblaze-b2-s3',
+      retentionDays: resolveRetentionDays(env)
+    });
+  }
+
+  const { maxRequests, installMaxRequests, windowMs } = resolveRateLimitConfig(env);
+  const replayWindowMs = resolveReplayWindowMs(env);
+
+  if (path === '/v1/events' || path === '/v1/telemetry') {
+    if (env.TELEMETRY_INGESTION_ENABLED === 'false') return jsonResponse({ error: 'Ingestion paused' }, 503);
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+
+    const contentType = (request.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      return jsonResponse({ error: 'Unsupported Media Type' }, 415);
+    }
+
+    diagnostics.begin('rate_limit', 'EDGE_RATE_LIMIT_FAILED', 'rate_limit');
+    const edgeLimit = await checkEdgeRateLimit(
+      env.TELEMETRY_RATE_LIMITER,
+      await getClientBucketKey(request, env, 'events'),
+      maxRequests,
+      windowMs,
+      diagnostics
+    );
+    if (!edgeLimit.allowed) {
+      return jsonResponse({ error: 'Rate limit exceeded' }, 429, {
+        'Retry-After': String(edgeLimit.retryAfterSec)
+      });
+    }
+
+    diagnostics.begin('validation', 'REQUEST_BODY_READ_FAILED', 'read_body');
+    const rawSecret = (request.headers.get('x-tracernest-install-secret') || '').trim();
+    if (!INSTALL_SECRET_RE.test(rawSecret)) {
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
+
+    const nonce = (request.headers.get('x-tracernest-nonce') || '').trim();
+    if (!NONCE_RE.test(nonce)) {
+      return jsonResponse({ error: 'Missing or invalid replay nonce' }, 400);
+    }
+
+    const maxBytes = parseNumberSetting(env.TELEMETRY_MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES, 256);
+    const bodyRes = await readBoundedBodyText(request, maxBytes, diagnostics);
+    if (!bodyRes.ok) {
+      return jsonResponse(
+        { error: bodyRes.status === 413 ? 'Payload too large' : 'Invalid request body' },
+        bodyRes.status
+      );
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(bodyRes.text);
+    } catch {
+      return jsonResponse({ error: 'Malformed JSON body' }, 400);
+    }
+
+    const nowMs = Date.now();
+    const validatedRes = validateTelemetryPayload(parsedJson, nowMs, replayWindowMs);
+    if (!validatedRes.ok) {
+      return jsonResponse({ error: validatedRes.error }, 400);
+    }
+    const validated = validatedRes.event;
+
+    const headerTs = parseTimestampHeader(request.headers.get('x-tracernest-timestamp'));
+    if (headerTs === null || Math.abs(nowMs - headerTs) > replayWindowMs) {
+      return jsonResponse({ error: 'Stale or out-of-window timestamp' }, 400);
+    }
+
+    diagnostics.begin('rate_limit', 'EDGE_RATE_LIMIT_FAILED', 'rate_limit');
+    const installLimit = await checkEdgeRateLimit(
+      env.TELEMETRY_INSTALL_LIMITER,
+      `install:${validated.installationId}`,
+      installMaxRequests,
+      windowMs,
+      diagnostics
+    );
+    if (!installLimit.allowed) {
+      return jsonResponse({ error: 'Installation rate limit exceeded' }, 429, {
+        'Retry-After': String(installLimit.retryAfterSec)
+      });
+    }
+
+    // Fast isolate + PoP nonce deduplication before hitting Backblaze B2
+    diagnostics.begin('replay_protection', 'WORKER_OPERATION_FAILED', 'nonce_cache');
+    const nonceCacheKey = await sha256Hex(`event:${validated.installationId}:${nonce}`);
+    if (!checkAndRecordIsolateNonce(nonceCacheKey, nowMs + replayWindowMs * 2, nowMs)) {
+      return jsonResponse({ error: 'Replay detected' }, 409);
+    }
+    const edgeNonceFresh = await tryCheckEdgeCacheNonce(
+      nonceCacheKey,
+      Math.ceil((replayWindowMs * 2) / 1000),
+      diagnostics
+    );
+    if (!edgeNonceFresh) {
+      return jsonResponse({ error: 'Replay detected' }, 409);
+    }
+
+    const store = openStore(env, diagnostics);
+    diagnostics.begin('ingestion', 'WORKER_OPERATION_FAILED');
+    const outcome = await recordTelemetryEvent(store, validated, {
+      installationSecret: rawSecret,
+      nonce,
+      nowMs,
+      enforceAuth: true,
+      dailyCap: resolveDailyRegistrationCap(env),
+      registrationEnabled: env.TELEMETRY_REGISTRATION_ENABLED !== "false",
+      diagnostics
+    });
+
+    if (outcome.error) {
+      return jsonResponse(
+        { error: outcome.error },
+        outcome.statusCode,
+        outcome.statusCode === 429 ? { 'Retry-After': '3600' } : {}
+      );
+    }
+
+    return jsonResponse(
+      {
+        accepted: true,
+        deduplicated: outcome.deduplicatedSameDay,
+        activityDate: validated.activityDate
+      },
+      202
+    );
+  }
+
+  if (path.startsWith('/v1/installations/')) {
+    const isPostDelete = path === '/v1/installations/delete';
+    if (isPostDelete && method !== 'POST') return methodNotAllowed(['POST']);
+    if (!isPostDelete && method !== 'DELETE') return methodNotAllowed(['DELETE']);
+
+    const requireAdminDelete = (env.TELEMETRY_REQUIRE_ADMIN_DELETE || 'false').toLowerCase() === 'true';
+    diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
+    const adminAuthorized = isAuthorizedAdmin(request, env, diagnostics);
+    if (requireAdminDelete && !adminAuthorized) {
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
+
+    const nowMs = Date.now();
+    let rawSecret = '';
+
+    if (!adminAuthorized) {
+      diagnostics.begin('rate_limit', 'EDGE_RATE_LIMIT_FAILED', 'rate_limit');
+      const delLimit = await checkEdgeRateLimit(
+        env.TELEMETRY_RATE_LIMITER,
+        await getClientBucketKey(request, env, 'delete'),
+        installMaxRequests,
+        windowMs,
+        diagnostics
+      );
+      if (!delLimit.allowed) {
+        return jsonResponse({ error: 'Rate limit exceeded' }, 429, {
+          'Retry-After': String(delLimit.retryAfterSec)
+        });
+      }
+
+      rawSecret = (request.headers.get('x-tracernest-install-secret') || '').trim();
+      const nonce = (request.headers.get('x-tracernest-nonce') || '').trim();
+      const headerTs = parseTimestampHeader(request.headers.get('x-tracernest-timestamp'));
+      if (
+        !INSTALL_SECRET_RE.test(rawSecret) ||
+        !NONCE_RE.test(nonce) ||
+        headerTs === null ||
+        Math.abs(nowMs - headerTs) > replayWindowMs
+      ) {
+        return jsonResponse({ error: 'Unauthorized' }, 401);
+      }
+
+      const nonceKey = await sha256Hex(`delete:${nonce}:${headerTs}`);
+      if (!checkAndRecordIsolateNonce(nonceKey, nowMs + replayWindowMs * 2, nowMs)) {
+        return jsonResponse({ error: 'Replay detected' }, 409);
+      }
+    }
+
+    diagnostics.begin('validation', 'REQUEST_BODY_READ_FAILED', 'read_body');
+    let id = '';
+    if (method === 'DELETE') {
+      try {
+        id = decodeURIComponent(path.slice('/v1/installations/'.length));
+      } catch {
+        return jsonResponse({ error: 'Bad Request' }, 400);
+      }
+    } else {
+      const contentType = (request.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        return jsonResponse({ error: 'Unsupported Media Type' }, 415);
+      }
+      const maxBytes = parseNumberSetting(env.TELEMETRY_MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES, 256);
+      const bodyRes = await readBoundedBodyText(request, maxBytes, diagnostics);
+      if (!bodyRes.ok) {
+        return jsonResponse(
+          { error: bodyRes.status === 413 ? 'Payload too large' : 'Invalid request body' },
+          bodyRes.status
+        );
+      }
+      try {
+        const body: any = JSON.parse(bodyRes.text);
+        id = typeof body?.installationId === 'string' ? body.installationId.trim() : '';
+      } catch {
+        return jsonResponse({ error: 'Malformed JSON body' }, 400);
+      }
+    }
+
+    if (!UUID_V4_RE.test(id)) {
+      return jsonResponse({ error: 'Invalid installationId' }, 400);
+    }
+
+    const store = openStore(env, diagnostics);
+    diagnostics.begin('installation_delete', 'WORKER_OPERATION_FAILED');
+    const delResult = await deleteInstallationData(store, id, {
+      installationSecret: rawSecret,
+      isAdmin: adminAuthorized,
+      purgeVersions: shouldPurgeVersions(env)
+    });
+    if (delResult.statusCode !== 200) {
+      return jsonResponse({ error: 'Unauthorized' }, delResult.statusCode);
+    }
+
+    return jsonResponse(
+      {
+        deleted: true,
+        installationId: id.toLowerCase(),
+        ...(delResult.queuedForBackgroundRollupCleanup ? { rollupCleanupPending: true } : {})
+      },
+      200
+    );
+  }
+
+  if (path === '/v1/stats' || path === '/v1/admin/ready') {
+    if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
+    diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
+    if (!isAuthorizedAdmin(request, env, diagnostics)) {
+      const authFailLimit = checkRateLimit(await getClientBucketKey(request, env, 'admin-fail'), 10, 60000);
+      if (!authFailLimit.allowed) {
+        return jsonResponse({ error: 'Too many unauthorized attempts' }, 429, { 'Retry-After': '60' });
+      }
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
+    if (path === '/v1/admin/ready') {
+      diagnostics.begin('rate_limit', 'EDGE_RATE_LIMIT_FAILED', 'rate_limit');
+      const limit = await checkEdgeRateLimit(
+        env.TELEMETRY_RATE_LIMITER, await getClientBucketKey(request, env, 'readiness'), 5, 60_000, diagnostics
+      );
+      if (!limit.allowed) return jsonResponse({ error: 'Rate limit exceeded' }, 429, {
+        'Retry-After': String(limit.retryAfterSec)
+      });
+      const store = openStore(env, diagnostics);
+      diagnostics.begin('readiness', 'READINESS_LIST_FAILED', 'list_objects_v2');
+      await store.listObjectsPage({ prefix: 'dirty/', maxKeys: 1 });
+      return jsonResponse({ status: 'ready' });
+    }
+    const store = openStore(env, diagnostics);
+    const stats = await queryTelemetryStats(
+      store,
+      Date.now(),
+      resolveStatsCacheTtlMs(env),
+      resolveCompactBatchSize(env),
+      resolveCompactMaxSubrequests(env),
+      diagnostics
+    );
+    return jsonResponse(stats, 200);
+  }
+
+  if (path === '/v1/admin/compact') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
+    if (!isAuthorizedAdmin(request, env, diagnostics)) {
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
+    const store = openStore(env, diagnostics);
+    diagnostics.begin('compaction', 'COMPACTION_FAILED');
+    const result = await compactDirtyDates(
+      store,
+      resolveCompactMaxSubrequests(env),
+      resolveCompactBatchSize(env),
+      diagnostics
+    );
+    return jsonResponse(result, 200);
+  }
+
+  if (path === '/v1/admin/prune') {
+    if (method !== 'POST') return methodNotAllowed(['POST']);
+    diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
+    if (!isAuthorizedAdmin(request, env, diagnostics)) {
+      return jsonResponse({ error: 'Unauthorized' }, 401);
+    }
+    const store = openStore(env, diagnostics);
+    const result = await runRetentionPrune(store, resolveRetentionDays(env), Date.now(), {
+      purgeVersions: shouldPurgeVersions(env),
+      maxSubrequests: resolveCompactMaxSubrequests(env),
+      compactBatchSize: resolveCompactBatchSize(env),
+      diagnostics
+    });
+    return jsonResponse(result, 200);
+  }
+
+  return jsonResponse({ error: 'Not Found' }, 404);
+}
+
 export default {
   async fetch(request: Request, env: TelemetryWorkerEnv): Promise<Response> {
-    const method = request.method.toUpperCase();
-    let path = '/';
+    const diagnostics = new Diagnostics(env.TELEMETRY_LOG_LEVEL);
+    let response: Response;
     try {
-      path = new URL(request.url).pathname;
-    } catch {
-      return jsonResponse({ error: 'Bad Request' }, 400);
+      response = await handleRequest(request, env, diagnostics);
+    } catch (error) {
+      diagnostics.failure(error, 503);
+      response = jsonResponse({ error: 'Service temporarily unavailable' }, 503);
     }
-
-    try {
-      if (path === '/') {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
-        return jsonResponse({
-          status: 'online',
-          service: 'TracerNest Telemetry',
-          health: '/health'
-        });
-      }
-
-      if (path === '/favicon.ico') {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
-        return new Response(null, {
-          status: 204,
-          headers: { ...SECURITY_HEADERS, 'Cache-Control': 'public, max-age=86400' }
-        });
-      }
-
-      if (path === '/health') {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
-        return jsonResponse({
-          status: 'ok',
-          service: 'tracernest-telemetry',
-          storage: 'backblaze-b2-s3',
-          retentionDays: resolveRetentionDays(env)
-        });
-      }
-
-      const { maxRequests, installMaxRequests, windowMs } = resolveRateLimitConfig(env);
-      const replayWindowMs = resolveReplayWindowMs(env);
-
-      if (path === '/v1/events' || path === '/v1/telemetry') {
-        if (env.TELEMETRY_INGESTION_ENABLED === 'false') return jsonResponse({ error: 'Ingestion paused' }, 503);
-        if (method !== 'POST') return methodNotAllowed(['POST']);
-
-        const contentType = (request.headers.get('content-type') || '').toLowerCase();
-        if (!contentType.includes('application/json')) {
-          return jsonResponse({ error: 'Unsupported Media Type' }, 415);
-        }
-
-        const edgeLimit = await checkEdgeRateLimit(
-          env.TELEMETRY_RATE_LIMITER,
-          await getClientBucketKey(request, env, 'events'),
-          maxRequests,
-          windowMs
-        );
-        if (!edgeLimit.allowed) {
-          return jsonResponse({ error: 'Rate limit exceeded' }, 429, {
-            'Retry-After': String(edgeLimit.retryAfterSec)
-          });
-        }
-
-        const rawSecret = (request.headers.get('x-tracernest-install-secret') || '').trim();
-        if (!INSTALL_SECRET_RE.test(rawSecret)) {
-          return jsonResponse({ error: 'Unauthorized' }, 401);
-        }
-
-        const nonce = (request.headers.get('x-tracernest-nonce') || '').trim();
-        if (!NONCE_RE.test(nonce)) {
-          return jsonResponse({ error: 'Missing or invalid replay nonce' }, 400);
-        }
-
-        const maxBytes = parseNumberSetting(env.TELEMETRY_MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES, 256);
-        const bodyRes = await readBoundedBodyText(request, maxBytes);
-        if (!bodyRes.ok) {
-          return jsonResponse(
-            { error: bodyRes.status === 413 ? 'Payload too large' : 'Invalid request body' },
-            bodyRes.status
-          );
-        }
-
-        let parsedJson: unknown;
-        try {
-          parsedJson = JSON.parse(bodyRes.text);
-        } catch {
-          return jsonResponse({ error: 'Malformed JSON body' }, 400);
-        }
-
-        const nowMs = Date.now();
-        const validatedRes = validateTelemetryPayload(parsedJson, nowMs, replayWindowMs);
-        if (!validatedRes.ok) {
-          return jsonResponse({ error: validatedRes.error }, 400);
-        }
-        const validated = validatedRes.event;
-
-        const headerTs = parseTimestampHeader(request.headers.get('x-tracernest-timestamp'));
-        if (headerTs === null || Math.abs(nowMs - headerTs) > replayWindowMs) {
-          return jsonResponse({ error: 'Stale or out-of-window timestamp' }, 400);
-        }
-
-        const installLimit = await checkEdgeRateLimit(
-          env.TELEMETRY_INSTALL_LIMITER,
-          `install:${validated.installationId}`,
-          installMaxRequests,
-          windowMs
-        );
-        if (!installLimit.allowed) {
-          return jsonResponse({ error: 'Installation rate limit exceeded' }, 429, {
-            'Retry-After': String(installLimit.retryAfterSec)
-          });
-        }
-
-        // Fast isolate + PoP nonce deduplication before hitting Backblaze B2
-        const nonceCacheKey = await sha256Hex(`event:${validated.installationId}:${nonce}`);
-        if (!checkAndRecordIsolateNonce(nonceCacheKey, nowMs + replayWindowMs * 2, nowMs)) {
-          return jsonResponse({ error: 'Replay detected' }, 409);
-        }
-        const edgeNonceFresh = await tryCheckEdgeCacheNonce(
-          nonceCacheKey,
-          Math.ceil((replayWindowMs * 2) / 1000)
-        );
-        if (!edgeNonceFresh) {
-          return jsonResponse({ error: 'Replay detected' }, 409);
-        }
-
-        const store = resolveObjectStore(env);
-        const outcome = await recordTelemetryEvent(store, validated, {
-          installationSecret: rawSecret,
-          nonce,
-          nowMs,
-          enforceAuth: true,
-          dailyCap: resolveDailyRegistrationCap(env),
-          registrationEnabled: env.TELEMETRY_REGISTRATION_ENABLED !== "false"
-        });
-
-        if (outcome.error) {
-          return jsonResponse(
-            { error: outcome.error },
-            outcome.statusCode,
-            outcome.statusCode === 429 ? { 'Retry-After': '3600' } : {}
-          );
-        }
-
-        return jsonResponse(
-          {
-            accepted: true,
-            deduplicated: outcome.deduplicatedSameDay,
-            activityDate: validated.activityDate
-          },
-          202
-        );
-      }
-
-      if (path.startsWith('/v1/installations/')) {
-        const isPostDelete = path === '/v1/installations/delete';
-        if (isPostDelete && method !== 'POST') return methodNotAllowed(['POST']);
-        if (!isPostDelete && method !== 'DELETE') return methodNotAllowed(['DELETE']);
-
-        const adminAuthorized = isAuthorizedAdmin(request, env);
-        const requireAdminDelete = (env.TELEMETRY_REQUIRE_ADMIN_DELETE || 'false').toLowerCase() === 'true';
-        if (requireAdminDelete && !adminAuthorized) {
-          return jsonResponse({ error: 'Unauthorized' }, 401);
-        }
-
-        const nowMs = Date.now();
-        let rawSecret = '';
-
-        if (!adminAuthorized) {
-          const delLimit = await checkEdgeRateLimit(
-            env.TELEMETRY_RATE_LIMITER,
-            await getClientBucketKey(request, env, 'delete'),
-            installMaxRequests,
-            windowMs
-          );
-          if (!delLimit.allowed) {
-            return jsonResponse({ error: 'Rate limit exceeded' }, 429, {
-              'Retry-After': String(delLimit.retryAfterSec)
-            });
-          }
-
-          rawSecret = (request.headers.get('x-tracernest-install-secret') || '').trim();
-          const nonce = (request.headers.get('x-tracernest-nonce') || '').trim();
-          const headerTs = parseTimestampHeader(request.headers.get('x-tracernest-timestamp'));
-          if (
-            !INSTALL_SECRET_RE.test(rawSecret) ||
-            !NONCE_RE.test(nonce) ||
-            headerTs === null ||
-            Math.abs(nowMs - headerTs) > replayWindowMs
-          ) {
-            return jsonResponse({ error: 'Unauthorized' }, 401);
-          }
-
-          const nonceKey = await sha256Hex(`delete:${nonce}:${headerTs}`);
-          if (!checkAndRecordIsolateNonce(nonceKey, nowMs + replayWindowMs * 2, nowMs)) {
-            return jsonResponse({ error: 'Replay detected' }, 409);
-          }
-        }
-
-        let id = '';
-        if (method === 'DELETE') {
-          try {
-            id = decodeURIComponent(path.slice('/v1/installations/'.length));
-          } catch {
-            return jsonResponse({ error: 'Bad Request' }, 400);
-          }
-        } else {
-          const contentType = (request.headers.get('content-type') || '').toLowerCase();
-          if (!contentType.includes('application/json')) {
-            return jsonResponse({ error: 'Unsupported Media Type' }, 415);
-          }
-          const maxBytes = parseNumberSetting(env.TELEMETRY_MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES, 256);
-          const bodyRes = await readBoundedBodyText(request, maxBytes);
-          if (!bodyRes.ok) {
-            return jsonResponse(
-              { error: bodyRes.status === 413 ? 'Payload too large' : 'Invalid request body' },
-              bodyRes.status
-            );
-          }
-          try {
-            const body: any = JSON.parse(bodyRes.text);
-            id = typeof body?.installationId === 'string' ? body.installationId.trim() : '';
-          } catch {
-            return jsonResponse({ error: 'Malformed JSON body' }, 400);
-          }
-        }
-
-        if (!UUID_V4_RE.test(id)) {
-          return jsonResponse({ error: 'Invalid installationId' }, 400);
-        }
-
-        const store = resolveObjectStore(env);
-        const delResult = await deleteInstallationData(store, id, {
-          installationSecret: rawSecret,
-          isAdmin: adminAuthorized,
-          purgeVersions: shouldPurgeVersions(env)
-        });
-        if (delResult.statusCode !== 200) {
-          return jsonResponse({ error: 'Unauthorized' }, delResult.statusCode);
-        }
-
-        return jsonResponse(
-          {
-            deleted: true,
-            installationId: id.toLowerCase(),
-            ...(delResult.queuedForBackgroundRollupCleanup ? { rollupCleanupPending: true } : {})
-          },
-          200
-        );
-      }
-
-      if (path === '/v1/stats') {
-        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
-        if (!isAuthorizedAdmin(request, env)) {
-          const authFailLimit = checkRateLimit(await getClientBucketKey(request, env, 'admin-fail'), 10, 60000);
-          if (!authFailLimit.allowed) {
-            return jsonResponse({ error: 'Too many unauthorized attempts' }, 429, { 'Retry-After': '60' });
-          }
-          return jsonResponse({ error: 'Unauthorized' }, 401);
-        }
-        const store = resolveObjectStore(env);
-        const stats = await queryTelemetryStats(
-          store,
-          Date.now(),
-          resolveStatsCacheTtlMs(env),
-          resolveCompactBatchSize(env),
-          resolveCompactMaxSubrequests(env)
-        );
-        return jsonResponse(stats, 200);
-      }
-
-      if (path === '/v1/admin/compact') {
-        if (method !== 'POST') return methodNotAllowed(['POST']);
-        if (!isAuthorizedAdmin(request, env)) {
-          return jsonResponse({ error: 'Unauthorized' }, 401);
-        }
-        const store = resolveObjectStore(env);
-        const result = await compactDirtyDates(
-          store,
-          resolveCompactMaxSubrequests(env),
-          resolveCompactBatchSize(env)
-        );
-        return jsonResponse(result, 200);
-      }
-
-      if (path === '/v1/admin/prune') {
-        if (method !== 'POST') return methodNotAllowed(['POST']);
-        if (!isAuthorizedAdmin(request, env)) {
-          return jsonResponse({ error: 'Unauthorized' }, 401);
-        }
-        const store = resolveObjectStore(env);
-        const result = await runRetentionPrune(store, resolveRetentionDays(env), Date.now(), {
-          purgeVersions: shouldPurgeVersions(env),
-          maxSubrequests: resolveCompactMaxSubrequests(env),
-          compactBatchSize: resolveCompactBatchSize(env)
-        });
-        return jsonResponse(result, 200);
-      }
-
-      return jsonResponse({ error: 'Not Found' }, 404);
-    } catch (err) {
-      // Log sanitized operational error metadata only (never secrets, headers, payloads, or IPs)
-      console.error(
-        JSON.stringify({
-          service: 'tracernest-telemetry',
-          method,
-          path,
-          errorType: sanitizeOperationalError(err)
-        })
-      );
-      return jsonResponse({ error: 'Service temporarily unavailable' }, 503);
-    }
+    response.headers.set('X-Request-ID', diagnostics.requestId);
+    diagnostics.finished(response.status);
+    return response;
   },
 
   async scheduled(
@@ -2230,21 +2392,29 @@ export default {
     env: TelemetryWorkerEnv,
     ctx?: { waitUntil?: (p: Promise<unknown>) => void }
   ): Promise<void> {
-    const store = resolveObjectStore(env);
     const isCompaction = (_controller as { cron?: string })?.cron === '*/5 * * * *';
-    const prunePromise = (isCompaction ? compactDirtyDates(store, resolveCompactMaxSubrequests(env), resolveCompactBatchSize(env)) : runRetentionPrune(store, resolveRetentionDays(env), Date.now(), {
-      purgeVersions: shouldPurgeVersions(env),
-      maxSubrequests: resolveCompactMaxSubrequests(env),
-      compactBatchSize: resolveCompactBatchSize(env)
-    })).catch((err) => {
-      console.error(
-        JSON.stringify({
-          service: 'tracernest-telemetry',
-          cron: 'retention',
-          errorType: sanitizeOperationalError(err)
-        })
-      );
-    });
+    const diagnostics = new Diagnostics(env.TELEMETRY_LOG_LEVEL);
+    diagnostics.invocation = isCompaction ? 'scheduled_compaction' : 'scheduled_retention';
+    const prunePromise = (async () => {
+      try {
+        diagnostics.begin('scheduled_execution', 'SCHEDULED_FAILED');
+        const store = openStore(env, diagnostics);
+        if (isCompaction) {
+          diagnostics.begin('compaction', 'COMPACTION_FAILED');
+          await compactDirtyDates(store, resolveCompactMaxSubrequests(env), resolveCompactBatchSize(env), diagnostics);
+        } else {
+          await runRetentionPrune(store, resolveRetentionDays(env), Date.now(), {
+            purgeVersions: shouldPurgeVersions(env),
+            maxSubrequests: resolveCompactMaxSubrequests(env),
+            compactBatchSize: resolveCompactBatchSize(env),
+            diagnostics
+          });
+        }
+        diagnostics.finished();
+      } catch (error) {
+        diagnostics.failure(error);
+      }
+    })();
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(prunePromise);
     } else {
