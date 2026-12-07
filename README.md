@@ -93,7 +93,7 @@ const tracer = new TracerNestLogger({
 });
 ```
 
-- **Docker, Kubernetes/Helm & Benchmarks:** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), `deploy/docker/`, `deploy/helm/tracernest-logger/`, and `node scripts/benchmark.js`.
+- **Docker, Kubernetes/Helm & Benchmarks:** See [`docs/deployment.md`](docs/deployment.md), `deploy/docker/`, `deploy/helm/tracernest-logger/`, and `node scripts/benchmark.js`.
 
 ### Option D: Laravel 13 (PHP 8.2+)
 
