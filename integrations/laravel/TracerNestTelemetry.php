@@ -487,8 +487,11 @@ class TracerNestTelemetry
                 }
             }
             $data[$key] = $value;
-            @file_put_contents($path, json_encode($data));
-            @chmod($path, 0600);
+            $tmpPath = $path . '.tmp.' . bin2hex(random_bytes(4));
+            if (@file_put_contents($tmpPath, json_encode($data)) !== false) {
+                @chmod($tmpPath, 0600);
+                @rename($tmpPath, $path);
+            }
         } catch (\Throwable $e) {
             // Ignore file write errors
         }

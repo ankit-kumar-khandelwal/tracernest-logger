@@ -7,7 +7,9 @@ import { Socket } from 'node:net';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { TracerNestLogger, TraceNest, LogVault, DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACERNEST_BANNER, DEFAULT_TRACENEST_LOGO, DEFAULT_TRACENEST_BANNER, extractRealIp, SqlStore } from '../index';
-import { getDashboardHtml } from '../ui/dashboard-html';
+import { getDashboardHtml, sanitizeSvg } from '../ui/dashboard-html';
+import { TraceContextManager } from '../core/trace-context';
+import { SafeRegex } from '../security/safe-regex';
 import { runLaravelInstaller } from '../bin/install-laravel';
 
 interface MockResponseResult {
@@ -2685,7 +2687,11 @@ test('Integration: Laravel 13 Telemetry Ingestion API (POST /api/logs/ingest)', 
     tracer.stop();
     tracer.sqlStore.close();
   } finally {
-    if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
+    try {
+      if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore transient Windows file lock on closed SQLite WAL files
+    }
   }
 });
 
@@ -2852,7 +2858,11 @@ test('Security: AlertDispatcher SMTP CRLF, Dot-Stuffing & Teams Webhook SSRF Val
     tracer.stop();
     tracer.sqlStore.close();
   } finally {
-    if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
+    try {
+      if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore transient Windows file lock on closed SQLite WAL files
+    }
   }
 });
 
@@ -3411,6 +3421,97 @@ test('Supply Chain Security: Zero External CDN URLs & Minimal URL Strings in Run
   assertOmitsHost(dashDist, ['fonts', 'googleapis', 'com'], 'dashboard-html.js must not embed external CDN font links');
   assert.ok(!resetDist.includes('require("node:fs")'), 'reset-admin.js must not carry unused node:fs import');
   assertOmitsHost(alertDist, ['schema', 'org'], 'alert-dispatcher.js must not reference legacy MessageCard context domain');
+});
+
+test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap, SVG sanitization, CSV neutralization & Laravel auth checks', async () => {
+  // 1. Prototype pollution defense in W3C TraceContextManager.parseBaggage & HttpLogger.sanitizePayload
+  const pollutedBaggage = TraceContextManager.parseBaggage('__proto__=evil,constructor=bad,prototype=bad,tenant=acme');
+  assert.deepStrictEqual(pollutedBaggage, { tenant: 'acme' });
+  assert.strictEqual(({} as any).polluted, undefined);
+
+  const testDir = './test_codeql_sec_' + Date.now();
+  mkdirSync(testDir, { recursive: true });
+  try {
+    const tracer = new TracerNestLogger({
+      path: '/tracernest',
+      folder: testDir,
+      telemetry: false,
+      initialAdmin: { username: 'secadmin', password: 'StrongPassword!123' },
+      excludeRoutes: ['/**/**/**/**/**/healthcheck'],
+      interceptStdout: false,
+      interceptStderr: false,
+      interceptHttp: false
+    });
+
+    // 2. SanitizeObject must ignore __proto__ / constructor / prototype keys
+    const evilPayload = JSON.parse('{"__proto__":{"polluted":"yes"},"constructor":"bad","safe":"ok"}');
+    const cleanPayload = tracer.httpLogger.sanitizeObject(evilPayload);
+    assert.strictEqual(cleanPayload.safe, 'ok');
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(cleanPayload, '__proto__'), false);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(cleanPayload, 'constructor'), false);
+    assert.strictEqual(({} as any).polluted, undefined);
+
+    // 3. Linear-time glob exclusion handles pathological backtracking strings safely in < 50ms
+    const startMs = performance.now();
+    const evilUrl = '/' + 'a/'.repeat(120) + 'not-matching';
+    const matchedBad = (tracer.httpLogger as any).isRouteExcluded({ method: 'GET', url: evilUrl } as any, evilUrl);
+    const elapsedMs = performance.now() - startMs;
+    assert.strictEqual(matchedBad, false);
+    assert.ok(elapsedMs < 50, `Linear glob matcher took ${elapsedMs.toFixed(2)}ms; expected < 50ms`);
+    assert.strictEqual(
+      (tracer.httpLogger as any).isRouteExcluded({ method: 'GET', url: '/a/b/c/d/e/healthcheck' } as any, '/a/b/c/d/e/healthcheck'),
+      true
+    );
+
+    // 4. SafeRegex must bound NFA state expansion on nested {1,32} groups without OOM/hang
+    const nestedExplosion = SafeRegex.safeCompile('((((a{1,32}){1,32}){1,32}){1,32}){1,32}');
+    assert.strictEqual(nestedExplosion, null, 'Nested {1,32} NFA state explosion must return null safely');
+
+    // 5. sanitizeSvg blocks <foreignObject>, xlink:href, and HTML entity-encoded javascript: URIs
+    assert.strictEqual(sanitizeSvg('<svg><foreignObject><body onload="alert(1)"/></foreignObject></svg>'), '');
+    assert.strictEqual(sanitizeSvg('<svg><a xlink:href="&#106;avascript:alert(1)">x</a></svg>'), '');
+    assert.ok(sanitizeSvg('<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>').includes('<circle'));
+
+    // 6. CSV export formula neutralization (CWE-1236)
+    tracer.log('info', '=CMD|" /C calc"!A0');
+    tracer.log('info', '+1+1');
+    const mockLogin = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'secadmin', password: 'StrongPassword!123' }
+    });
+    await tracer.handleRequest(mockLogin.req, mockLogin.res);
+    const loginRes = mockLogin.getResponse();
+    assert.strictEqual(loginRes.statusCode, 200);
+    const token = loginRes.json().token;
+    const mockCsv = createMockReqRes({
+      method: 'GET',
+      url: '/tracernest/api/logs/export?format=csv',
+      headers: { authorization: `Bearer ${token}` }
+    });
+    await tracer.handleRequest(mockCsv.req, mockCsv.res);
+    const csvRes = mockCsv.getResponse();
+    assert.strictEqual(csvRes.statusCode, 200);
+    assert.ok(csvRes.body.includes('"\'=CMD'), 'Leading = formula in CSV message must be apostrophe-neutralized');
+    assert.ok(csvRes.body.includes('"\'+1+1"'), 'Leading + formula in CSV message must be apostrophe-neutralized');
+
+    // 7. Laravel PHP controller security hardening checks
+    const controllerPhp = readFileSync(join(__dirname, '../../integrations/laravel/TracerNestController.php'), 'utf8');
+    assert.ok(!controllerPhp.includes('default-tracernest-secret-key-32'), 'Hardcoded fallback secret literal must be removed');
+    assert.ok(controllerPhp.includes('function hasPermission('), 'Laravel controller must enforce RBAC permissions');
+    assert.ok(controllerPhp.includes('function resolveSigningSecret('), 'Laravel controller must provision high-entropy signing key');
+    assert.ok(controllerPhp.includes('function escapeCsvCell('), 'Laravel CSV export must neutralize spreadsheet formulas');
+
+    tracer.stop();
+    tracer.sqlStore.close();
+  } finally {
+    try {
+      if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore transient Windows file lock on closed SQLite WAL files
+    }
+  }
 });
 
 

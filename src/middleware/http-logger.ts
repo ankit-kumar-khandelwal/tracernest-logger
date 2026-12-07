@@ -558,16 +558,11 @@ export class HttpLogger {
 
   private matchPathString(ruleStr: string, candidatePaths: string[]): boolean {
     const trimmed = ruleStr.trim();
-    if (!trimmed) return false;
+    if (!trimmed || trimmed.length > 512) return false;
 
-    // Glob wildcards e.g. '/api/auth/*' or '/payments/**'
+    // Glob wildcards e.g. '/api/auth/*' or '/payments/**' (linear-time DP matcher; no RegExp construction)
     if (trimmed.includes('*')) {
-      const regexStr = '^' + trimmed
-        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*/g, '.*')
-        .replace(/\*/g, '[^/?#]*') + '$';
-      const wildcardRegex = new RegExp(regexStr, 'i');
-      return candidatePaths.some(p => wildcardRegex.test(p));
+      return candidatePaths.some(p => this.matchGlobLinear(trimmed, p));
     }
 
     // Exact or prefix directory matching
@@ -577,6 +572,64 @@ export class HttpLogger {
       if (p.startsWith(prefix)) return true;
     }
     return false;
+  }
+
+  /**
+   * Matches `*` (matches any char except `/`, `?`, `#`) and `**` (matches any char) case-insensitively
+   * in strictly bounded O(patternLen * pathLen) time without backtracking or `new RegExp`.
+   */
+  private matchGlobLinear(pattern: string, input: string): boolean {
+    const tokens: Array<{ type: 'single' | 'multi' | 'char'; ch?: string }> = [];
+    const pLower = pattern.toLowerCase();
+    for (let i = 0; i < pLower.length; i++) {
+      if (pLower[i] === '*') {
+        if (pLower[i + 1] === '*') {
+          while (pLower[i + 1] === '*') i++;
+          if (tokens.length === 0 || tokens[tokens.length - 1].type !== 'multi') {
+            tokens.push({ type: 'multi' });
+          }
+        } else {
+          tokens.push({ type: 'single' });
+        }
+      } else {
+        tokens.push({ type: 'char', ch: pLower[i] });
+      }
+    }
+
+    const sLower = (input.length > 2048 ? input.slice(0, 2048) : input).toLowerCase();
+    const m = tokens.length;
+    let prev = new Uint8Array(m + 1);
+    prev[0] = 1;
+    for (let j = 0; j < m && (tokens[j].type === 'single' || tokens[j].type === 'multi'); j++) {
+      if (prev[j]) prev[j + 1] = 1;
+    }
+
+    for (let i = 0; i < sLower.length; i++) {
+      const ch = sLower[i];
+      const isSegSep = ch === '/' || ch === '?' || ch === '#';
+      const curr = new Uint8Array(m + 1);
+
+      for (let j = 0; j < m; j++) {
+        const tok = tokens[j];
+        if (tok.type === 'multi') {
+          if (prev[j] || prev[j + 1] || curr[j]) curr[j + 1] = 1;
+        } else if (tok.type === 'single') {
+          if ((prev[j] || prev[j + 1]) && !isSegSep) curr[j + 1] = 1;
+          if (curr[j]) curr[j + 1] = 1; // zero chars consumed at previous step already handled if curr[j] via char/multi
+        } else if (prev[j] && tok.ch === ch) {
+          curr[j + 1] = 1;
+        }
+      }
+      // Propagate zero-length wildcard transitions after matching character
+      for (let j = 0; j < m; j++) {
+        if ((tokens[j].type === 'single' || tokens[j].type === 'multi') && curr[j]) {
+          curr[j + 1] = 1;
+        }
+      }
+      prev = curr;
+    }
+
+    return prev[m] === 1;
   }
 
   private sanitizeHeaders(headers: Record<string, any>): Record<string, string> {
@@ -804,6 +857,9 @@ export class HttpLogger {
 
     for (let i = 0; i < processLen; i++) {
       const k = keys[i];
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+        continue;
+      }
       const lower = k.toLowerCase();
       const isSensitive = this.sensitiveFieldKeys.some(key => lower.includes(key));
       if (isSensitive) {

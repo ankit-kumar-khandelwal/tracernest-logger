@@ -1,6 +1,17 @@
-import { randomBytes, scryptSync, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 export class CryptoSecurity {
+  /**
+   * Timing-safe string comparison (hashes both inputs first so lengths are never leaked).
+   */
+  public static constantTimeEqual(a: string, b: string): boolean {
+    if (typeof a !== 'string' || typeof b !== 'string') {
+      return false;
+    }
+    const digestA = createHash('sha256').update(a, 'utf8').digest();
+    const digestB = createHash('sha256').update(b, 'utf8').digest();
+    return timingSafeEqual(digestA, digestB);
+  }
   /**
    * Generates a cryptographically strong random hex secret
    */

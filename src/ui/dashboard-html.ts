@@ -11,13 +11,23 @@ function escapeHtmlServer(val: string): string {
     .replace(/'/g, '&#039;');
 }
 
-function sanitizeSvg(svg: string): string {
-  if (/<script\b/i.test(svg) ||
-    /javascript:/i.test(svg) ||
-    /\bon[a-z]{1,32}[ \t\r\n]*=/i.test(svg) ||
-    /<iframe\b/i.test(svg) ||
-    /<object\b/i.test(svg) ||
-    /<embed\b/i.test(svg)) {
+export function sanitizeSvg(svg: string): string {
+  const normalized = svg.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_m, hex, dec) => {
+    const cp = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+  });
+  if (
+    /<script\b/i.test(normalized) ||
+    /<foreignObject\b/i.test(normalized) ||
+    /javascript:/i.test(normalized) ||
+    /vbscript:/i.test(normalized) ||
+    /\bon[a-z]{1,32}[ \t\r\n]*=/i.test(normalized) ||
+    /\bxlink:href\s*=/i.test(normalized) ||
+    /\bhref\s*=\s*['"]?\s*(?:javascript|vbscript|data):/i.test(normalized) ||
+    /<iframe\b/i.test(normalized) ||
+    /<object\b/i.test(normalized) ||
+    /<embed\b/i.test(normalized)
+  ) {
     return '';
   }
   return svg;
@@ -4049,16 +4059,24 @@ ${brandTitleHtml}
     }
 
     function escapeRegex(str) {
-      var specials = '-[]/{}()*+?.\\^$|';
+      var specials = '-[]/{}()*+?.' + String.fromCharCode(92) + '^$|';
       return str.split('').map(function(c) {
         return specials.indexOf(c) !== -1 ? String.fromCharCode(92) + c : c;
       }).join('');
+    }
+
+    function isSafeClientRegex(pat) {
+      if (!pat || pat.length > 128) return false;
+      if (/\([^)]*[*+?][^)]*\)[*+?]/.test(pat)) return false;
+      if (/[*+?][*+?]/.test(pat)) return false;
+      return true;
     }
 
     function highlightSearch(text, queryStr) {
       const q = (queryStr !== undefined ? queryStr : (document.getElementById('searchInput')?.value || '')).trim();
       if (!q || !text) return escapeHtml(text || '');
       const escapedText = escapeHtml(text || '');
+      if (isRegex && !isSafeClientRegex(q)) return escapedText;
       try {
         const pattern = isRegex ? q : escapeRegex(q);
         const regex = new RegExp('(' + pattern + ')', 'gi');
@@ -4247,7 +4265,7 @@ ${brandTitleHtml}
       const s = document.getElementById('searchInput')?.value.trim();
       if (s) {
         const ipStr = entry.metadata?.http?.clientIp || entry.metadata?.clientIp || entry.metadata?.ip || '';
-        if (isRegex) {
+        if (isRegex && isSafeClientRegex(s)) {
           try {
             const re = new RegExp(s, 'i');
             const matchMsg = re.test(entry.message);
