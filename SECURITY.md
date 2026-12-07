@@ -114,5 +114,7 @@ TracerNest Logger includes coverage-guided fuzz harnesses under [`fuzz/`](fuzz/)
 
 ## Security Advisories & CVEs
 
+A complete STRIDE threat model mapping system assets, trust boundaries, implemented controls, and residual operator risks to source modules is maintained in [`THREAT_MODEL.md`](THREAT_MODEL.md).
+
 Historical security reviews, audit reports, and vulnerability remediation disclosures are documented in the [`artifacts/security-review.md`](artifacts/security-review.md) ledger.
 
