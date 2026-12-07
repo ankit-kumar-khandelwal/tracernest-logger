@@ -13,6 +13,11 @@
 # limitations under the License.
 
 FROM gcr.io/oss-fuzz-base/base-builder-javascript
-RUN git clone --depth 1 https://github.com/ankit-kumar-khandelwal/tracernest-logger.git tracernest-logger
-WORKDIR tracernest-logger
+
+RUN git clone --depth 1 \
+    https://github.com/ankit-kumar-khandelwal/tracernest-logger.git \
+    $SRC/tracernest-logger
+
+WORKDIR /src/tracernest-logger
+
 COPY build.sh $SRC/build.sh
