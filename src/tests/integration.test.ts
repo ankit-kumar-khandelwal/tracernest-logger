@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { Socket } from 'node:net';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { TracerNestLogger, TraceNest, LogVault, DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACERNEST_BANNER, DEFAULT_TRACENEST_LOGO, DEFAULT_TRACENEST_BANNER, extractRealIp, SqlStore } from '../index';
+import { TracerNestLogger, TraceNest, LogVault, DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACERNEST_BANNER, DEFAULT_TRACENEST_LOGO, DEFAULT_TRACENEST_BANNER, extractRealIp, SqlStore, CryptoSecurity } from '../index';
 import { getDashboardHtml, sanitizeSvg } from '../ui/dashboard-html';
 import { TraceContextManager } from '../core/trace-context';
 import { SafeRegex } from '../security/safe-regex';
@@ -3502,6 +3502,12 @@ test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap
     assert.ok(controllerPhp.includes('function hasPermission('), 'Laravel controller must enforce RBAC permissions');
     assert.ok(controllerPhp.includes('function resolveSigningSecret('), 'Laravel controller must provision high-entropy signing key');
     assert.ok(controllerPhp.includes('function escapeCsvCell('), 'Laravel CSV export must neutralize spreadsheet formulas');
+
+    // 8. Constant-time API key comparison edge cases (null-byte padding & mismatch)
+    assert.strictEqual(CryptoSecurity.constantTimeEqual('secret-key-123', 'secret-key-123'), true);
+    assert.strictEqual(CryptoSecurity.constantTimeEqual('secret-key-123', 'secret-key-124'), false);
+    assert.strictEqual(CryptoSecurity.constantTimeEqual('abc', 'abc\0'), false);
+    assert.strictEqual(CryptoSecurity.constantTimeEqual('', ''), true);
 
     tracer.stop();
     tracer.sqlStore.close();
