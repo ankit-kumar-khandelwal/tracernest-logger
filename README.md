@@ -1254,7 +1254,9 @@ Current Release: **`2.0.3`**
 
 We welcome contributions of all forms from the community!
 
-- **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, and PR submission guidelines.
+- **[Project Governance, Roles & Continuity](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/GOVERNANCE.md):** Decision-making model, maintainer roles & responsibilities, 7-day access continuity plan, and bus factor (`>= 2`) policy.
+- **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, DCO sign-off (`git commit -s`), and PR submission guidelines.
+- **[Developer Certificate of Origin (DCO)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/DCO):** [DCO v1.1](https://developercertificate.org/) contributor certification terms required on all commits.
 - **[Code of Conduct](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CODE_OF_CONDUCT.md):** Standards and expectations for an inclusive, welcoming community.
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.
 - **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting (`security@tracernest.online`) and security architecture details.

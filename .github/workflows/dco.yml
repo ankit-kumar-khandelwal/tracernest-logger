@@ -1,0 +1,92 @@
+name: Developer Certificate of Origin (DCO) Check
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  dco:
+    name: Verify DCO Sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Commit Signed-off-by Trailers
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          TARGET_HEAD="${HEAD_SHA:-HEAD}"
+          if [ -n "${BASE_SHA:-}" ]; then
+            COMMITS=$(git rev-list --no-merges "${BASE_SHA}..${TARGET_HEAD}")
+          else
+            COMMITS=$(git rev-list -n 1 --no-merges "${TARGET_HEAD}")
+          fi
+
+          if [ -z "$COMMITS" ]; then
+            echo "No non-merge commits to verify."
+            exit 0
+          fi
+
+          MISSING=()
+          TOTAL=0
+          for SHA in $COMMITS; do
+            TOTAL=$((TOTAL + 1))
+            AUTHOR=$(git log -1 --format='%an <%ae>' "$SHA")
+            MSG=$(git log -1 --format='%B' "$SHA")
+
+            # Allow Dependabot / GitHub Actions automated dependency bumps without manual sign-off
+            if [[ "$AUTHOR" == *"[bot] <"* ]]; then
+              echo "PASS (bot commit): $SHA ($AUTHOR)"
+              continue
+            fi
+
+            if echo "$MSG" | grep -qE '^Signed-off-by:[[:space:]]+[^<>]+[[:space:]]+<[^<>\s]+@[^<>\s]+\.[^<>\s]+>[[:space:]]*$'; then
+              echo "PASS: $SHA ($AUTHOR)"
+            else
+              echo "FAIL: $SHA missing valid Signed-off-by trailer ($AUTHOR)"
+              MISSING+=("$SHA")
+            fi
+          done
+
+          {
+            echo "## Developer Certificate of Origin (DCO) Check"
+            echo ""
+            echo "- Commits checked: $TOTAL"
+            echo "- Missing sign-off: ${#MISSING[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            {
+              echo ""
+              echo "### How to fix missing DCO sign-offs"
+              echo "Add a \`Signed-off-by\` trailer certifying compliance with [developercertificate.org](https://developercertificate.org/):"
+              echo '```bash'
+              echo "git rebase --signoff HEAD~$TOTAL"
+              echo "git push --force-with-lease"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            echo "::error::${#MISSING[@]} commit(s) are missing a DCO 'Signed-off-by: Name <email>' trailer. Run 'git rebase --signoff' and push again."
+            exit 1
+          fi

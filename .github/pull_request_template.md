@@ -44,6 +44,10 @@ Describe the changes.
 
 Describe any breaking changes.
 
+## Developer Certificate of Origin (DCO)
+
+- [ ] Every commit in this PR includes a valid `Signed-off-by` trailer (`git commit -s`) certifying agreement with the [Developer Certificate of Origin (DCO) v1.1](https://developercertificate.org/).
+
 ## Additional Information
 
 Add screenshots or logs if necessary.
