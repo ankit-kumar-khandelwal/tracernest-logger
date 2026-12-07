@@ -53,6 +53,9 @@ jobs:
       - name: Validate OSS-Fuzz Configuration & Run Deterministic Corpus Regression
         run: |
           bash -n oss-fuzz/build.sh
+          FUZZ_DIR=$(awk -F'"' '/^FUZZ_DIR=/{print $2}' oss-fuzz/build.sh)
+          test -d "${FUZZ_DIR:-fuzz}"
+          find "${FUZZ_DIR:-fuzz}" -type f -name 'fuzz_*.js' | grep -q .
           node --test dist/tests/fuzz.test.js
 
       - name: Install Jazzer.js (Ephemeral CI Harness)

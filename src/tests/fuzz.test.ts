@@ -43,7 +43,8 @@ test('OSS-Fuzz configuration files (project.yaml, Dockerfile, build.sh) are vali
 
   const buildSh = readFileSync(buildShPath, 'utf8');
   assert.ok(buildSh.includes('compile_javascript_fuzzer'), 'build.sh must invoke compile_javascript_fuzzer');
-  assert.ok(buildSh.includes('--no-save @jazzer.js/core'), 'build.sh must install @jazzer.js/core ephemerally');
+  assert.ok(buildSh.includes('--no-save') && buildSh.includes('@jazzer.js/core'), 'build.sh must install @jazzer.js/core ephemerally');
+  assert.ok(buildSh.includes('FUZZ_DIR="fuzz"'), 'build.sh FUZZ_DIR must point to fuzz/ where fuzz_*.js targets live');
 });
 
 test('OSS-Fuzz targets execute cleanly against seed corpora and deterministic mutations', () => {

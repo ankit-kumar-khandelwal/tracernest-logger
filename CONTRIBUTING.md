@@ -105,6 +105,9 @@ git commit -s -m "feat: describe your change"
 If you already committed changes without signing off, you can retroactively add the DCO trailer before pushing:
 
 ```bash
+# Enable local DCO commit hook once per clone (rejects commits missing Signed-off-by):
+git config core.hooksPath .githooks
+
 # Single most recent commit:
 git commit --amend --no-edit -s
 
@@ -112,7 +115,7 @@ git commit --amend --no-edit -s
 git rebase --signoff HEAD~N
 ```
 
-Pull requests are automatically verified against [`.github/workflows/dco.yml`](.github/workflows/dco.yml). Commits recorded prior to DCO adoption on December 7, 2026 (`1796635800`) are grandfathered; all new commits require a `Signed-off-by` trailer.
+Pull requests and pushes are automatically verified against [`.github/workflows/dco.yml`](.github/workflows/dco.yml). Older commits recorded prior to `2026-12-07T14:58:00Z` (`1796655480`) are grandfathered even if unsigned; every new commit from that point forward strictly requires a `Signed-off-by` trailer.
 
 ---
 
