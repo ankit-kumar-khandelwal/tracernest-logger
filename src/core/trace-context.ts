@@ -199,6 +199,7 @@ export class TraceContextManager {
       const key = safeDecode(kvPart.slice(0, eqIdx).trim());
       const value = safeDecode(kvPart.slice(eqIdx + 1).trim());
       if (!key || CONTROL_CHAR_REGEX.test(key) || CONTROL_CHAR_REGEX.test(value)) continue;
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
 
       const keyLower = key.toLowerCase();
       if (excluded.has(keyLower)) continue;

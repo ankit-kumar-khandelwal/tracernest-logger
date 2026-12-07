@@ -18,7 +18,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 
 const rootDir = path.resolve(__dirname, '..');
@@ -111,9 +111,9 @@ const createTarArchive = (sourceDir, targetArchive, isZip = false) => {
   const baseName = path.basename(sourceDir);
   const targetPath = path.resolve(targetArchive);
   if (isZip) {
-    execSync(`tar -a -c -f "${targetPath}" "${baseName}"`, { cwd: parent, stdio: 'pipe' });
+    execFileSync('tar', ['-a', '-c', '-f', targetPath, baseName], { cwd: parent, stdio: 'pipe' });
   } else {
-    execSync(`tar -czf "${targetPath}" "${baseName}"`, { cwd: parent, stdio: 'pipe' });
+    execFileSync('tar', ['-czf', targetPath, baseName], { cwd: parent, stdio: 'pipe' });
   }
 };
 
@@ -130,7 +130,12 @@ createTarArchive(laravelBundleDir, laravelTarGz, false);
 // 6. Generate NPM Pack Tarball
 console.log(`[5/6] Generating official NPM pack tarball...`);
 const npmCacheDir = path.join(rootDir, '.npm-cache');
-execSync(`npm pack --pack-destination "${releaseDir}" --cache "${npmCacheDir}"`, { cwd: rootDir, stdio: 'pipe' });
+const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+execFileSync(npmCmd, ['pack', '--pack-destination', releaseDir, '--cache', npmCacheDir], {
+  cwd: rootDir,
+  stdio: 'pipe',
+  shell: process.platform === 'win32'
+});
 
 // 7. Generate README.txt & Checksums
 console.log(`[6/6] Generating SourceForge release notes and SHA256 checksums...`);

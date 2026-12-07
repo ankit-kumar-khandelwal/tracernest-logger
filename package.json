@@ -26,6 +26,8 @@
     "assets",
     "socket.yml",
     "LICENSE",
+    "DCO",
+    "GOVERNANCE.md",
     "README.md",
     "CHANGELOG.md",
     "!dist/tests/**",

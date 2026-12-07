@@ -27,15 +27,42 @@ class TracerNestController
 
     public function __construct()
     {
-        $this->prefix = config('tracernest.table_prefix', 'tracenest_');
+        $rawPrefix = (string) config('tracernest.table_prefix', 'tracenest_');
+        $this->prefix = preg_match('/^[a-zA-Z0-9_]+$/', $rawPrefix) === 1 ? $rawPrefix : 'tracenest_';
         $this->tableLogs = $this->prefix . 'logs';
         $this->tableUsers = $this->prefix . 'users';
         $this->tableAlerts = $this->prefix . 'alerts';
         $this->tableAudit = $this->prefix . 'audit';
         $this->tableMeta = $this->prefix . 'meta';
 
-        $this->secret = config('tracernest.key', env('APP_KEY', 'default-tracernest-secret-key-32'));
         $this->ensureSchema();
+        $this->secret = $this->resolveSigningSecret();
+    }
+
+    /**
+     * Resolves or provisions a high-entropy signing key without hardcoded literals.
+     */
+    protected function resolveSigningSecret(): string
+    {
+        $configured = trim((string) (config('tracernest.key') ?: config('app.key', '')));
+        if (strlen($configured) >= 16) {
+            return $configured;
+        }
+
+        try {
+            $row = $this->db()->table($this->tableMeta)->where('key', 'tracernest_signing_key')->first();
+            if ($row && is_string($row->value) && strlen($row->value) >= 32) {
+                return $row->value;
+            }
+            $generated = bin2hex(random_bytes(32));
+            $this->db()->table($this->tableMeta)->updateOrInsert(
+                ['key' => 'tracernest_signing_key'],
+                ['value' => $generated]
+            );
+            return $generated;
+        } catch (\Throwable $e) {
+            return bin2hex(random_bytes(32));
+        }
     }
 
     /**
@@ -312,12 +339,16 @@ class TracerNestController
         $hasUsers = $this->db()->table($this->tableUsers)->count() > 0;
         return response()->json([
             'initialized' => $hasUsers,
-            'setupDisabled' => false,
+            'setupDisabled' => (bool) config('tracernest.disable_setup_api', false),
         ]);
     }
 
     public function setup(Request $request): JsonResponse
     {
+        if (config('tracernest.disable_setup_api', false)) {
+            return response()->json(['error' => 'Web setup API is disabled'], 403);
+        }
+
         $userCount = $this->db()->table($this->tableUsers)->count();
         if ($userCount > 0) {
             return response()->json(['error' => 'System is already initialized. Please sign in.'], 400);
@@ -326,12 +357,12 @@ class TracerNestController
         $username = strtolower(trim((string) $request->input('username', '')));
         $password = (string) $request->input('password', '');
 
-        if (!$username || !$password) {
-            return response()->json(['error' => 'Username and password are required'], 400);
+        if (!$username || strlen($password) < 8) {
+            return response()->json(['error' => 'Username and a password of at least 8 characters are required'], 400);
         }
 
         $salt = bin2hex(random_bytes(16));
-        $hash = hash_pbkdf2('sha256', $password, $salt, 10000, 64);
+        $hash = $this->hashPassword($password, $salt);
         $userId = 'user_admin_' . bin2hex(random_bytes(4));
 
         $this->db()->table($this->tableUsers)->insert([
@@ -357,7 +388,7 @@ class TracerNestController
                 'permissions' => $this->getPermissions('admin'),
                 'mustChangePassword' => false,
             ],
-        ], 201)->cookie('tracernest_token', $token, 1440, '/', null, $request->isSecure(), true);
+        ], 201)->cookie('tracernest_token', $token, 1440, '/', null, $request->isSecure(), true, false, 'lax');
     }
 
     public function login(Request $request): JsonResponse
@@ -371,10 +402,13 @@ class TracerNestController
 
         $userCount = $this->db()->table($this->tableUsers)->count();
 
-        // Auto-provision initial administrator if no users exist
-        if ($userCount === 0) {
+        // Auto-provision initial administrator if no users exist (unless setup API is disabled)
+        if ($userCount === 0 && !config('tracernest.disable_setup_api', false)) {
+            if (strlen($password) < 8) {
+                return response()->json(['error' => 'Initial administrator password must be at least 8 characters'], 400);
+            }
             $salt = bin2hex(random_bytes(16));
-            $hash = hash_pbkdf2('sha256', $password, $salt, 10000, 64);
+            $hash = $this->hashPassword($password, $salt);
             $userId = 'user_admin_' . bin2hex(random_bytes(4));
 
             $this->db()->table($this->tableUsers)->insert([
@@ -391,14 +425,8 @@ class TracerNestController
 
         $user = $this->db()->table($this->tableUsers)->where('username', $username)->first();
 
-        if (!$user) {
-            $this->recordAudit('AUTH_LOGIN_FAILED', null, $username, $request->ip());
-            return response()->json(['error' => 'Invalid username or password'], 401);
-        }
-
-        $expectedHash = hash_pbkdf2('sha256', $password, $user->salt, 10000, 64);
-        if (!hash_equals($user->password_hash, $expectedHash) && !password_verify($password, $user->password_hash)) {
-            $this->recordAudit('AUTH_LOGIN_FAILED', $user->id, $username, $request->ip());
+        if (!$user || !$this->verifyPassword($password, (string) $user->salt, (string) $user->password_hash)) {
+            $this->recordAudit('AUTH_LOGIN_FAILED', $user->id ?? null, $username, $request->ip());
             return response()->json(['error' => 'Invalid username or password'], 401);
         }
 
@@ -415,7 +443,7 @@ class TracerNestController
                 'mustChangePassword' => (bool) $user->must_change_password,
             ],
             'mustChangePassword' => (bool) $user->must_change_password,
-        ])->cookie('tracernest_token', $token, 1440, '/', null, $request->isSecure(), true);
+        ])->cookie('tracernest_token', $token, 1440, '/', null, $request->isSecure(), true, false, 'lax');
     }
 
     public function reset(): JsonResponse
@@ -471,6 +499,40 @@ class TracerNestController
         return $map[$role] ?? ['logs:read', 'logs:stream'];
     }
 
+    protected function hasPermission(string $role, string $permission): bool
+    {
+        return in_array($permission, $this->getPermissions($role), true);
+    }
+
+    protected function hashPassword(string $password, string $salt): string
+    {
+        return 'pbkdf2$600000$' . hash_pbkdf2('sha256', $password, $salt, 600000, 64);
+    }
+
+    protected function verifyPassword(string $password, string $salt, string $storedHash): bool
+    {
+        if (str_starts_with($storedHash, 'pbkdf2$')) {
+            $parts = explode('$', $storedHash, 3);
+            if (count($parts) === 3 && ctype_digit($parts[1])) {
+                $iter = max(10000, min(2000000, (int) $parts[1]));
+                $derived = hash_pbkdf2('sha256', $password, $salt, $iter, 64);
+                return hash_equals($parts[2], $derived);
+            }
+            return false;
+        }
+        $legacyHash = hash_pbkdf2('sha256', $password, $salt, 10000, 64);
+        return hash_equals($storedHash, $legacyHash) || password_verify($password, $storedHash);
+    }
+
+    protected function escapeCsvCell($value): string
+    {
+        $str = (string) ($value ?? '');
+        if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1) {
+            $str = "'" . $str;
+        }
+        return '"' . str_replace('"', '""', $str) . '"';
+    }
+
     public function changePassword(Request $request): JsonResponse
     {
         $user = $this->authenticate($request);
@@ -479,12 +541,12 @@ class TracerNestController
         }
 
         $newPassword = (string) $request->input('newPassword', '');
-        if (strlen($newPassword) < 6) {
-            return response()->json(['error' => 'New password must be at least 6 characters'], 400);
+        if (strlen($newPassword) < 8) {
+            return response()->json(['error' => 'New password must be at least 8 characters'], 400);
         }
 
         $salt = bin2hex(random_bytes(16));
-        $hash = hash_pbkdf2('sha256', $newPassword, $salt, 10000, 64);
+        $hash = $this->hashPassword($newPassword, $salt);
         $tokenVersion = time();
 
         $this->db()->table($this->tableUsers)->where('id', $user->id)->update([
@@ -501,7 +563,7 @@ class TracerNestController
             'success' => true,
             'message' => 'Password updated successfully',
             'token' => $freshToken,
-        ])->cookie('tracernest_token', $freshToken, 1440, '/', null, $request->isSecure(), true);
+        ])->cookie('tracernest_token', $freshToken, 1440, '/', null, $request->isSecure(), true, false, 'lax');
     }
 
     public function logout(): JsonResponse
@@ -627,9 +689,16 @@ class TracerNestController
         ]);
     }
 
-    public function streamLogs(Request $request): StreamedResponse
+    public function streamLogs(Request $request): StreamedResponse|JsonResponse
     {
         $user = $this->authenticate($request);
+        if (!$user) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        if (!$this->hasPermission($user->role, 'logs:stream')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $lastTimestamp = (int) ($request->input('since') ?: (microtime(true) * 1000) - 2000);
         $levelFilter = $request->input('level');
         $searchFilter = strtolower(trim((string) $request->input('search', '')));
@@ -644,7 +713,7 @@ class TracerNestController
 
             // Immediately send SSE handshake event: ready so client knows connection is live
             echo "event: ready\n";
-            echo "data: " . json_encode(['clientId' => uniqid('client_', true), 'status' => 'connected']) . "\n\n";
+            echo "data: " . json_encode(['clientId' => 'client_' . bin2hex(random_bytes(8)), 'status' => 'connected']) . "\n\n";
             if (ob_get_level() > 0) ob_flush();
             flush();
 
@@ -716,6 +785,9 @@ class TracerNestController
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        if (!$this->hasPermission($user->role, 'logs:clear')) {
+            return response()->json(['error' => 'Forbidden: Admin access required'], 403);
+        }
 
         $cleared = $this->db()->table($this->tableLogs)->count();
         $this->db()->table($this->tableLogs)->truncate();
@@ -730,6 +802,9 @@ class TracerNestController
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        if (!$this->hasPermission($user->role, 'logs:export')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
 
         $format = strtolower((string) $request->input('format', 'json'));
         $rows = $this->db()->table($this->tableLogs)->orderBy('timestamp', 'desc')->limit(10000)->get();
@@ -740,9 +815,13 @@ class TracerNestController
         if ($format === 'csv') {
             $csv = "id,timestamp,iso_time,level,source,message\n";
             foreach ($rows as $r) {
-                $msg = str_replace('"', '""', $r->message);
                 $iso = date('c', (int) ($r->timestamp / 1000));
-                $csv .= "{$r->id},{$r->timestamp},\"{$iso}\",{$r->level},{$r->source},\"{$msg}\"\n";
+                $csv .= $this->escapeCsvCell($r->id) . ','
+                    . (int) $r->timestamp . ','
+                    . $this->escapeCsvCell($iso) . ','
+                    . $this->escapeCsvCell($r->level) . ','
+                    . $this->escapeCsvCell($r->source) . ','
+                    . $this->escapeCsvCell($r->message) . "\n";
             }
             return response($csv, 200, [
                 'Content-Type' => 'text/csv; charset=UTF-8',
@@ -772,6 +851,9 @@ class TracerNestController
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        if (!$this->hasPermission($user->role, 'logs:read')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
 
         $payload = $request->input('payload');
         if (!is_array($payload) || !isset($payload['ciphertext'], $payload['iv'], $payload['authTag'])) {
@@ -780,9 +862,12 @@ class TracerNestController
 
         try {
             $key = hash('sha256', $this->secret, true);
-            $ciphertext = base64_decode($payload['ciphertext']);
-            $iv = base64_decode($payload['iv']);
-            $tag = base64_decode($payload['authTag']);
+            $ciphertext = base64_decode((string) $payload['ciphertext'], true);
+            $iv = base64_decode((string) $payload['iv'], true);
+            $tag = base64_decode((string) $payload['authTag'], true);
+            if ($ciphertext === false || $iv === false || $tag === false) {
+                return response()->json(['success' => false, 'error' => 'Invalid ciphertext encoding'], 400);
+            }
 
             $decrypted = openssl_decrypt($ciphertext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
             if ($decrypted === false) {
@@ -792,16 +877,17 @@ class TracerNestController
             $json = json_decode($decrypted, true);
             return response()->json(['success' => true, 'decrypted' => $json !== null ? $json : $decrypted]);
         } catch (\Throwable $e) {
-            return response()->json(['success' => false, 'error' => $e->getMessage()], 400);
+            return response()->json(['success' => false, 'error' => 'Decryption failed'], 400);
         }
     }
 
     public function ingest(Request $request): JsonResponse
     {
         $apiKey = $request->header('x-tracernest-key') ?? $request->header('x-api-key') ?? $request->bearerToken();
-        if ($apiKey !== $this->secret) {
+        $validApiKey = $this->secret !== '' && is_string($apiKey) && $apiKey !== '' && hash_equals($this->secret, $apiKey);
+        if (!$validApiKey) {
             $user = $this->authenticate($request);
-            if (!$user) {
+            if (!$user || !$this->hasPermission($user->role, 'system:manage')) {
                 return response()->json(['error' => 'Unauthorized: Valid API key or Bearer token required'], 401);
             }
         }
@@ -832,8 +918,16 @@ class TracerNestController
     // 4. Health & System Metrics
     // =========================================================================
 
-    public function health(): JsonResponse
+    public function health(Request $request): JsonResponse
     {
+        $user = $this->authenticate($request);
+        if (!$user && config('tracernest.health_check', 'minimal') !== 'detailed') {
+            return response()->json([
+                'status' => 'healthy',
+                'timestamp' => (int) (microtime(true) * 1000),
+            ]);
+        }
+
         $load = function_exists('sys_getloadavg') ? sys_getloadavg() : [0, 0, 0];
         $totalLogs = $this->db()->table($this->tableLogs)->count();
         $hasUsers = $this->db()->table($this->tableUsers)->count() > 0;
@@ -1052,6 +1146,9 @@ class TracerNestController
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        if (!$this->hasPermission($user->role, 'users:manage')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
 
         $users = $this->db()->table($this->tableUsers)->get()->map(function ($u) {
             return [
@@ -1077,12 +1174,12 @@ class TracerNestController
         $password = (string) $request->input('password', '');
         $role = strtolower(trim((string) $request->input('role', 'operator')));
 
-        if (!$username || !$password) {
-            return response()->json(['error' => 'Username and password required'], 400);
+        if (!$username || strlen($password) < 8) {
+            return response()->json(['error' => 'Username and password of at least 8 characters required'], 400);
         }
 
-        if (!in_array($role, ['admin', 'operator', 'viewer'], true)) {
-            return response()->json(['error' => 'Invalid role. Supported: admin, operator, viewer'], 400);
+        if (!in_array($role, ['admin', 'operator', 'auditor', 'viewer'], true)) {
+            return response()->json(['error' => 'Invalid role. Supported: admin, operator, auditor, viewer'], 400);
         }
 
         $existing = $this->db()->table($this->tableUsers)->where('username', $username)->first();
@@ -1091,7 +1188,7 @@ class TracerNestController
         }
 
         $salt = bin2hex(random_bytes(16));
-        $hash = hash_pbkdf2('sha256', $password, $salt, 10000, 64);
+        $hash = $this->hashPassword($password, $salt);
         $newId = 'user_' . bin2hex(random_bytes(4));
 
         $this->db()->table($this->tableUsers)->insert([
@@ -1172,6 +1269,9 @@ class TracerNestController
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        if (!$this->hasPermission($user->role, 'alerts:manage')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
 
         $configs = $this->db()->table($this->tableAlerts)->get()->map(function ($a) {
             return [
@@ -1202,6 +1302,15 @@ class TracerNestController
         $settings = (array) $request->input('settings', []);
 
         $now = (int) (microtime(true) * 1000);
+        $saltBytes = random_bytes(16);
+        $ivBytes = random_bytes(12);
+        $encKey = hash_hkdf('sha256', $this->secret, 32, 'tracernest-alert-settings', $saltBytes);
+        $tag = '';
+        $plaintextJson = json_encode($settings) ?: '{}';
+        $ciphertextBytes = openssl_encrypt($plaintextJson, 'aes-256-gcm', $encKey, OPENSSL_RAW_DATA, $ivBytes, $tag);
+        if ($ciphertextBytes === false) {
+            return response()->json(['error' => 'Failed to encrypt alert settings'], 500);
+        }
 
         $this->db()->table($this->tableAlerts)->updateOrInsert(
             ['channel' => $channel],
@@ -1209,10 +1318,10 @@ class TracerNestController
                 'id' => 'alert_' . $channel,
                 'enabled' => $enabled ? 1 : 0,
                 'level_threshold' => $levelThreshold,
-                'ciphertext' => json_encode($settings),
-                'iv' => bin2hex(random_bytes(16)),
-                'auth_tag' => bin2hex(random_bytes(16)),
-                'salt' => bin2hex(random_bytes(16)),
+                'ciphertext' => base64_encode($ciphertextBytes),
+                'iv' => base64_encode($ivBytes),
+                'auth_tag' => base64_encode($tag),
+                'salt' => bin2hex($saltBytes),
                 'created_at' => $now,
                 'updated_at' => $now,
             ]
@@ -1227,6 +1336,9 @@ class TracerNestController
         $user = $this->authenticate($request);
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        if (!$this->hasPermission($user->role, 'alerts:manage')) {
+            return response()->json(['error' => 'Forbidden'], 403);
         }
 
         $channel = (string) $request->input('channel', '');
@@ -1245,6 +1357,9 @@ class TracerNestController
         $user = $this->authenticate($request);
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        if (!$this->hasPermission($user->role, 'audit:read')) {
+            return response()->json(['error' => 'Forbidden'], 403);
         }
 
         $limit = min((int) $request->input('limit', 100), 200);
@@ -1379,16 +1494,23 @@ class TracerNestController
     protected function createToken(string $userId, string $username, string $role, int $tokenVersion): string
     {
         $expiresAt = time() + 86400; // 24 hours
-        $payload = "{$userId}:{$username}:{$role}:{$expiresAt}:{$tokenVersion}";
-        $signature = hash_hmac('sha256', $payload, $this->secret);
-        return base64_encode("{$payload}:{$signature}");
+        $payloadJson = json_encode([
+            'uid' => $userId,
+            'u' => $username,
+            'r' => $role,
+            'exp' => $expiresAt,
+            'tv' => $tokenVersion,
+        ]);
+        $encodedPayload = rtrim(strtr(base64_encode((string) $payloadJson), '+/', '-_'), '=');
+        $signature = hash_hmac('sha256', $encodedPayload, $this->secret);
+        return $encodedPayload . '.' . $signature;
     }
 
     protected function authenticate(Request $request): ?object
     {
-        $token = $request->bearerToken() ?: $request->cookie('tracernest_token') ?: $request->input('token');
+        $token = $request->bearerToken() ?: $request->cookie('tracernest_token');
 
-        // Support short-lived single-use ticket for EventSource SSE stream
+        // Support short-lived ticket for EventSource SSE stream
         if (!$token && $request->has('ticket')) {
             $rawTicket = base64_decode((string) $request->input('ticket'), true);
             if ($rawTicket) {
@@ -1412,27 +1534,31 @@ class TracerNestController
             }
         }
 
-        if (!$token) return null;
+        if (!$token || !is_string($token)) return null;
 
-        $decoded = base64_decode($token, true);
-        if (!$decoded) return null;
+        $segments = explode('.', $token, 2);
+        if (count($segments) === 2) {
+            [$encodedPayload, $signature] = $segments;
+            $expectedSig = hash_hmac('sha256', $encodedPayload, $this->secret);
+            if (!hash_equals($expectedSig, $signature)) return null;
 
-        $parts = explode(':', $decoded);
-        if (count($parts) < 6) return null;
+            $decodedJson = base64_decode(strtr($encodedPayload, '-_', '+/'), true);
+            $claims = is_string($decodedJson) ? json_decode($decodedJson, true) : null;
+            if (!is_array($claims) || !isset($claims['uid'], $claims['exp'], $claims['tv'])) return null;
+            if (time() > (int) $claims['exp']) return null;
 
-        [$userId, $username, $role, $expiresAt, $tokenVersion, $signature] = $parts;
+            $dbUser = $this->db()->table($this->tableUsers)->where('id', (string) $claims['uid'])->first();
+            if (!$dbUser || (int) ($dbUser->token_version ?? 1) !== (int) $claims['tv']) {
+                return null;
+            }
 
-        if (time() > (int) $expiresAt) return null;
+            return (object) [
+                'id' => $dbUser->id,
+                'username' => $dbUser->username,
+                'role' => $dbUser->role,
+            ];
+        }
 
-        $payload = "{$userId}:{$username}:{$role}:{$expiresAt}:{$tokenVersion}";
-        $expectedSig = hash_hmac('sha256', $payload, $this->secret);
-
-        if (!hash_equals($expectedSig, $signature)) return null;
-
-        return (object) [
-            'id' => $userId,
-            'username' => $username,
-            'role' => $role,
-        ];
+        return null;
     }
 }

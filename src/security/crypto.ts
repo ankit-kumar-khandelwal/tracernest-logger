@@ -1,6 +1,25 @@
-import { randomBytes, scryptSync, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 export class CryptoSecurity {
+  /**
+   * Timing-safe string comparison using zero-padded equal-length buffers and native timingSafeEqual.
+   */
+  public static constantTimeEqual(a: string, b: string): boolean {
+    if (typeof a !== 'string' || typeof b !== 'string') {
+      return false;
+    }
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    const maxLen = Math.max(bufA.length, bufB.length);
+    if (maxLen === 0) {
+      return true;
+    }
+    const paddedA = Buffer.alloc(maxLen);
+    const paddedB = Buffer.alloc(maxLen);
+    bufA.copy(paddedA);
+    bufB.copy(paddedB);
+    return timingSafeEqual(paddedA, paddedB) && bufA.length === bufB.length;
+  }
   /**
    * Generates a cryptographically strong random hex secret
    */

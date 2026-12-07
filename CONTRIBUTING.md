@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to **TracerNest Logger**! Open-source contributions from the community help make TracerNest faster, more secure, and more reliable for everyone.
 
-By contributing to this repository, you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md).
+By contributing to this repository, you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md) and our project [Governance & Continuity Policy](GOVERNANCE.md).
 
 ---
 
@@ -86,18 +86,49 @@ Every feature addition or bug fix **must** be accompanied by automated tests:
 
 ---
 
+## Developer Certificate of Origin (DCO)
+
+By contributing to TracerNest Logger, you certify that you agree to the terms of the **[Developer Certificate of Origin (DCO) v1.1](DCO)** ([developercertificate.org](https://developercertificate.org/)).
+
+Every commit in a pull request **must** include a `Signed-off-by` line using your real name and email address:
+
+```text
+Signed-off-by: Your Name <your.email@example.com>
+```
+
+Git can append this automatically when committing using the `-s` / `--signoff` flag:
+
+```bash
+git commit -s -m "feat: describe your change"
+```
+
+If you already committed changes without signing off, you can retroactively add the DCO trailer before pushing:
+
+```bash
+# Single most recent commit:
+git commit --amend --no-edit -s
+
+# Multiple commits in your branch (replace N with commit count):
+git rebase --signoff HEAD~N
+```
+
+Pull requests are automatically verified against [`.github/workflows/dco.yml`](.github/workflows/dco.yml). Commits recorded prior to DCO adoption on December 7, 2026 (`1796635800`) are grandfathered; all new commits require a `Signed-off-by` trailer.
+
+---
+
 ## Submitting a Pull Request (PR)
 
 1. **Keep PRs Focused:** Submit one PR per logical bug fix or feature. Avoid bundling unrelated refactorings or cosmetic changes into a single PR.
-2. **Verify Pre-Publish Checks:** Ensure the full pipeline passes:
+2. **Sign Off Your Commits (DCO):** Ensure every commit includes a valid `Signed-off-by` line (`git commit -s`).
+3. **Verify Pre-Publish Checks:** Ensure the full pipeline passes:
    ```bash
    npm run prepublishOnly
    ```
-3. **Commit Messages:** Write clear, concise commit messages following standard conventions:
+4. **Commit Messages:** Write clear, concise commit messages following standard conventions:
    - `fix: prevent memory leak in request body streaming`
    - `feat: add custom regex exclusion rule support`
    - `docs: update trusted proxy configuration examples`
-4. **Open Pull Request:** Push your branch to GitHub and open a PR against `main`. Provide a descriptive summary of your changes, referencing any relevant issue numbers.
+5. **Open Pull Request:** Push your branch to GitHub and open a PR against `main`. Provide a descriptive summary of your changes, referencing any relevant issue numbers.
 
 ---
 
