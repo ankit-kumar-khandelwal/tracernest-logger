@@ -81,7 +81,7 @@ jobs:
               continue
             fi
 
-            if echo "$MSG" | grep -qE '^Signed-off-by:[[:space:]]+[^<>]+[[:space:]]+<[^<>\s]+@[^<>\s]+\.[^<>\s]+>[[:space:]]*$'; then
+            if echo "$MSG" | grep -qE '^Signed-off-by:[[:space:]]+[^<>]+[[:space:]]+<[^<>[:space:]]+@[^<>[:space:]]+\.[^<>[:space:]]+>[[:space:]]*$'; then
               echo "PASS: $SHA ($AUTHOR)"
               PASSED=$((PASSED + 1))
             else
