@@ -18,7 +18,7 @@ set -o pipefail
 cd "$SRC/tracernest-logger"
 
 PROJECT_NAME="${PROJECT_NAME:-tracernest-logger}"
-FUZZ_DIR="oss-fuzz"
+FUZZ_DIR="fuzz"
 
 echo "Node.js version: $(node --version)"
 echo "npm version: $(npm --version)"
