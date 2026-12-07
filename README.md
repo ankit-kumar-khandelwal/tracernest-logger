@@ -1262,6 +1262,7 @@ We welcome contributions of all forms from the community!
 - **[Code of Conduct](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CODE_OF_CONDUCT.md):** Standards and expectations for an inclusive, welcoming community.
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.
 - **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting (`security@tracernest.online`) and security architecture details.
+- **[OSS-Fuzz & Continuous Fuzzing](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/oss-fuzz/README.md):** Coverage-guided Jazzer.js harnesses (`fuzz/`) and upstream OSS-Fuzz configuration (`oss-fuzz/`).
 - **[Changelog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CHANGELOG.md):** Release history and migration notes.
 - **[1-Year Roadmap](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ROADMAP.md):** 12-month plan (`Dec 2026 – Dec 2027`) for universal npm/runtime compatibility, security hardening, and global adoption.
 - **Official Contact Channels:** Maintainer (`ankit@tracernest.online`) · General Inquiries (`info@tracernest.online`) · Technical Support (`support@tracernest.online`) · Security Disclosures (`security@tracernest.online`)

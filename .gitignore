@@ -23,4 +23,5 @@ Thumbs.db
 -p
 .tracernest
 artifacts
+fuzz/artifacts/
 

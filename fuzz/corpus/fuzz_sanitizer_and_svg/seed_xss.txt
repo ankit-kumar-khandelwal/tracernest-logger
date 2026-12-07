@@ -1,0 +1,1 @@
+Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig {"password":"abc"} <svg><a xlink:href="&#106;avascript:alert(1)"><foreignObject><script>alert(1)</script></foreignObject></a></svg>

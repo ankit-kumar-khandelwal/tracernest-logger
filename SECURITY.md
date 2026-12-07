@@ -103,6 +103,15 @@ project:
 
 ---
 
+## Continuous Fuzzing (OSS-Fuzz & Jazzer.js)
+
+TracerNest Logger includes coverage-guided fuzz harnesses under [`fuzz/`](fuzz/) targeting ReDoS/regex compilation, ANSI/HTML/SVG sanitization, W3C Trace Context parsing, real client-IP extraction, timing-safe/AEAD error handling, and prototype-pollution resilience:
+
+- **OSS-Fuzz Project Definition:** [`oss-fuzz/`](oss-fuzz/) (`project.yaml`, `Dockerfile`, `build.sh`) configured for `language: javascript` (`libfuzzer` / `@jazzer.js/core`) — ready for upstream onboarding in [`google/oss-fuzz`](https://github.com/google/oss-fuzz). See [`oss-fuzz/README.md`](oss-fuzz/README.md) for local verification and PR instructions.
+- **GitHub Actions Continuous Fuzzing:** [`.github/workflows/oss-fuzz.yml`](.github/workflows/oss-fuzz.yml) runs deterministic seed/mutation regression tests (`dist/tests/fuzz.test.js`) plus live coverage-guided Jazzer.js fuzzing on pull requests, `main` pushes, and weekly schedules while preserving zero runtime dependencies (`dependencies: {}`).
+
+---
+
 ## Security Advisories & CVEs
 
 Historical security reviews, audit reports, and vulnerability remediation disclosures are documented in the [`artifacts/security-review.md`](artifacts/security-review.md) ledger.
