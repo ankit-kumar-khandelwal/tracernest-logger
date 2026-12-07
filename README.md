@@ -1233,7 +1233,8 @@ Complete architectural guides and deep dives are available in the [`docs/`](http
 | [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md)                   | Docker, Kubernetes, Nginx, and multi-instance clusters.         |
 | [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md)                     | Native telemetry flight recorder for Laravel 13, 12 & 11.       |
 | [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md)              | Solutions to common operational edge cases.                     |
-| [**Architecture Deep Dive**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md)                | Internal component topology and memory lifecycles.              |
+| [**Architecture Guide (Overview & v2.1 Topology)**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ARCHITECTURE.md) | End-to-end system topology, startup order, security primitives, Laravel bridge, telemetry collector, and CI/CD architecture. |
+| [**Architecture Deep Dive (`docs/`)**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md) | Internal component breakdown and memory lifecycles. |
 | [**Production Debugging Playbook**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/production-debugging.md) | Step-by-step incident response playbook.                        |
 
 ---
@@ -1254,6 +1255,7 @@ Current Release: **`2.0.3`**
 
 We welcome contributions of all forms from the community!
 
+- **[Architecture Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ARCHITECTURE.md):** Full system architecture, data flows, storage/crypto design, and supply-chain pipeline.
 - **[Project Governance, Roles & Continuity](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/GOVERNANCE.md):** Decision-making model, maintainer roles & responsibilities, 7-day access continuity plan, and bus factor (`>= 2`) policy.
 - **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, DCO sign-off (`git commit -s`), and PR submission guidelines.
 - **[Developer Certificate of Origin (DCO)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/DCO):** [DCO v1.1](https://developercertificate.org/) contributor certification terms required on all commits.
@@ -1261,6 +1263,7 @@ We welcome contributions of all forms from the community!
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.
 - **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting (`security@tracernest.online`) and security architecture details.
 - **[Changelog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CHANGELOG.md):** Release history and migration notes.
+- **[1-Year Roadmap](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ROADMAP.md):** 12-month plan (`Dec 2026 – Dec 2027`) for universal npm/runtime compatibility, security hardening, and global adoption.
 - **Official Contact Channels:** Maintainer (`ankit@tracernest.online`) · General Inquiries (`info@tracernest.online`) · Technical Support (`support@tracernest.online`) · Security Disclosures (`security@tracernest.online`)
 
 ---
