@@ -31,6 +31,8 @@
     "GOVERNANCE.md",
     "ROADMAP.md",
     "THREAT_MODEL.md",
+    "sbom.spdx.json",
+    "vex.json",
     "README.md",
     "CHANGELOG.md",
     "sbom.cyclonedx.json",

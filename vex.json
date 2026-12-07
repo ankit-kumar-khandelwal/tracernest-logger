@@ -1,0 +1,11 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/vex.json",
+  "author": "TracerNest-Logger Security Response Team <security@tracernest.online>",
+  "role": "Lead Maintainer & Security Response Team",
+  "timestamp": "2026-12-07T17:55:00Z",
+  "last_updated": "2026-12-07T17:55:00Z",
+  "version": 1,
+  "tooling": "Manual PSIRT Assessment + CodeQL + OpenSSF Scorecard + Jazzer.js OSS-Fuzz + Socket.dev",
+  "statements": []
+}
