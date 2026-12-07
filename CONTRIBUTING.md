@@ -112,7 +112,7 @@ git commit --amend --no-edit -s
 git rebase --signoff HEAD~N
 ```
 
-Pull requests are automatically verified against [`.github/workflows/dco.yml`](.github/workflows/dco.yml).
+Pull requests are automatically verified against [`.github/workflows/dco.yml`](.github/workflows/dco.yml). Commits recorded prior to DCO adoption on December 7, 2026 (`1796635800`) are grandfathered; all new commits require a `Signed-off-by` trailer.
 
 ---
 

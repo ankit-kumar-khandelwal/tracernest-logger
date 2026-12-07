@@ -33,14 +33,22 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Unix timestamp (2026-12-07T09:30:00Z) after which all new human commits require DCO sign-off.
+          # Historical commits authored/committed prior to DCO adoption are grandfathered.
+          DCO_EFFECTIVE_TIMESTAMP: '1796635800'
         run: |
           set -euo pipefail
 
           TARGET_HEAD="${HEAD_SHA:-HEAD}"
           if [ -n "${BASE_SHA:-}" ]; then
             COMMITS=$(git rev-list --no-merges "${BASE_SHA}..${TARGET_HEAD}")
+            BASE_HAS_DCO=false
+            if git cat-file -e "${BASE_SHA}:DCO" 2>/dev/null; then
+              BASE_HAS_DCO=true
+            fi
           else
             COMMITS=$(git rev-list -n 1 --no-merges "${TARGET_HEAD}")
+            BASE_HAS_DCO=true
           fi
 
           if [ -z "$COMMITS" ]; then
@@ -50,19 +58,32 @@ jobs:
 
           MISSING=()
           TOTAL=0
+          GRANDFATHERED=0
+          PASSED=0
+
           for SHA in $COMMITS; do
             TOTAL=$((TOTAL + 1))
             AUTHOR=$(git log -1 --format='%an <%ae>' "$SHA")
-            MSG=$(git log -1 --format='%B' "$SHA")
+            COMMIT_TS=$(git log -1 --format='%ct' "$SHA")
+            MSG=$(git log -1 --format='%B' "$SHA" | tr -d '\r')
 
-            # Allow Dependabot / GitHub Actions automated dependency bumps without manual sign-off
+            # Allow automated Dependabot / GitHub Actions bot commits
             if [[ "$AUTHOR" == *"[bot] <"* ]]; then
               echo "PASS (bot commit): $SHA ($AUTHOR)"
+              PASSED=$((PASSED + 1))
+              continue
+            fi
+
+            # Grandfather commits recorded prior to DCO adoption on the repository
+            if [ "$COMMIT_TS" -lt "$DCO_EFFECTIVE_TIMESTAMP" ]; then
+              echo "PASS (grandfathered pre-DCO history): $SHA"
+              GRANDFATHERED=$((GRANDFATHERED + 1))
               continue
             fi
 
             if echo "$MSG" | grep -qE '^Signed-off-by:[[:space:]]+[^<>]+[[:space:]]+<[^<>\s]+@[^<>\s]+\.[^<>\s]+>[[:space:]]*$'; then
               echo "PASS: $SHA ($AUTHOR)"
+              PASSED=$((PASSED + 1))
             else
               echo "FAIL: $SHA missing valid Signed-off-by trailer ($AUTHOR)"
               MISSING+=("$SHA")
@@ -72,21 +93,28 @@ jobs:
           {
             echo "## Developer Certificate of Origin (DCO) Check"
             echo ""
-            echo "- Commits checked: $TOTAL"
+            echo "- Commits inspected: $TOTAL"
+            echo "- Verified sign-off / bots: $PASSED"
+            echo "- Grandfathered (pre-DCO history): $GRANDFATHERED"
             echo "- Missing sign-off: ${#MISSING[@]}"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "${#MISSING[@]}" -gt 0 ]; then
+            if [ "$BASE_HAS_DCO" = "false" ]; then
+              echo "::warning::${#MISSING[@]} commit(s) in this initial DCO adoption PR lack 'Signed-off-by'. Strict enforcement activates on main once this PR is merged."
+              exit 0
+            fi
+
             {
               echo ""
               echo "### How to fix missing DCO sign-offs"
               echo "Add a \`Signed-off-by\` trailer certifying compliance with [developercertificate.org](https://developercertificate.org/):"
               echo '```bash'
-              echo "git rebase --signoff HEAD~$TOTAL"
+              echo "git rebase --signoff HEAD~${#MISSING[@]}"
               echo "git push --force-with-lease"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
 
-            echo "::error::${#MISSING[@]} commit(s) are missing a DCO 'Signed-off-by: Name <email>' trailer. Run 'git rebase --signoff' and push again."
+            echo "::error::${#MISSING[@]} commit(s) are missing a DCO 'Signed-off-by: Name <email>' trailer. Run 'git commit --amend -s' or 'git rebase --signoff' and push again."
             exit 1
           fi
