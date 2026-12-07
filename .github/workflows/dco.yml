@@ -4,11 +4,16 @@ on:
   pull_request:
     branches:
       - main
+      - developer
     types:
       - opened
       - synchronize
       - reopened
       - ready_for_review
+  push:
+    branches:
+      - main
+      - developer
   workflow_dispatch:
 
 permissions: read-all
@@ -31,24 +36,25 @@ jobs:
       - name: Check Commit Signed-off-by Trailers
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Unix timestamp (2026-12-07T09:30:00Z) after which all new human commits require DCO sign-off.
-          # Historical commits authored/committed prior to DCO adoption are grandfathered.
-          DCO_EFFECTIVE_TIMESTAMP: '1796635800'
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Unix timestamp (2026-12-07T14:58:00Z) after which all commits strictly require DCO sign-off.
+          # Older historical commits recorded before this cutoff are grandfathered even if unsigned.
+          DCO_EFFECTIVE_TIMESTAMP: '1796655480'
         run: |
           set -euo pipefail
 
           TARGET_HEAD="${HEAD_SHA:-HEAD}"
-          if [ -n "${BASE_SHA:-}" ]; then
+          ZERO_SHA="0000000000000000000000000000000000000000"
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "${BASE_SHA:-}" ]; then
             COMMITS=$(git rev-list --no-merges "${BASE_SHA}..${TARGET_HEAD}")
-            BASE_HAS_DCO=false
-            if git cat-file -e "${BASE_SHA}:DCO" 2>/dev/null; then
-              BASE_HAS_DCO=true
-            fi
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != "$ZERO_SHA" ] && git merge-base --is-ancestor "$BEFORE_SHA" "$TARGET_HEAD" 2>/dev/null; then
+            COMMITS=$(git rev-list --no-merges "${BEFORE_SHA}..${TARGET_HEAD}")
           else
             COMMITS=$(git rev-list -n 1 --no-merges "${TARGET_HEAD}")
-            BASE_HAS_DCO=true
           fi
 
           if [ -z "$COMMITS" ]; then
@@ -74,7 +80,7 @@ jobs:
               continue
             fi
 
-            # Grandfather commits recorded prior to DCO adoption on the repository
+            # Grandfather historical commits recorded prior to DCO enforcement cutoff
             if [ "$COMMIT_TS" -lt "$DCO_EFFECTIVE_TIMESTAMP" ]; then
               echo "PASS (grandfathered pre-DCO history): $SHA"
               GRANDFATHERED=$((GRANDFATHERED + 1))
@@ -93,6 +99,7 @@ jobs:
           {
             echo "## Developer Certificate of Origin (DCO) Check"
             echo ""
+            echo "- Effective strict cutoff (UTC): \`2026-12-07T14:58:00Z\` (\`$DCO_EFFECTIVE_TIMESTAMP\`)"
             echo "- Commits inspected: $TOTAL"
             echo "- Verified sign-off / bots: $PASSED"
             echo "- Grandfathered (pre-DCO history): $GRANDFATHERED"
@@ -100,11 +107,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "${#MISSING[@]}" -gt 0 ]; then
-            if [ "$BASE_HAS_DCO" = "false" ]; then
-              echo "::warning::${#MISSING[@]} commit(s) in this initial DCO adoption PR lack 'Signed-off-by'. Strict enforcement activates on main once this PR is merged."
-              exit 0
-            fi
-
             {
               echo ""
               echo "### How to fix missing DCO sign-offs"

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Enforce Developer Certificate of Origin (DCO v1.1) Signed-off-by trailer on all new commits.
+
+MSG_FILE="$1"
+
+# Skip automated merge commit prompts when MERGE_HEAD is active
+GIT_DIR_PATH="$(git rev-parse --git-dir 2>/dev/null || echo .git)"
+if [ -f "$GIT_DIR_PATH/MERGE_HEAD" ]; then
+  exit 0
+fi
+
+if ! tr -d '\r' < "$MSG_FILE" | grep -qE '^Signed-off-by:[[:space:]]+[^<>]+[[:space:]]+<[^<>[:space:]]+@[^<>[:space:]]+\.[^<>[:space:]]+>[[:space:]]*$'; then
+  echo "" >&2
+  echo "ERROR: Commit rejected — missing DCO 'Signed-off-by: Name <email>' trailer." >&2
+  echo "Re-run with '-s' to certify the Developer Certificate of Origin (DCO v1.1):" >&2
+  echo "  git commit -s -m \"your message\"" >&2
+  echo "See DCO and CONTRIBUTING.md for details." >&2
+  echo "" >&2
+  exit 1
+fi
