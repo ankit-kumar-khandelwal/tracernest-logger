@@ -68,8 +68,8 @@ Examples:
   const rawDialect = (getArg('--dialect') || 'sqlite').toLowerCase();
   const dialect: 'sqlite' | 'mysql' | 'postgres' =
     rawDialect === 'mysql' ? 'mysql' :
-    (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
-    'sqlite';
+      (rawDialect === 'postgres' || rawDialect === 'postgresql') ? 'postgres' :
+        'sqlite';
   const pgUrl = getArg('--pg-url');
   const masterKey = getArg('--key');
   const title = getArg('--title') || 'TracerNest Telemetry';

@@ -1,0 +1,129 @@
+name: OSSF Scorecard Supply-Chain Security
+
+on:
+  # Only the default branch is supported by Scorecard for branch-protection checks
+  branch_protection_rule:
+  schedule:
+    # Weekly scan on Mondays at 01:30 UTC
+    - cron: '30 1 * * 1'
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      min_score:
+        description: 'Optional minimum Scorecard score (0-10) to enforce; 0 disables failure threshold'
+        required: false
+        default: '0'
+        type: string
+
+# Declare default permissions as read-only for all jobs
+permissions: read-all
+
+jobs:
+  analysis:
+    name: Scorecard Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Needed to upload SARIF results to GitHub Code Scanning dashboard
+      security-events: write
+      # Needed to request OIDC token for publishing results (v2+)
+      id-token: write
+      # Needed to read repository contents
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Run OSSF Scorecard Analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Public repository: publish results to the OpenSSF Scorecard API & badge
+          publish_results: true
+
+      - name: Print & Summarize Scorecard Score
+        if: always()
+        shell: bash
+        env:
+          MIN_SCORE: ${{ inputs.min_score }}
+        run: |
+          if [ ! -f results.sarif ]; then
+            echo "::warning::results.sarif was not generated."
+            exit 0
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("results.sarif", "utf8"));
+            const run = (data.runs && data.runs[0]) || {};
+            const props = run.properties || {};
+            const rules = (run.tool && run.tool.driver && run.tool.driver.rules) || [];
+            const results = run.results || [];
+            const rawScore = props.score ?? props.aggregateScore ?? null;
+
+            console.log("=== OSSF Scorecard Summary ===");
+            if (rawScore !== null && rawScore !== undefined) {
+              console.log(`Aggregate Score: ${rawScore} / 10`);
+            } else {
+              console.log("Aggregate Score: view detailed check findings below or in Security -> Code scanning.");
+            }
+
+            const lines = [];
+            lines.push("## OSSF Scorecard Report");
+            if (rawScore !== null && rawScore !== undefined) {
+              lines.push(`**Aggregate Score:** \`${rawScore} / 10\``);
+            }
+            lines.push("");
+            lines.push("| Check / Rule | Result Summary |");
+            lines.push("| :--- | :--- |");
+
+            if (results.length > 0) {
+              for (const r of results) {
+                const msg = (r.message && r.message.text ? r.message.text : "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
+                console.log(`- [${r.ruleId}] (${r.level || "info"}): ${msg}`);
+                lines.push(`| \`${r.ruleId}\` | ${msg} |`);
+              }
+            } else if (rules.length > 0) {
+              for (const rule of rules) {
+                const desc = (rule.shortDescription && rule.shortDescription.text ? rule.shortDescription.text : "").replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
+                console.log(`- [${rule.id}]: ${desc}`);
+                lines.push(`| \`${rule.id}\` | ${desc} |`);
+              }
+            }
+
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            }
+
+            const minRaw = (process.env.MIN_SCORE || "0").trim();
+            if (!/^\d+(\.\d+)?$/.test(minRaw)) {
+              console.error(`Invalid min_score input: ${minRaw}`);
+              process.exit(1);
+            }
+            const minScore = Number(minRaw);
+            if (minScore > 0 && typeof rawScore === "number" && rawScore < minScore) {
+              console.error(`Scorecard score ${rawScore} is below minimum threshold ${minScore}`);
+              process.exit(1);
+            }
+          '
+
+      - name: Upload Scorecard SARIF Artifact
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: SARIF file
+          path: results.sarif
+          retention-days: 5
+          if-no-files-found: warn
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: results.sarif
