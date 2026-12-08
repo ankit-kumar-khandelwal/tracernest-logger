@@ -8,7 +8,7 @@ const { cleanIp, isTrustedProxy, extractClientIp } = require('../dist/security/c
 const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
 
 /**
- * OSS-Fuzz / Jazzer.js harness for W3C Trace Context parsers and proxy/IP extraction.
+ * ClusterFuzzLite harness for W3C Trace Context parsers and proxy/IP extraction.
  * @param {Buffer} data
  */
 module.exports.fuzz = function (data) {

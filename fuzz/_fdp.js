@@ -1,13 +1,11 @@
 'use strict';
 
-let NativeFuzzedDataProvider = null;
-try {
-  ({ FuzzedDataProvider: NativeFuzzedDataProvider } = require('@jazzer.js/core'));
-} catch {
-  // Optional in standalone regression mode; falls back to built-in Buffer reader.
-}
-
-class FallbackFuzzedDataProvider {
+/**
+ * Dependency-free Node.js FuzzedDataProvider for ClusterFuzzLite harnesses.
+ * Deterministically slices raw fuzzing Buffers into booleans, bounded integers,
+ * and UTF-8 / ASCII strings without external dependencies.
+ */
+class FuzzedDataProvider {
   constructor(data) {
     this._buf = Buffer.isBuffer(data) ? data : Buffer.from(data || '');
     this._offset = 0;
@@ -49,11 +47,7 @@ class FallbackFuzzedDataProvider {
 }
 
 function createFuzzedDataProvider(data) {
-  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data || '');
-  if (NativeFuzzedDataProvider) {
-    return new NativeFuzzedDataProvider(buf);
-  }
-  return new FallbackFuzzedDataProvider(buf);
+  return new FuzzedDataProvider(Buffer.isBuffer(data) ? data : Buffer.from(data || ''));
 }
 
-module.exports = { createFuzzedDataProvider };
+module.exports = { FuzzedDataProvider, createFuzzedDataProvider };

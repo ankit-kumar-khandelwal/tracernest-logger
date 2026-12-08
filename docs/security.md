@@ -505,7 +505,7 @@ Project maintainers are responsible for enforcing remediation thresholds, review
 - Software Bill of Materials (SBOM): [`sbom.spdx.json`](../sbom.spdx.json)
 - Threat Modeling (STRIDE): [`THREAT_MODEL.md`](../THREAT_MODEL.md)
 - Root Security Policy: [`SECURITY.md`](../SECURITY.md)
-- OSS-Fuzz & Continuous Fuzzing: [`oss-fuzz/README.md`](../oss-fuzz/README.md)
+- ClusterFuzzLite Continuous Fuzzing: [`.clusterfuzzlite/README.md`](../.clusterfuzzlite/README.md)
 - Security Advisories: https://github.com/ankit-kumar-khandelwal/tracernest-logger/security/advisories
 - CI/CD Workflows: https://github.com/ankit-kumar-khandelwal/tracernest-logger/tree/main/.github/workflows
 
@@ -596,7 +596,7 @@ Project maintainers must periodically review security scanning configurations, e
 
 #### Security Tooling
 
-TracerNest-Logger enforces `dependencies: {}` and uses Socket.dev, CodeQL, OpenSSF Scorecard, and Jazzer.js continuous fuzzing integrated with GitHub repository rulesets to support continuous software supply chain security enforcement.
+TracerNest-Logger enforces `dependencies: {}` and uses Socket.dev, CodeQL, OpenSSF Scorecard, and dependency-free ClusterFuzzLite continuous fuzzing integrated with GitHub repository rulesets to support continuous software supply chain security enforcement.
 
 ---
 

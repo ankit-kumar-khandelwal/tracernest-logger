@@ -1,3 +1,4 @@
+#!/bin/sh
 # Copyright 2026 TracerNest-Logger Contributors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -12,12 +13,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM gcr.io/oss-fuzz-base/base-builder-javascript
+set -eu
 
-RUN git clone --depth 1 \
-    https://github.com/ankit-kumar-khandelwal/tracernest-logger.git \
-    $SRC/tracernest-logger
+FUZZ_DIR="fuzz"
 
-WORKDIR /src/tracernest-logger
+if [ ! -d "$FUZZ_DIR" ]; then
+  echo "ERROR: Fuzz directory '$FUZZ_DIR' does not exist." >&2
+  exit 1
+fi
 
-COPY build.sh $SRC/build.sh
+npm ci --ignore-scripts
+npm run build
+
+# Verify every target using the zero-dependency Node.js ClusterFuzzLite runner
+node fuzz/run-cflite.js --max-seconds=1 --max-runs=100

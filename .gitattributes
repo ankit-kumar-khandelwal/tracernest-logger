@@ -1,0 +1,15 @@
+# Squash-safe custom 3-way merge driver (configured via `merge.squash-safe.driver`).
+# When a local clone does not define `merge.squash-safe.driver`, Git automatically falls back to standard merging.
+* merge=squash-safe
+*.png -merge
+*.jpg -merge
+*.jpeg -merge
+*.gif -merge
+*.ico -merge
+*.woff -merge
+*.woff2 -merge
+*.ttf -merge
+*.pdf -merge
+*.zip -merge
+*.tgz -merge
+*.gz -merge

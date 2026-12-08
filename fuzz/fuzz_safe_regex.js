@@ -11,7 +11,7 @@ httpLoggerStub.sensitiveFieldKeys = ['password', 'secret', 'token', 'apikey', 'a
 httpLoggerStub.customPatterns = [];
 
 /**
- * OSS-Fuzz / Jazzer.js harness for SafeRegex Thompson NFA compiler and HttpLogger linear glob matcher.
+ * ClusterFuzzLite harness for SafeRegex Thompson NFA compiler and HttpLogger linear glob matcher.
  * @param {Buffer} data
  */
 module.exports.fuzz = function (data) {
