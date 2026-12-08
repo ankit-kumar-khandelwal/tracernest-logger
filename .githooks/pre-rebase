@@ -1,37 +1,3 @@
 #!/bin/sh
-# Prevent accidental plain `git pull origin main` / `git rebase origin/main` from
-# replaying commits that were already squash-merged onto origin/main.
-
-UPSTREAM="${1:-}"
-[ -z "$UPSTREAM" ] && exit 0
-
-UPSTREAM_SHA="$(git rev-parse --verify "${UPSTREAM}^{commit}" 2>/dev/null || true)"
-[ -z "$UPSTREAM_SHA" ] && exit 0
-
-# If upstream is already an ancestor of HEAD, normal rebase is safe
-if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD 2>/dev/null; then
-  exit 0
-fi
-
-# Check whether an ancestor of HEAD already has an identical tree to UPSTREAM (squash-merge case)
-for SHA in $(git rev-list -n 60 HEAD 2>/dev/null); do
-  if git diff --quiet "$UPSTREAM_SHA" "$SHA" 2>/dev/null; then
-    if [ "$SHA" = "$(git rev-parse HEAD)" ]; then
-      echo "" >&2
-      echo "ABORTED REBASE: HEAD already matches squash-merged '$UPSTREAM' (${UPSTREAM_SHA%%????????*})." >&2
-      echo "Replaying commits would cause duplicate merge conflicts." >&2
-      echo "Run instead (zero conflicts):" >&2
-      echo "  git sync" >&2
-      echo "" >&2
-      exit 1
-    else
-      echo "" >&2
-      echo "ABORTED REBASE: Ancestor ${SHA%%?????????????????????????????????} already matches squash-merged '$UPSTREAM'." >&2
-      echo "Replaying pre-squash commits would cause duplicate merge conflicts." >&2
-      echo "Run instead to move only newer commits cleanly onto '$UPSTREAM':" >&2
-      echo "  git sync" >&2
-      echo "" >&2
-      exit 1
-    fi
-  fi
-done
+# Non-blocking pre-rebase hook: allows standard `git pull`, `git rebase`, and automated sync flows.
+exit 0

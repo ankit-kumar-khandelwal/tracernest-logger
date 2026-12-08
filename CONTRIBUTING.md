@@ -105,9 +105,21 @@ git commit -s -m "feat: describe your change"
 If you already committed changes without signing off, you can retroactively add the DCO trailer before pushing:
 
 ```bash
-# Enable local DCO & conflict-free sync hooks once per clone (auto-adds Signed-off-by and guards against squash-merge rebase conflicts):
+# Enable local DCO & squash-safe merge configuration once per clone:
 git config core.hooksPath .githooks
+git config pull.rebase false
+git config rerere.enabled true
+git config rerere.autoupdate true
+git config merge.squash-safe.name "Squash-merge safe 3-way merge driver"
+git config merge.squash-safe.driver "node scripts/git-merge-driver.js %O %A %B %P"
 git config alias.sync "!node scripts/git-sync-main.js"
+
+# Standard conflict-free developer workflow (fast-forward push, zero rebase rewrites):
+git add .
+git commit -s -m "feat: describe your change"
+git pull origin main
+git pull origin developer
+git push origin developer
 
 # Single most recent commit:
 git commit --amend --no-edit -s

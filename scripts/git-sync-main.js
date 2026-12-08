@@ -2,12 +2,8 @@
 'use strict';
 
 /**
- * Conflict-free sync against origin/main when GitHub PRs are squash-merged.
- *
- * Detects whether origin/main is a squash-merge of an ancestor commit on the
- * current branch and automatically rebases only commits created AFTER that
- * ancestor (`git rebase --onto origin/main <matched_ancestor>`), eliminating
- * duplicate-commit merge conflicts on `git sync` / `git pull-main`.
+ * Conflict-free sync against origin/main (and origin/<branch>) that preserves
+ * published remote history so `git push origin <branch>` remains a clean fast-forward.
  */
 
 const { execFileSync, spawnSync } = require('node:child_process');
@@ -16,10 +12,10 @@ const REMOTE = process.argv[2] || 'origin';
 const TARGET_BRANCH = process.argv[3] || 'main';
 const UPSTREAM = `${REMOTE}/${TARGET_BRANCH}`;
 
-function git(args, options = {}) {
+function git(args) {
   return execFileSync('git', args, {
     encoding: 'utf8',
-    stdio: options.stdio || ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe']
   }).trim();
 }
 
@@ -52,30 +48,26 @@ function main() {
 
     if (gitStatusOk(['merge-base', '--is-ancestor', UPSTREAM, 'HEAD'])) {
       console.log(`[git-sync] '${currentBranch}' already contains all commits from '${UPSTREAM}'.`);
-    } else if (gitStatusOk(['diff', '--quiet', UPSTREAM, 'HEAD'])) {
-      console.log(`[git-sync] '${currentBranch}' tree matches squash-merged '${UPSTREAM}'. Fast-syncing branch pointer...`);
-      runInherited(['reset', '--hard', UPSTREAM]);
     } else {
+      // Check whether UPSTREAM is tree-identical to an ancestor already on HEAD (squash merge)
       const candidatesRaw = git(['rev-list', '-n', '100', 'HEAD']);
       const candidates = candidatesRaw ? candidatesRaw.split(/\r?\n/).filter(Boolean) : [];
-      let matchedAncestor = null;
+      const squashMatched = candidates.some((sha) => gitStatusOk(['diff', '--quiet', UPSTREAM, sha]));
 
-      for (const sha of candidates) {
-        if (gitStatusOk(['diff', '--quiet', UPSTREAM, sha])) {
-          matchedAncestor = sha;
-          break;
-        }
-      }
-
-      if (matchedAncestor) {
-        console.log(
-          `[git-sync] Detected squash-merged PR (${UPSTREAM} matches ancestor ${matchedAncestor.slice(0, 7)}).`
-        );
-        console.log(`[git-sync] Rebasing only newer commits onto ${UPSTREAM}...`);
-        runInherited(['rebase', '--onto', UPSTREAM, matchedAncestor]);
+      if (squashMatched) {
+        console.log(`[git-sync] Recording squash-matched merge with '${UPSTREAM}' (preserving remote ancestry)...`);
+        runInherited(['merge', '-s', 'ours', '--no-edit', '-m', `Merge ${UPSTREAM} into ${currentBranch}`, UPSTREAM]);
       } else {
-        console.log(`[git-sync] Rebasing '${currentBranch}' onto '${UPSTREAM}'...`);
-        runInherited(['rebase', UPSTREAM]);
+        console.log(`[git-sync] Merging '${UPSTREAM}' into '${currentBranch}'...`);
+        runInherited(['merge', '--no-edit', UPSTREAM]);
+      }
+    }
+
+    const remoteSelf = `${REMOTE}/${currentBranch}`;
+    if (currentBranch !== TARGET_BRANCH && gitStatusOk(['rev-parse', '--verify', remoteSelf])) {
+      if (!gitStatusOk(['merge-base', '--is-ancestor', remoteSelf, 'HEAD'])) {
+        console.log(`[git-sync] Merging '${remoteSelf}' into '${currentBranch}'...`);
+        runInherited(['merge', '--no-edit', remoteSelf]);
       }
     }
 
@@ -83,7 +75,7 @@ function main() {
       gitStatusOk(['branch', '-f', TARGET_BRANCH, UPSTREAM]);
     }
 
-    console.log(`[git-sync] Done. '${currentBranch}' is cleanly synced with '${UPSTREAM}'.`);
+    console.log(`[git-sync] Done. '${currentBranch}' is cleanly synced and ready for fast-forward push.`);
   } finally {
     if (stashed) {
       console.log('[git-sync] Restoring stashed local changes...');
