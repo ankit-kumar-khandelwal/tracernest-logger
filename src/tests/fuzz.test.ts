@@ -38,12 +38,19 @@ test('OSS-Fuzz configuration files (project.yaml, Dockerfile, build.sh) are vali
   assert.ok(projectYaml.includes('sanitizers:') && projectYaml.includes('none'), 'project.yaml must set sanitizers: none');
 
   const dockerfile = readFileSync(dockerfilePath, 'utf8');
-  assert.ok(dockerfile.includes('gcr.io/oss-fuzz-base/base-builder-javascript'), 'Dockerfile must use OSS-Fuzz JS base image');
+  assert.ok(dockerfile.includes('gcr.io/oss-fuzz-base/base-builder-javascript@sha256:'), 'Dockerfile must pin OSS-Fuzz JS base image by sha256 digest');
   assert.ok(dockerfile.includes('COPY build.sh $SRC/build.sh'), 'Dockerfile must copy build.sh to $SRC');
+
+  const fuzzPkgPath = join(FUZZ_DIR, 'package.json');
+  const fuzzLockPath = join(FUZZ_DIR, 'package-lock.json');
+  assert.ok(existsSync(fuzzPkgPath), 'fuzz/package.json must exist');
+  assert.ok(existsSync(fuzzLockPath), 'fuzz/package-lock.json must exist for deterministic pinned installs');
+  const fuzzPkg = JSON.parse(readFileSync(fuzzPkgPath, 'utf8'));
+  assert.ok(fuzzPkg?.devDependencies?.['@jazzer.js/core'], 'fuzz/package.json must pin @jazzer.js/core');
 
   const buildSh = readFileSync(buildShPath, 'utf8');
   assert.ok(buildSh.includes('compile_javascript_fuzzer'), 'build.sh must invoke compile_javascript_fuzzer');
-  assert.ok(buildSh.includes('--no-save') && buildSh.includes('@jazzer.js/core'), 'build.sh must install @jazzer.js/core ephemerally');
+  assert.ok(buildSh.includes('ci --ignore-scripts'), 'build.sh must use deterministic npm ci --ignore-scripts from lockfile');
   assert.ok(buildSh.includes('FUZZ_DIR="fuzz"'), 'build.sh FUZZ_DIR must point to fuzz/ where fuzz_*.js targets live');
 });
 

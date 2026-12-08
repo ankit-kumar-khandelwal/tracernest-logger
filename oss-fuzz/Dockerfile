@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM gcr.io/oss-fuzz-base/base-builder-javascript
+FROM gcr.io/oss-fuzz-base/base-builder-javascript@sha256:de28e50cd4374aaec4eb6cc184d195f138e5b7246522c1a5b29488aaf5bb2899
 
 RUN git clone --depth 1 \
     https://github.com/ankit-kumar-khandelwal/tracernest-logger.git \

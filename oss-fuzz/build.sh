@@ -53,8 +53,10 @@ npm ci --ignore-scripts
 # Build TypeScript sources.
 npm run build
 
-# Install Jazzer.js for fuzzing instrumentation.
-npm install --no-save --package-lock=false @jazzer.js/core
+# Install pinned Jazzer.js deterministically from fuzz/package-lock.json
+npm --prefix "$FUZZ_DIR" ci --ignore-scripts
+mkdir -p node_modules
+cp -rn "$FUZZ_DIR/node_modules/." node_modules/
 
 # Ensure unmatched wildcard patterns expand to nothing.
 shopt -s nullglob

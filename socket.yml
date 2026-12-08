@@ -9,6 +9,8 @@ version: 2
 projectIgnorePaths:
   - "dist/tests/**"
   - "src/tests/**"
+  - "fuzz/**"
+  - "oss-fuzz/**"
   - "artifacts/**"
   - "docs/**"
   - "assets/**"

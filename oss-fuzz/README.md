@@ -22,11 +22,11 @@ node --test dist/tests/fuzz.test.js
 
 ### Continuous Coverage-Guided Fuzzing with Jazzer.js
 
-Install `@jazzer.js/core` ephemerally (`--no-save` preserves zero runtime/lockfile changes) and run any target:
+Install `@jazzer.js/core` deterministically from `fuzz/package-lock.json` (root `package.json` stays `dependencies: {}`) and run any target:
 
 ```bash
-npm install --no-save @jazzer.js/core
-npx jazzer fuzz/fuzz_safe_regex.js fuzz/corpus/fuzz_safe_regex --sync -- -max_total_time=30
+npm --prefix fuzz ci --ignore-scripts
+./fuzz/node_modules/.bin/jazzer fuzz/fuzz_safe_regex.js fuzz/corpus/fuzz_safe_regex --sync -- -max_total_time=30
 ```
 
 ## Upstream `google/oss-fuzz` Onboarding

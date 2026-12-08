@@ -44,6 +44,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            fuzz/package-lock.json
 
       - name: Install Build Dependencies & Compile
         run: |
@@ -58,8 +61,8 @@ jobs:
           find "${FUZZ_DIR:-fuzz}" -type f -name 'fuzz_*.js' | grep -q .
           node --test dist/tests/fuzz.test.js
 
-      - name: Install Jazzer.js (Ephemeral CI Harness)
-        run: npm install --no-save @jazzer.js/core
+      - name: Install Pinned Jazzer.js (Lockfile CI Harness)
+        run: npm --prefix fuzz ci --ignore-scripts
 
       - name: Run Coverage-Guided Jazzer.js Targets
         env:
@@ -77,7 +80,7 @@ jobs:
             corpus="fuzz/corpus/$name"
             mkdir -p "$corpus"
             echo "=== Fuzzing $target ($FUZZ_SECONDS s) ==="
-            npx jazzer "$target" "$corpus" --sync -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048 -artifact_prefix="fuzz/artifacts/${name}_"
+            ./fuzz/node_modules/.bin/jazzer "$target" "$corpus" --sync -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048 -artifact_prefix="fuzz/artifacts/${name}_"
           done
 
       - name: Upload Crash Reproducers (On Failure)
