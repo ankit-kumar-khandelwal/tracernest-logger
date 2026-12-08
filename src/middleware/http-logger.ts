@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { LogEntry, LogLevel, HttpLogMetadata, RouteFilterRule, ExcludedRouteRule, TrustProxyOption, TraceContext, TraceContextConfig } from '../types';
 import { Sanitizer } from '../security/sanitizer';
+import { LogSanitizer } from '../security/log-sanitizer';
 import { FastCrypto } from '../security/fast-crypto';
 import { RingBuffer } from '../core/ring-buffer';
 import { StreamManager } from '../core/stream-manager';
@@ -25,6 +26,7 @@ export class HttpLogger {
   private trustProxy?: TrustProxyOption;
   private encryptionKey?: string;
   private encryptPayloads: boolean;
+  private redactSensitive: boolean;
   private traceContextConfig?: TraceContextConfig;
   private traceContextEnabled: boolean;
 
@@ -36,6 +38,7 @@ export class HttpLogger {
     basePath: string;
     trustProxy?: TrustProxyOption;
     maxBodyBytes?: number;
+    redactSensitive?: boolean;
     sensitiveHeaders?: string[];
     sensitiveFieldKeys?: string[];
     excludeRoutes?: RouteFilterRule[];
@@ -51,6 +54,7 @@ export class HttpLogger {
     this.basePath = options.basePath;
     this.trustProxy = options.trustProxy;
     this.maxBodyBytes = options.maxBodyBytes ?? 512 * 1024; // 512 KB
+    this.redactSensitive = options.redactSensitive ?? true;
     this.excludeRoutes = options.excludeRoutes || [];
     this.customPatterns = options.customPatterns;
     this.encryptionKey = options.encryptionKey;
@@ -126,7 +130,7 @@ export class HttpLogger {
   public encryptPayload(data: any): any {
     if (!this.encryptionKey) return data;
     try {
-      const plaintext = typeof data === 'string' ? data : JSON.stringify(data);
+      const plaintext = typeof data === 'string' ? data : LogSanitizer.safeJsonStringify(data).json;
       const enc = FastCrypto.encrypt(plaintext, this.encryptionKey);
       return {
         __encrypted: true,
@@ -202,6 +206,8 @@ export class HttpLogger {
       let reqBodyExceeded = false;
       const existingBody = (req as any).body;
 
+      const maxBodyBytes = this.maxBodyBytes;
+
       if (!existingBody && req.readable) {
         const originalOn = req.on.bind(req);
         const wrappedListener = function (this: any, event: string, listener: (...args: any[]) => void): any {
@@ -209,7 +215,7 @@ export class HttpLogger {
             const dataWrapper = (chunk: any) => {
               if (!reqBodyExceeded && chunk) {
                 const chunkStr = typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-                if (reqBodyBuffer.length + chunkStr.length <= 512 * 1024) {
+                if (reqBodyBuffer.length + chunkStr.length <= maxBodyBytes) {
                   reqBodyBuffer += chunkStr;
                 } else {
                   reqBodyExceeded = true;
@@ -253,7 +259,7 @@ export class HttpLogger {
         res.write = function (chunk: any, encoding?: any, callback?: any): boolean {
           if (!resBodyExceeded && chunk) {
             const chunkStr = typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : '';
-            if (resBodyBuffer.length + chunkStr.length <= 512 * 1024) {
+            if (resBodyBuffer.length + chunkStr.length <= maxBodyBytes) {
               resBodyBuffer += chunkStr;
             } else {
               resBodyExceeded = true;
@@ -267,7 +273,7 @@ export class HttpLogger {
         res.end = function (chunk?: any, encoding?: any, callback?: any): any {
           if (!resBodyExceeded && chunk && typeof chunk !== 'function') {
             const chunkStr = typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : '';
-            if (resBodyBuffer.length + chunkStr.length <= 512 * 1024) {
+            if (resBodyBuffer.length + chunkStr.length <= maxBodyBytes) {
               resBodyBuffer += chunkStr;
             } else {
               resBodyExceeded = true;
@@ -726,159 +732,17 @@ export class HttpLogger {
     }
   }
 
-  private static readonly MAX_SANITIZE_DEPTH = 8;
-  private static readonly MAX_OBJECT_KEYS = 250;
-  private static readonly MAX_ARRAY_ITEMS = 250;
-
   /**
    * Recursively sanitizes JSON request and response payloads, masking passwords, API tokens,
-   * and sensitive custom fields while preventing stack overflows from circular references,
-   * ORM models (Sequelize, Mongoose), deeply nested graphs, or special objects.
+   * and sensitive custom fields via the centralized LogSanitizer while preventing stack overflows
+   * from circular references, ORM models, deeply nested graphs, or special objects.
    */
   public sanitizeObject(obj: any): any {
-    if (obj === null || obj === undefined) return obj;
-    try {
-      return this.sanitizeObjectInternal(obj, new WeakSet(), 0);
-    } catch {
-      // Absolute fail-safe fallback: never crash or throw uncaughtException during logging
-      try {
-        if (typeof obj === 'string') {
-          return Sanitizer.redactSensitive(obj, this.customPatterns);
-        }
-        return '[Unserializable Data]';
-      } catch {
-        return '[Unserializable Data]';
-      }
-    }
-  }
-
-  private sanitizeObjectInternal(obj: any, seen: WeakSet<object>, depth: number): any {
-    if (obj === null || obj === undefined) return obj;
-
-    // 1. Primitive types
-    const type = typeof obj;
-    if (type === 'string') {
-      const truncated = obj.length > 256 * 1024 ? obj.slice(0, 256 * 1024) + '... [TRUNCATED]' : obj;
-      return Sanitizer.redactSensitive(truncated, this.customPatterns);
-    }
-    if (type === 'number' || type === 'boolean') {
-      return obj;
-    }
-    if (type === 'bigint') {
-      return obj.toString();
-    }
-    if (type === 'symbol') {
-      return obj.toString();
-    }
-    if (type === 'function') {
-      return undefined;
-    }
-
-    // 2. Maximum recursion depth protection (stops RangeError call stack overflow)
-    if (depth >= HttpLogger.MAX_SANITIZE_DEPTH) {
-      return '[Truncated: Max Depth]';
-    }
-
-    // 3. Circular reference detection
-    if (type === 'object') {
-      if (seen.has(obj)) {
-        return '[Circular]';
-      }
-      seen.add(obj);
-    }
-
-    // 4. Special Object Types
-    if (Buffer.isBuffer(obj)) {
-      return `[Buffer ${obj.length} bytes]`;
-    }
-    if (obj instanceof Date) {
-      return obj.toISOString();
-    }
-    if (obj instanceof RegExp) {
-      return obj.toString();
-    }
-    if (obj instanceof Error) {
-      return {
-        name: obj.name,
-        message: Sanitizer.redactSensitive(obj.message || '', this.customPatterns),
-        stack: Sanitizer.redactSensitive(obj.stack || '', this.customPatterns)
-      };
-    }
-
-    // Stream, Socket, EventEmitter, Promise detection
-    if (typeof obj.pipe === 'function' || typeof obj.then === 'function' || (obj.constructor && (obj.constructor.name === 'Socket' || obj.constructor.name === 'TLSSocket'))) {
-      return `[${obj.constructor?.name || 'Complex Object'}]`;
-    }
-
-    // 5. ORM instances (Sequelize, Mongoose, etc.) with .toJSON()
-    // Calling .toJSON() extracts clean data attributes without circular internal DAO links
-    if (typeof obj.toJSON === 'function') {
-      try {
-        const jsonVal = obj.toJSON();
-        if (jsonVal !== obj && jsonVal !== null && jsonVal !== undefined) {
-          return this.sanitizeObjectInternal(jsonVal, seen, depth);
-        }
-      } catch {
-        // If .toJSON() throws or fails, proceed with standard object inspection
-      }
-    }
-
-    // 6. Arrays
-    if (Array.isArray(obj)) {
-      const len = obj.length;
-      const maxItems = HttpLogger.MAX_ARRAY_ITEMS;
-      const sliceLen = Math.min(len, maxItems);
-      const result: any[] = [];
-      for (let i = 0; i < sliceLen; i++) {
-        try {
-          result.push(this.sanitizeObjectInternal(obj[i], seen, depth + 1));
-        } catch {
-          result.push('[Unreadable Item]');
-        }
-      }
-      if (len > maxItems) {
-        result.push(`... [${len - maxItems} more items truncated]`);
-      }
-      return result;
-    }
-
-    // 7. Plain or Class Instances
-    const result: Record<string, any> = {};
-    let keys: string[] = [];
-    try {
-      keys = Object.keys(obj);
-    } catch {
-      return '[Unenumerable Object]';
-    }
-
-    const maxKeys = HttpLogger.MAX_OBJECT_KEYS;
-    const keyLen = keys.length;
-    const processLen = Math.min(keyLen, maxKeys);
-
-    for (let i = 0; i < processLen; i++) {
-      const k = keys[i];
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
-        continue;
-      }
-      const lower = k.toLowerCase();
-      const isSensitive = this.sensitiveFieldKeys.some(key => lower.includes(key));
-      if (isSensitive) {
-        result[k] = '[REDACTED]';
-      } else {
-        try {
-          const v = obj[k];
-          result[k] = this.sanitizeObjectInternal(v, seen, depth + 1);
-        } catch {
-          result[k] = '[Unreadable Property]';
-        }
-      }
-    }
-
-    if (keyLen > maxKeys) {
-      result['_tracernest_truncated'] = `[${keyLen - maxKeys} more properties truncated]`;
-    }
-
-    return result;
+    return LogSanitizer.sanitizeValue(obj, {
+      redactSensitive: this.redactSensitive,
+      customPatterns: this.customPatterns,
+      sensitiveFieldKeys: this.sensitiveFieldKeys
+    });
   }
 
   private getClientIp(req: IncomingMessage): string {

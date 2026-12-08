@@ -34,8 +34,9 @@ export class TTLManager {
       }
     }
 
-    // Default sensible TTL presets if none configured:
-    // e.g. debug: 1 hour (3600), info: 24 hours (86400), warn: 7 days, error: 30 days
+    // Default built-in TTL presets when neither custom rules nor defaultTtlSeconds are configured:
+    // debug logs expire after 1 hour (3600s) and HTTP info logs expire after 24 hours (86400s).
+    // Warn and error logs remain retained unless custom rules, defaultTtlSeconds, or maxPersistedLogs apply.
     if (this.rules.size === 0 && !this.defaultTtlSeconds) {
       this.addRule({
         name: 'Auto-purge Debug Logs',
@@ -44,7 +45,7 @@ export class TTLManager {
         ttlSeconds: 3600 // 1 hour
       });
       this.addRule({
-        name: 'Auto-purge HTTP 2xx Info Logs',
+        name: 'Auto-purge HTTP Info Logs',
         level: 'info',
         source: 'http',
         ttlSeconds: 86400 // 24 hours
@@ -167,19 +168,33 @@ export class TTLManager {
     this.defaultTtlSeconds = seconds;
   }
 
+  public getMaxPersistedLogs(): number | undefined {
+    return this.maxPersistedLogs;
+  }
+
+  public setMaxPersistedLogs(limit?: number): void {
+    this.maxPersistedLogs = limit;
+    if (this.sqlStore) {
+      this.sqlStore.setMaxPersistedLogs(limit);
+    }
+  }
+
   /**
-   * Executes a purge sweep of all expired logs whose TTL has completed
+   * Executes a purge sweep of expired TTL logs and enforces maxPersistedLogs caps
    */
   public sweep(): number {
     let purged = 0;
+    const now = Date.now();
+
     if (this.sqlStore && !this.skipSqlPurge) {
-      try {
-        purged = this.sqlStore.purgeExpiredLogs(Date.now());
-      } catch {}
+      purged += this.sqlStore.purgeExpiredLogs(now);
+      if (this.maxPersistedLogs && this.maxPersistedLogs > 0) {
+        purged += this.sqlStore.enforceMaxPersistedLogs(this.maxPersistedLogs);
+      }
     }
 
     if (this.ringBuffer) {
-      this.ringBuffer.purgeExpired(Date.now());
+      this.ringBuffer.purgeExpired(now);
     }
 
     this.totalPurgedCount += purged;

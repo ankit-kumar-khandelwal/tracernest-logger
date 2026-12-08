@@ -1,132 +1,368 @@
 import type { ServerResponse } from 'node:http';
-import { LogEntry, LogLevel } from '../types';
+import type { LogEntry, LogLevel, StreamHealthStats } from '../types';
+import { LogSanitizer } from '../security/log-sanitizer';
 
-interface StreamClient {
+export interface StreamClient {
   id: string;
   res: ServerResponse;
   levelFilter?: LogLevel | 'all';
   searchFilter?: string;
-  connectedAt: number;
+  paused: boolean;
+  pendingChunks: string[];
+  pendingBytes: number;
+  droppedCount: number;
+  onClose?: () => void;
+  onError?: () => void;
+  onDrain?: () => void;
 }
 
-export class StreamManager {
-  private clients: Map<string, StreamClient> = new Map();
-  private heartbeatTimer: NodeJS.Timeout | null = null;
+export interface StreamManagerOptions {
+  maxClients?: number;
+  maxBufferedBytes?: number;
+  maxQueueSize?: number;
+  heartbeatIntervalMs?: number;
+}
 
-  constructor() {
-    // Send keepalive ping every 15 seconds
-    this.heartbeatTimer = setInterval(() => {
+const DEFAULT_MAX_CLIENTS = 100;
+const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024; // 1 MB per slow client
+const DEFAULT_MAX_QUEUE_SIZE = 256;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
+
+export class StreamManager {
+  private clients = new Map<string, StreamClient>();
+  private heartbeatInterval: NodeJS.Timeout | null = null;
+  private readonly maxClients: number;
+  private readonly maxBufferedBytes: number;
+  private readonly maxQueueSize: number;
+  private rejectedConnections: number = 0;
+  private droppedEvents: number = 0;
+  private serializationFailures: number = 0;
+
+  constructor(options?: StreamManagerOptions) {
+    this.maxClients = options?.maxClients ?? DEFAULT_MAX_CLIENTS;
+    this.maxBufferedBytes = options?.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
+    this.maxQueueSize = options?.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE;
+    const heartbeatMs = options?.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+
+    this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat();
-    }, 15000);
-    if (this.heartbeatTimer.unref) {
-      this.heartbeatTimer.unref();
+    }, heartbeatMs);
+
+    if (this.heartbeatInterval.unref) {
+      this.heartbeatInterval.unref();
     }
   }
 
+  public getMaxClients(): number {
+    return this.maxClients;
+  }
+
   /**
-   * Register a new SSE client
+   * Registers a new SSE client response stream.
+   * Returns `false` if the configured concurrent client capacity has been reached.
    */
   public addClient(
     id: string,
     res: ServerResponse,
-    options?: { level?: LogLevel | 'all'; search?: string }
-  ): void {
-    // Set headers for SSE stream with no-cache and anti-buffering headers
+    filters?: { level?: LogLevel | 'all'; search?: string }
+  ): boolean {
+    if (this.clients.size >= this.maxClients) {
+      this.rejectedConnections++;
+      return false;
+    }
+
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no' // Disables proxy response buffering in NGINX
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
     });
-
-    // Send initial handshake event
-    res.write(`event: ready\ndata: ${JSON.stringify({ clientId: id, status: 'connected' })}\n\n`);
 
     const client: StreamClient = {
       id,
       res,
-      levelFilter: options?.level,
-      searchFilter: options?.search?.toLowerCase(),
-      connectedAt: Date.now()
+      levelFilter: filters?.level || 'all',
+      searchFilter: filters?.search ? filters.search.toLowerCase() : undefined,
+      paused: false,
+      pendingChunks: [],
+      pendingBytes: 0,
+      droppedCount: 0
     };
+
+    client.onClose = () => {
+      this.removeClient(id);
+    };
+    client.onError = () => {
+      this.removeClient(id);
+    };
+    client.onDrain = () => {
+      this.flushClientQueue(id);
+    };
+
+    if (typeof res.on === 'function') {
+      res.on('close', client.onClose);
+      res.on('error', client.onError);
+      res.on('drain', client.onDrain);
+    }
 
     this.clients.set(id, client);
 
-    // Clean up when client disconnects
-    res.on('close', () => {
-      this.clients.delete(id);
-    });
+    const welcomePayload = `event: connected\ndata: ${JSON.stringify({ id, timestamp: Date.now() })}\n\n`;
+    this.enqueueOrWrite(client, welcomePayload);
+    return true;
+  }
 
-    res.on('error', () => {
-      this.clients.delete(id);
-    });
+  private removeClient(id: string): void {
+    const client = this.clients.get(id);
+    if (!client) return;
+
+    if (typeof client.res.removeListener === 'function') {
+      if (client.onClose) client.res.removeListener('close', client.onClose);
+      if (client.onError) client.res.removeListener('error', client.onError);
+      if (client.onDrain) client.res.removeListener('drain', client.onDrain);
+    }
+    client.pendingChunks.length = 0;
+    client.pendingBytes = 0;
+    this.clients.delete(id);
+  }
+
+  private isWritable(res: ServerResponse): boolean {
+    return (res as any).writableEnded !== true && (res as any).destroyed !== true;
   }
 
   /**
-   * Broadcast a new log entry to all eligible connected clients
+   * Writes immediately when the socket buffer has capacity, or queues/bounds payloads
+   * under backpressure until `drain` fires so slow consumers cannot exhaust memory.
+   */
+  private enqueueOrWrite(client: StreamClient, payload: string): void {
+    if (!this.isWritable(client.res)) {
+      this.removeClient(client.id);
+      return;
+    }
+
+    const payloadBytes = Buffer.byteLength(payload, 'utf8');
+
+    if (!client.paused && client.pendingChunks.length === 0) {
+      try {
+        const canContinue = client.res.write(payload);
+        if (canContinue === false) {
+          client.paused = true;
+        }
+        return;
+      } catch {
+        this.removeClient(client.id);
+        return;
+      }
+    }
+
+    // Single payload larger than the entire per-client buffer limit cannot fit safely
+    if (payloadBytes > this.maxBufferedBytes) {
+      client.droppedCount++;
+      this.droppedEvents++;
+      return;
+    }
+
+    // Evict oldest buffered events while queue would exceed memory or item bounds
+    while (
+      client.pendingChunks.length > 0 &&
+      (client.pendingBytes + payloadBytes > this.maxBufferedBytes ||
+        client.pendingChunks.length >= this.maxQueueSize)
+    ) {
+      const evicted = client.pendingChunks.shift();
+      if (evicted !== undefined) {
+        client.pendingBytes = Math.max(0, client.pendingBytes - Buffer.byteLength(evicted, 'utf8'));
+        client.droppedCount++;
+        this.droppedEvents++;
+      }
+    }
+
+    if (
+      client.pendingBytes + payloadBytes <= this.maxBufferedBytes &&
+      client.pendingChunks.length < this.maxQueueSize
+    ) {
+      client.pendingChunks.push(payload);
+      client.pendingBytes += payloadBytes;
+    } else {
+      client.droppedCount++;
+      this.droppedEvents++;
+    }
+  }
+
+  private flushClientQueue(id: string): void {
+    const client = this.clients.get(id);
+    if (!client) return;
+    if (!this.isWritable(client.res)) {
+      this.removeClient(id);
+      return;
+    }
+
+    client.paused = false;
+
+    if (client.droppedCount > 0 && client.pendingChunks.length === 0) {
+      const dropped = client.droppedCount;
+      client.droppedCount = 0;
+      const notice = `event: backpressure\ndata: ${JSON.stringify({ dropped, timestamp: Date.now() })}\n\n`;
+      try {
+        if (client.res.write(notice) === false) {
+          client.paused = true;
+          return;
+        }
+      } catch {
+        this.removeClient(id);
+        return;
+      }
+    }
+
+    while (client.pendingChunks.length > 0) {
+      const nextChunk = client.pendingChunks.shift()!;
+      client.pendingBytes = Math.max(0, client.pendingBytes - Buffer.byteLength(nextChunk, 'utf8'));
+      try {
+        const canContinue = client.res.write(nextChunk);
+        if (canContinue === false) {
+          client.paused = true;
+          return;
+        }
+      } catch {
+        this.removeClient(id);
+        return;
+      }
+    }
+
+    if (client.droppedCount > 0) {
+      const dropped = client.droppedCount;
+      client.droppedCount = 0;
+      const notice = `event: backpressure\ndata: ${JSON.stringify({ dropped, timestamp: Date.now() })}\n\n`;
+      try {
+        if (client.res.write(notice) === false) {
+          client.paused = true;
+        }
+      } catch {
+        this.removeClient(id);
+      }
+    }
+  }
+
+  /**
+   * Broadcast a log entry to all eligible connected clients with fail-safe serialization
+   * so circular references, BigInt values, or throwing getters never disrupt execution.
    */
   public broadcast(entry: LogEntry): void {
-    if (this.clients.size === 0) return;
+    if (this.clients.size === 0 || !entry || typeof entry !== 'object') return;
 
-    const dataPayload = `event: log\ndata: ${JSON.stringify(entry)}\n\n`;
+    let entryLevel: string = 'info';
+    let entryMessageLower = '';
+    let fallbackPayload: Record<string, unknown> = {
+      id: `log_${Date.now()}`,
+      timestamp: Date.now(),
+      level: 'info',
+      source: 'internal',
+      message: '[Log Entry Serialization Fallback]',
+      serializationFallback: true
+    };
 
-    for (const [id, client] of this.clients.entries()) {
+    try {
+      entryLevel = typeof (entry as any).level === 'string' ? (entry as any).level : 'info';
+      const rawMsg = typeof (entry as any).message === 'string'
+        ? (entry as any).message
+        : String((entry as any).message ?? '');
+      entryMessageLower = rawMsg.toLowerCase();
+      fallbackPayload = {
+        id: typeof (entry as any).id === 'string' ? (entry as any).id : fallbackPayload.id,
+        timestamp: typeof (entry as any).timestamp === 'number' ? (entry as any).timestamp : fallbackPayload.timestamp,
+        level: entryLevel,
+        source: typeof (entry as any).source === 'string' ? (entry as any).source : 'internal',
+        message: rawMsg || '[Log Entry Serialization Fallback]',
+        serializationFallback: true
+      };
+    } catch {
+      this.serializationFailures++;
+      entryMessageLower = '';
+    }
+
+    const result = LogSanitizer.safeJsonStringify(entry, { fallbackPayload });
+    if (!result.ok || result.fallbackUsed) {
+      this.serializationFailures++;
+    }
+
+    const dataPayload = `event: log\ndata: ${result.json}\n\n`;
+
+    for (const [id, client] of Array.from(this.clients.entries())) {
       try {
-        // Filter by level if requested
         if (
           client.levelFilter &&
           client.levelFilter !== 'all' &&
-          client.levelFilter !== entry.level
+          client.levelFilter !== entryLevel
         ) {
           continue;
         }
 
-        // Filter by search query if requested
-        if (client.searchFilter && !entry.message.toLowerCase().includes(client.searchFilter)) {
+        if (client.searchFilter && !entryMessageLower.includes(client.searchFilter)) {
           continue;
         }
 
-        client.res.write(dataPayload);
+        this.enqueueOrWrite(client, dataPayload);
       } catch {
-        // Failed to write to disconnected client; remove it
-        this.clients.delete(id);
+        this.removeClient(id);
       }
     }
   }
 
-  /**
-   * Send ping comments to keep connections alive and purge dead connections
-   */
   private sendHeartbeat(): void {
-    for (const [id, client] of this.clients.entries()) {
+    if (this.clients.size === 0) return;
+    const hb = `: heartbeat ${Date.now()}\n\n`;
+    for (const [id, client] of Array.from(this.clients.entries())) {
+      // Skip heartbeats while socket is already experiencing backpressure
+      if (client.paused || client.pendingChunks.length > 0) {
+        continue;
+      }
+      if (!this.isWritable(client.res)) {
+        this.removeClient(id);
+        continue;
+      }
       try {
-        client.res.write(': ping\n\n');
+        const ok = client.res.write(hb);
+        if (ok === false) {
+          client.paused = true;
+        }
       } catch {
-        this.clients.delete(id);
+        this.removeClient(id);
       }
     }
   }
 
-  /**
-   * Return number of currently active SSE streams
-   */
   public getActiveCount(): number {
     return this.clients.size;
   }
 
-  public destroy(): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+  public getStats(): StreamHealthStats {
+    let backpressuredClients = 0;
     for (const client of this.clients.values()) {
-      try {
-        client.res.end();
-      } catch {
-        // Ignore
+      if (client.paused || client.pendingChunks.length > 0) {
+        backpressuredClients++;
       }
     }
-    this.clients.clear();
+    return {
+      activeClients: this.clients.size,
+      maxClients: this.maxClients,
+      rejectedConnections: this.rejectedConnections,
+      droppedEvents: this.droppedEvents,
+      backpressuredClients,
+      serializationFailures: this.serializationFailures
+    };
+  }
+
+  public destroy(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+    for (const [id, client] of Array.from(this.clients.entries())) {
+      try {
+        if (typeof client.res.end === 'function' && this.isWritable(client.res)) {
+          client.res.end();
+        }
+      } catch {}
+      this.removeClient(id);
+    }
   }
 }
-

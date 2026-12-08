@@ -1,11 +1,24 @@
 import { freemem, totalmem } from 'os';
-import { LogEntry, LogLevel, LogQueryOptions, LogQueryResult, TraceNestStats, LogVaultStats } from '../types';
+import { LogEntry, LogLevel, LogQueryOptions, LogQueryResult, StorageHealthInfo, TraceNestStats } from '../types';
 import { SafeRegex, SafePatternMatcher } from '../security/safe-regex';
 import { SqlStore } from '../security/sql-store';
+import { LogSanitizer } from '../security/log-sanitizer';
+
+export interface RingBufferOptions {
+  maxMemoryBytes?: number;
+  maxEntryBytes?: number;
+}
+
+const DEFAULT_MAX_MEMORY_BYTES = 64 * 1024 * 1024; // 64 MB
 
 export class RingBuffer {
   private buffer: Array<LogEntry | null>;
+  private entryBytes: number[];
   private capacity: number;
+  private maxMemoryBytes: number;
+  private maxEntryBytes: number;
+  private currentBytes: number = 0;
+  private droppedByMemoryLimit: number = 0;
   private head: number = 0;
   private tail: number = 0;
   private count: number = 0;
@@ -25,15 +38,33 @@ export class RingBuffer {
   private recentTimestamps: number[] = [];
   private startTime: number = Date.now();
 
-  constructor(capacity = 5000, sqlStore?: SqlStore, persistLogs = true) {
-    if (typeof capacity !== 'number' || isNaN(capacity) || capacity <= 0) {
-      throw new Error('Capacity must be greater than 0');
+  constructor(
+    capacity = 5000,
+    sqlStore?: SqlStore,
+    persistLogs = true,
+    options?: RingBufferOptions
+  ) {
+    if (typeof capacity !== 'number' || !Number.isFinite(capacity) || !Number.isInteger(capacity) || capacity <= 0) {
+      throw new Error('Capacity must be a positive finite integer');
+    }
+
+    const rawMaxMem = options?.maxMemoryBytes ?? DEFAULT_MAX_MEMORY_BYTES;
+    if (typeof rawMaxMem !== 'number' || !Number.isFinite(rawMaxMem) || rawMaxMem <= 0) {
+      throw new Error('maxMemoryBytes must be a positive finite number');
+    }
+
+    const rawMaxEntry = options?.maxEntryBytes ?? Math.min(2 * 1024 * 1024, rawMaxMem);
+    if (typeof rawMaxEntry !== 'number' || !Number.isFinite(rawMaxEntry) || rawMaxEntry <= 0) {
+      throw new Error('maxEntryBytes must be a positive finite number');
     }
 
     RingBuffer.checkMemoryThreshold(capacity);
 
     this.capacity = capacity;
+    this.maxMemoryBytes = Math.floor(rawMaxMem);
+    this.maxEntryBytes = Math.min(Math.floor(rawMaxEntry), this.maxMemoryBytes);
     this.buffer = new Array(capacity).fill(null);
+    this.entryBytes = new Array(capacity).fill(0);
     this.sqlStore = sqlStore;
     this.persistLogs = persistLogs;
   }
@@ -83,41 +114,101 @@ export class RingBuffer {
     }
   }
 
+  private evictOldest(countedAsMemoryDrop: boolean): void {
+    if (this.count === 0) return;
+    const oldEntry = this.buffer[this.tail];
+    const oldBytes = this.entryBytes[this.tail] || 0;
+    this.buffer[this.tail] = null;
+    this.entryBytes[this.tail] = 0;
+    this.currentBytes = Math.max(0, this.currentBytes - oldBytes);
+    if (oldEntry && this.levelCounts[oldEntry.level] > 0) {
+      this.levelCounts[oldEntry.level]--;
+    }
+    this.tail = (this.tail + 1) % this.capacity;
+    this.count--;
+    if (countedAsMemoryDrop) {
+      this.droppedByMemoryLimit++;
+    }
+  }
+
+  private fitEntryWithinLimit(
+    entry: LogEntry,
+    rawBytes: number
+  ): { entry: LogEntry; bytes: number } | null {
+    if (rawBytes <= this.maxEntryBytes && rawBytes <= this.maxMemoryBytes) {
+      return { entry, bytes: rawBytes };
+    }
+
+    const budget = Math.min(this.maxEntryBytes, this.maxMemoryBytes);
+    const maxMsgChars = Math.max(16, Math.floor((budget - 192) / 2));
+    const compactedMessage =
+      typeof entry.message === 'string' && entry.message.length > maxMsgChars
+        ? entry.message.slice(0, maxMsgChars) + '...[TRUNCATED]'
+        : entry.message;
+
+    const compacted: LogEntry = {
+      ...entry,
+      message: compactedMessage,
+      raw: compactedMessage,
+      metadata: entry.metadata ? { _truncatedByMemoryLimit: true } : undefined
+    };
+
+    const compactedBytes = LogSanitizer.estimateEntryBytes(compacted);
+    if (compactedBytes <= this.maxMemoryBytes) {
+      return { entry: compacted, bytes: compactedBytes };
+    }
+
+    this.droppedByMemoryLimit++;
+    return null;
+  }
+
   /**
-   * Appends a log entry in O(1) time
+   * Appends a log entry in amortized O(1) time while enforcing entry count
+   * and byte-based memory limits.
    */
   public push(entry: LogEntry, persist = true): void {
-    if (this.count === this.capacity) {
-      // Buffer is full; overwrite the oldest entry at tail
-      const oldEntry = this.buffer[this.tail];
-      if (oldEntry && this.levelCounts[oldEntry.level] > 0) {
-        this.levelCounts[oldEntry.level]--;
+    const rawBytes = LogSanitizer.estimateEntryBytes(entry);
+    const fitted = this.fitEntryWithinLimit(entry, rawBytes);
+
+    if (fitted) {
+      const { entry: storedEntry, bytes: storedBytes } = fitted;
+
+      // Evict oldest entry when slot capacity is reached
+      if (this.count === this.capacity) {
+        this.evictOldest(false);
       }
-      this.tail = (this.tail + 1) % this.capacity;
-    } else {
-      this.count++;
+
+      // Evict oldest entries until byte budget has room
+      while (this.count > 0 && this.currentBytes + storedBytes > this.maxMemoryBytes) {
+        this.evictOldest(true);
+      }
+
+      if (this.currentBytes + storedBytes <= this.maxMemoryBytes) {
+        this.buffer[this.head] = storedEntry;
+        this.entryBytes[this.head] = storedBytes;
+        this.head = (this.head + 1) % this.capacity;
+        this.count++;
+        this.currentBytes += storedBytes;
+
+        if (this.levelCounts[storedEntry.level] !== undefined) {
+          this.levelCounts[storedEntry.level]++;
+        }
+      } else {
+        this.droppedByMemoryLimit++;
+      }
+
+      // Keep recent timestamps for throughput computation
+      const now = storedEntry.timestamp || Date.now();
+      this.recentTimestamps.push(now);
+      const cutoff = now - 60000;
+      while (this.recentTimestamps.length > 0 && this.recentTimestamps[0] < cutoff) {
+        this.recentTimestamps.shift();
+      }
     }
 
-    this.buffer[this.head] = entry;
-    this.head = (this.head + 1) % this.capacity;
-
-    if (this.levelCounts[entry.level] !== undefined) {
-      this.levelCounts[entry.level]++;
-    }
-
-    // Keep recent timestamps for throughput computation
-    const now = entry.timestamp || Date.now();
-    this.recentTimestamps.push(now);
-    const cutoff = now - 60000;
-    while (this.recentTimestamps.length > 0 && this.recentTimestamps[0] < cutoff) {
-      this.recentTimestamps.shift();
-    }
-
-    // Persist to SQLite / MySQL database if enabled
+    // Persist to SQLite / MySQL / PostgreSQL database if enabled
     if (persist && this.persistLogs && this.sqlStore) {
-      try {
-        this.sqlStore.saveLog(entry);
-      } catch {}
+      this.sqlStore.saveLog(entry);
     }
   }
 
@@ -157,8 +248,9 @@ export class RingBuffer {
     if (this.sqlStore && this.persistLogs) {
       try {
         return this.sqlStore.queryLogs(options, now);
-      } catch {
-        // Fallback to in-memory if database query fails
+      } catch (err) {
+        // Record degraded storage state explicitly before falling back to in-memory buffer
+        this.sqlStore.recordStorageError('queryLogs', err);
       }
     }
 
@@ -304,9 +396,11 @@ export class RingBuffer {
 
     // Rebuild buffer with valid entries
     this.buffer = new Array(this.capacity).fill(null);
+    this.entryBytes = new Array(this.capacity).fill(0);
     this.head = 0;
     this.tail = 0;
     this.count = 0;
+    this.currentBytes = 0;
     this.levelCounts = { debug: 0, info: 0, warn: 0, error: 0 };
 
     for (const item of validEntries) {
@@ -316,11 +410,38 @@ export class RingBuffer {
     if (this.persistLogs && this.sqlStore) {
       try {
         this.sqlStore.purgeExpiredLogs(now);
-      } catch {}
+      } catch (err) {
+        this.sqlStore.recordStorageError('purgeExpiredLogs', err);
+      }
     }
 
     this.totalPurgedCount += purged;
     return purged;
+  }
+
+  public getStorageHealth(): StorageHealthInfo {
+    if (!this.persistLogs || !this.sqlStore) {
+      return {
+        degraded: false,
+        status: 'disabled',
+        dialect: 'memory',
+        errorCount: 0,
+        consecutiveFailures: 0
+      };
+    }
+    try {
+      return this.sqlStore.getStorageHealth(true);
+    } catch (err) {
+      return {
+        degraded: true,
+        status: 'unhealthy',
+        dialect: this.sqlStore.dialect,
+        errorCount: 1,
+        consecutiveFailures: 1,
+        lastError: err instanceof Error ? err.message : String(err),
+        lastErrorAt: Date.now()
+      };
+    }
   }
 
   /**
@@ -352,8 +473,12 @@ export class RingBuffer {
         warnCount = counts.warn;
         infoCount = counts.info;
         debugCount = counts.debug;
-      } catch {}
+      } catch (err) {
+        this.sqlStore.recordStorageError('getLogCounts', err);
+      }
     }
+
+    const storageHealth = this.getStorageHealth();
 
     return {
       totalLogs,
@@ -363,9 +488,16 @@ export class RingBuffer {
       debugCount,
       logsPerSecond,
       bufferUsagePercent: Math.min(100, Math.round((totalLogs / this.capacity) * 100)),
+      bufferBytes: this.currentBytes,
+      maxMemoryBytes: this.maxMemoryBytes,
+      bufferByteUsagePercent: this.maxMemoryBytes > 0
+        ? Math.min(100, Math.round((this.currentBytes / this.maxMemoryBytes) * 100))
+        : 0,
+      droppedByMemoryLimit: this.droppedByMemoryLimit,
       memoryUsageMb,
       uptimeSeconds,
-      expiredLogsPurged: this.totalPurgedCount
+      expiredLogsPurged: this.totalPurgedCount,
+      storage: storageHealth
     };
   }
 
@@ -375,15 +507,19 @@ export class RingBuffer {
   public clear(): number {
     const previousCount = this.count;
     this.buffer = new Array(this.capacity).fill(null);
+    this.entryBytes = new Array(this.capacity).fill(0);
     this.head = 0;
     this.tail = 0;
     this.count = 0;
+    this.currentBytes = 0;
     this.levelCounts = { debug: 0, info: 0, warn: 0, error: 0 };
     this.recentTimestamps = [];
     if (this.persistLogs && this.sqlStore) {
       try {
         this.sqlStore.clearLogs();
-      } catch {}
+      } catch (err) {
+        this.sqlStore.recordStorageError('clearLogs', err);
+      }
     }
     return previousCount;
   }
@@ -392,9 +528,19 @@ export class RingBuffer {
     if (this.sqlStore && this.persistLogs) {
       try {
         return this.sqlStore.getLogsCount();
-      } catch {}
+      } catch (err) {
+        this.sqlStore.recordStorageError('getLogsCount', err);
+      }
     }
     return this.count;
+  }
+
+  public getMemoryUsageBytes(): number {
+    return this.currentBytes;
+  }
+
+  public getMaxMemoryBytes(): number {
+    return this.maxMemoryBytes;
   }
 
   public getCapacity(): number {

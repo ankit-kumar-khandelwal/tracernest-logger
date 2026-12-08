@@ -35,7 +35,6 @@
     "vex.json",
     "README.md",
     "CHANGELOG.md",
-    "sbom.cyclonedx.json",
     "!dist/tests/**",
     "!dist/tests",
     "!dist/demo.*",
@@ -59,10 +58,10 @@
     "build:dashboard": "node -e \"const { getDashboardHtml, wrapDashboardHtml } = require('./dist/ui/dashboard-html'); require('fs').writeFileSync('integrations/laravel/dashboard.html', wrapDashboardHtml(getDashboardHtml('/tracernest')));\"",
     "build:release": "node scripts/build-release.js",
     "package:sourceforge": "node scripts/build-release.js",
-    "prepublishOnly": "npm run build && npm test",
+    "prepublishOnly": "npm test",
     "watch": "tsc -w",
     "demo": "tsc && node dist/demo.js",
-    "test": "node --test dist/**/*.test.js",
+    "test": "npm run build && node --test dist/**/*.test.js",
     "reset--admin--user": "node dist/bin/reset-admin.js"
   },
   "keywords": [

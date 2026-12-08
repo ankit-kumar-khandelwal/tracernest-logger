@@ -1,7 +1,7 @@
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS builder
 WORKDIR /app
 COPY package*.json tsconfig.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY src ./src
 COPY integrations ./integrations
 RUN npm run build
@@ -10,8 +10,7 @@ FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af
 WORKDIR /app
 ENV NODE_ENV=production
 RUN addgroup -S tracernest && adduser -S tracernest -G tracernest
-COPY package*.json ./
-RUN npm ci --omit=dev
+COPY package.json ./
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/integrations ./integrations
 RUN mkdir -p /data /logs/archive && chown -R tracernest:tracernest /data /logs /app

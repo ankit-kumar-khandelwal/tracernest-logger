@@ -125,7 +125,7 @@ jobs:
           npm pkg get name version repository publishConfig
 
       - name: Install Dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build Project
         run: npm run build

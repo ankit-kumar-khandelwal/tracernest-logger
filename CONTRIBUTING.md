@@ -12,7 +12,7 @@ By contributing to this repository, you agree to abide by our [Code of Conduct](
 
 - **No external runtime dependencies** may be added to `package.json`.
 - All features must rely exclusively on native Node.js built-in modules (`node:crypto`, `node:fs`, `node:http`, `node:path`, `node:sqlite`, `node:events`, `node:os`, `node:stream`, etc.).
-- Dev dependencies (such as `@types/*`, `typescript`, and `express` for tests) are permitted for compilation and testing only.
+- Dev dependencies (`@types/node` and `typescript`) are permitted for compilation and testing only.
 - Pull requests introducing third-party runtime dependencies will not be accepted.
 
 ---
