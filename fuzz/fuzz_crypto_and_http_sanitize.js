@@ -12,7 +12,7 @@ httpLoggerStub.sensitiveFieldKeys = ['password', 'secret', 'token', 'apikey', 'a
 httpLoggerStub.customPatterns = [];
 
 /**
- * OSS-Fuzz / Jazzer.js harness for token verification, AEAD decryption error safety,
+ * ClusterFuzzLite harness for token verification, AEAD decryption error safety,
  * URL/query redaction, and JSON prototype-pollution defense.
  * @param {Buffer} data
  */

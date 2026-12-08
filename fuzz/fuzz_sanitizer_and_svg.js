@@ -6,7 +6,7 @@ const { Sanitizer } = require('../dist/security/sanitizer');
 const { sanitizeSvg } = require('../dist/ui/dashboard-html');
 
 /**
- * OSS-Fuzz / Jazzer.js harness for PII redaction, ANSI-to-HTML sanitization, and SVG XSS guard.
+ * ClusterFuzzLite harness for PII redaction, ANSI-to-HTML sanitization, and SVG XSS guard.
  * @param {Buffer} data
  */
 module.exports.fuzz = function (data) {

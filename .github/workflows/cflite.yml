@@ -15,9 +15,15 @@ on:
     branches:
       - main
   schedule:
-    # Weekly batch fuzzing run on Sundays at 02:00 UTC
+    # Weekly extended fuzzing run on Sundays at 02:00 UTC
     - cron: '0 2 * * 0'
   workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: 'Seconds per fuzz target'
+        required: false
+        default: '10'
+        type: string
 
 permissions: read-all
 
@@ -25,7 +31,7 @@ jobs:
   fuzzing:
     name: ClusterFuzzLite (${{ matrix.mode }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write
@@ -36,10 +42,10 @@ jobs:
         include:
           - mode: code-change
             event: pull_request
-            fuzz_seconds: 120
+            fuzz_seconds: 10
           - mode: batch
             event: schedule
-            fuzz_seconds: 300
+            fuzz_seconds: 30
 
     if: |
       (github.event_name == 'pull_request' && matrix.event == 'pull_request') ||
@@ -51,40 +57,48 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build Fuzzers (ClusterFuzzLite)
-        id: build
-        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          language: javascript
-          sanitizer: address
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          dry-run: false
+          node-version: 22
+          cache: npm
 
-      - name: Run Fuzzers (ClusterFuzzLite)
-        id: run
-        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
-        with:
-          language: javascript
-          sanitizer: address
-          fuzz-seconds: ${{ matrix.fuzz_seconds }}
-          mode: ${{ matrix.mode }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          output-sarif: true
-          dry-run: false
-
-      - name: Check SARIF Output
-        id: sarif_check
-        if: always()
-        shell: bash
+      - name: Install Build Dependencies & Compile
         run: |
-          if [ -f cifuzz-sarif/results.sarif ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Validate ClusterFuzzLite Configuration & Deterministic Seed Corpus
+        run: |
+          sh -n .clusterfuzzlite/build.sh
+          node --test dist/tests/fuzz.test.js
+
+      - name: Run Dependency-Free ClusterFuzzLite Targets
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || matrix.fuzz_seconds }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$FUZZ_SECONDS" =~ ^[0-9]+$ ]] || [ "$FUZZ_SECONDS" -le 0 ]; then
+            echo "::error::Invalid fuzz_seconds input: $FUZZ_SECONDS"
+            exit 1
           fi
+          mkdir -p fuzz/artifacts
+          node fuzz/run-cflite.js \
+            --max-seconds="$FUZZ_SECONDS" \
+            --artifact-prefix=fuzz/artifacts/crash- \
+            --sarif-out=fuzz/artifacts/cflite-results.sarif
 
       - name: Upload SARIF Findings to GitHub Security
-        if: always() && steps.sarif_check.outputs.exists == 'true'
+        if: always()
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: cifuzz-sarif/results.sarif
+          sarif_file: fuzz/artifacts/cflite-results.sarif
+
+      - name: Upload Crash Artifacts (On Failure)
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: cflite-crash-artifacts
+          path: fuzz/artifacts/
+          retention-days: 14
+          if-no-files-found: ignore

@@ -1,9 +1,0 @@
-{
-  "name": "tracernest-logger-fuzz",
-  "private": true,
-  "version": "1.0.0",
-  "license": "Apache-2.0",
-  "devDependencies": {
-    "@jazzer.js/core": "4.0.0"
-  }
-}

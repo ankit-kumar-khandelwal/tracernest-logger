@@ -12,8 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM gcr.io/oss-fuzz-base/base-builder-javascript@sha256:de28e50cd4374aaec4eb6cc184d195f138e5b7246522c1a5b29488aaf5bb2899
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
 
-COPY . $SRC/tracernest-logger
-WORKDIR $SRC/tracernest-logger
-COPY .clusterfuzzlite/build.sh $SRC/build.sh
+WORKDIR /workspace/tracernest-logger
+COPY package*.json tsconfig.json ./
+RUN npm ci --ignore-scripts
+COPY . .
+RUN sh .clusterfuzzlite/build.sh
+
+CMD ["node", "fuzz/run-cflite.js", "--max-seconds=30"]

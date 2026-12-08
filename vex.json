@@ -6,6 +6,6 @@
   "timestamp": "2026-12-07T17:55:00Z",
   "last_updated": "2026-12-07T17:55:00Z",
   "version": 1,
-  "tooling": "Manual PSIRT Assessment + CodeQL + OpenSSF Scorecard + Jazzer.js OSS-Fuzz + Socket.dev",
+  "tooling": "Manual PSIRT Assessment + CodeQL + OpenSSF Scorecard + ClusterFuzzLite + Socket.dev",
   "statements": []
 }

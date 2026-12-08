@@ -6,7 +6,6 @@ import { join } from 'node:path';
 
 const ROOT_DIR = join(__dirname, '../..');
 const FUZZ_DIR = join(ROOT_DIR, 'fuzz');
-const OSS_FUZZ_DIR = join(ROOT_DIR, 'oss-fuzz');
 const CFLITE_DIR = join(ROOT_DIR, '.clusterfuzzlite');
 
 function nextDeterministicBytes(seedCounter: number, length: number): Buffer {
@@ -24,59 +23,33 @@ function nextDeterministicBytes(seedCounter: number, length: number): Buffer {
   return Buffer.concat(chunks);
 }
 
-test('OSS-Fuzz configuration files (project.yaml, Dockerfile, build.sh) are valid', () => {
-  const projectYamlPath = join(OSS_FUZZ_DIR, 'project.yaml');
-  const dockerfilePath = join(OSS_FUZZ_DIR, 'Dockerfile');
-  const buildShPath = join(OSS_FUZZ_DIR, 'build.sh');
-
-  assert.ok(existsSync(projectYamlPath), 'oss-fuzz/project.yaml must exist');
-  assert.ok(existsSync(dockerfilePath), 'oss-fuzz/Dockerfile must exist');
-  assert.ok(existsSync(buildShPath), 'oss-fuzz/build.sh must exist');
-
-  const projectYaml = readFileSync(projectYamlPath, 'utf8');
-  assert.ok(projectYaml.includes('language: javascript'), 'project.yaml must target language: javascript');
-  assert.ok(projectYaml.includes('libfuzzer'), 'project.yaml must configure libfuzzer engine');
-  assert.ok(projectYaml.includes('sanitizers:') && projectYaml.includes('none'), 'project.yaml must set sanitizers: none');
-
-  const dockerfile = readFileSync(dockerfilePath, 'utf8');
-  assert.ok(dockerfile.includes('gcr.io/oss-fuzz-base/base-builder-javascript@sha256:'), 'Dockerfile must pin OSS-Fuzz JS base image by sha256 digest');
-  assert.ok(dockerfile.includes('COPY build.sh $SRC/build.sh'), 'Dockerfile must copy build.sh to $SRC');
-
-  const fuzzPkgPath = join(FUZZ_DIR, 'package.json');
-  const fuzzLockPath = join(FUZZ_DIR, 'package-lock.json');
-  assert.ok(existsSync(fuzzPkgPath), 'fuzz/package.json must exist');
-  assert.ok(existsSync(fuzzLockPath), 'fuzz/package-lock.json must exist for deterministic pinned installs');
-  const fuzzPkg = JSON.parse(readFileSync(fuzzPkgPath, 'utf8'));
-  assert.ok(fuzzPkg?.devDependencies?.['@jazzer.js/core'], 'fuzz/package.json must pin @jazzer.js/core');
-
-  const buildSh = readFileSync(buildShPath, 'utf8');
-  assert.ok(buildSh.includes('compile_javascript_fuzzer'), 'build.sh must invoke compile_javascript_fuzzer');
-  assert.ok(buildSh.includes('ci --ignore-scripts'), 'build.sh must use deterministic npm ci --ignore-scripts from lockfile');
-  assert.ok(buildSh.includes('FUZZ_DIR="fuzz"'), 'build.sh FUZZ_DIR must point to fuzz/ where fuzz_*.js targets live');
-
-  // Verify ClusterFuzzLite integration directory (.clusterfuzzlite/)
+test('ClusterFuzzLite configuration files (project.yaml, Dockerfile, build.sh) are valid and dependency-free', () => {
   const cflYamlPath = join(CFLITE_DIR, 'project.yaml');
   const cflDockerPath = join(CFLITE_DIR, 'Dockerfile');
   const cflBuildPath = join(CFLITE_DIR, 'build.sh');
+
   assert.ok(existsSync(cflYamlPath), '.clusterfuzzlite/project.yaml must exist');
   assert.ok(existsSync(cflDockerPath), '.clusterfuzzlite/Dockerfile must exist');
   assert.ok(existsSync(cflBuildPath), '.clusterfuzzlite/build.sh must exist');
+  assert.ok(existsSync(join(FUZZ_DIR, 'run-cflite.js')), 'fuzz/run-cflite.js dependency-free runner must exist');
+  assert.strictEqual(existsSync(join(FUZZ_DIR, 'package.json')), false, 'fuzz/ must not contain external package.json dependencies');
+  assert.strictEqual(existsSync(join(ROOT_DIR, 'oss-fuzz')), false, 'oss-fuzz directory must not exist');
 
   const cflYaml = readFileSync(cflYamlPath, 'utf8');
   assert.ok(cflYaml.includes('language: javascript'), '.clusterfuzzlite/project.yaml must target language: javascript');
-  assert.ok(cflYaml.includes('libfuzzer'), '.clusterfuzzlite/project.yaml must configure libfuzzer');
+  assert.ok(cflYaml.includes('builtin-node-mutation'), '.clusterfuzzlite/project.yaml must use builtin-node-mutation');
 
   const cflDocker = readFileSync(cflDockerPath, 'utf8');
-  assert.ok(cflDocker.includes('gcr.io/oss-fuzz-base/base-builder-javascript@sha256:'), '.clusterfuzzlite/Dockerfile must pin base-builder-javascript by sha256');
-  assert.ok(cflDocker.includes('COPY .clusterfuzzlite/build.sh $SRC/build.sh'), '.clusterfuzzlite/Dockerfile must copy .clusterfuzzlite/build.sh');
+  assert.ok(cflDocker.includes('node:22-alpine@sha256:'), '.clusterfuzzlite/Dockerfile must pin Node 22 Alpine by sha256');
+  assert.ok(cflDocker.includes('.clusterfuzzlite/build.sh'), '.clusterfuzzlite/Dockerfile must run .clusterfuzzlite/build.sh');
 
   const cflBuild = readFileSync(cflBuildPath, 'utf8');
-  assert.ok(cflBuild.includes('compile_javascript_fuzzer'), '.clusterfuzzlite/build.sh must invoke compile_javascript_fuzzer');
-  assert.ok(cflBuild.includes('ci --ignore-scripts'), '.clusterfuzzlite/build.sh must install pinned deps with npm ci --ignore-scripts');
+  assert.ok(cflBuild.includes('npm ci --ignore-scripts'), '.clusterfuzzlite/build.sh must use locked npm ci --ignore-scripts');
+  assert.ok(cflBuild.includes('fuzz/run-cflite.js'), '.clusterfuzzlite/build.sh must execute dependency-free fuzz/run-cflite.js');
   assert.ok(cflBuild.includes('FUZZ_DIR="fuzz"'), '.clusterfuzzlite/build.sh FUZZ_DIR must point to fuzz/');
 });
 
-test('OSS-Fuzz targets execute cleanly against seed corpora and deterministic mutations', () => {
+test('ClusterFuzzLite harnesses execute cleanly against seed corpora and deterministic mutations', () => {
   assert.ok(existsSync(FUZZ_DIR), 'fuzz directory must exist');
   const targets = readdirSync(FUZZ_DIR)
     .filter((f) => f.startsWith('fuzz_') && f.endsWith('.js'))
@@ -89,12 +62,10 @@ test('OSS-Fuzz targets execute cleanly against seed corpora and deterministic mu
     const targetMod = require(join(FUZZ_DIR, targetFile));
     assert.strictEqual(typeof targetMod.fuzz, 'function', `${targetFile} must export module.exports.fuzz`);
 
-    // Exercise empty buffer & edge lengths first
     targetMod.fuzz(Buffer.alloc(0));
     targetMod.fuzz(Buffer.from([0x00]));
     targetMod.fuzz(Buffer.from([0xff, 0xfe, 0xfd, 0x0a, 0x0d]));
 
-    // Exercise seed corpus entries line-by-line and as full buffers
     const corpusDir = join(FUZZ_DIR, 'corpus', targetName);
     if (existsSync(corpusDir)) {
       const corpusFiles = readdirSync(corpusDir);
@@ -109,7 +80,6 @@ test('OSS-Fuzz targets execute cleanly against seed corpora and deterministic mu
       }
     }
 
-    // Run 250 deterministic pseudo-random byte mutations per target
     for (let i = 0; i < 250; i++) {
       const len = (i * 37) % 1024;
       const mutated = nextDeterministicBytes(i + targetName.length * 1000, len);

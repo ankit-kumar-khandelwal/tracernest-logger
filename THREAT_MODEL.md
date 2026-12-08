@@ -1,7 +1,7 @@
 # TracerNest Logger Threat Model
 
 > **Package:** `tracernest-logger` (`v2.1.3`) · **License:** Apache-2.0 · **Scope:** Node.js Core, Storage & Crypto Engine, Embedded UI, Laravel Bridge, Opt-In Telemetry Collector, Container/CI Supply Chain  
-> **Related Security Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/security.md`](docs/security.md) · [`vex.json`](vex.json) · [`sbom.spdx.json`](sbom.spdx.json) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`oss-fuzz/README.md`](oss-fuzz/README.md)
+> **Related Security Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/security.md`](docs/security.md) · [`vex.json`](vex.json) · [`sbom.spdx.json`](sbom.spdx.json) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`.clusterfuzzlite/README.md`](.clusterfuzzlite/README.md)
 
 ---
 
@@ -71,7 +71,7 @@ flowchart LR
 - **TB4 — Persistence Layer (`SqlStore` & `PgPool`):** Local SQLite `.master.key`/WAL files, SQL export files, table prefix/TimeScale column identifiers, and remote PostgreSQL (`node:tls` Wire v3) / MySQL authentication.
 - **TB5 — Outbound Alert & Telemetry Egress:** Operator-supplied SMTP hosts/headers and Teams webhooks (`AlertDispatcher`), plus opt-in anonymous adoption pings (`TelemetryClient` -> Cloudflare Worker -> Backblaze B2).
 - **TB6 — PHP/Laravel Bridge (`integrations/laravel/`):** Laravel middleware, controller endpoints, Monolog handler, and installer operating alongside host PHP apps.
-- **TB7 — Build, Repository & Distribution Pipeline:** Contributor PRs, GitHub Actions, OSS-Fuzz/Jazzer.js harnesses, Docker runtime images, and npm package publishing.
+- **TB7 — Build, Repository & Distribution Pipeline:** Contributor PRs, GitHub Actions, ClusterFuzzLite harnesses, Docker runtime images, and npm package publishing.
 
 ---
 
@@ -144,7 +144,7 @@ flowchart LR
 | Threat Domain | Automated Verification | Workflow / Test Suite |
 | :--- | :--- | :--- |
 | **Auth, RBAC, Proxies, Bodies, AEAD, CSV, Prototype Pollution** | End-to-end integration & security assertions (`SEC-01`..`SEC-10`, CodeQL hardening) | [`src/tests/integration.test.ts`](src/tests/integration.test.ts), [`src/tests/logvault.test.ts`](src/tests/logvault.test.ts) |
-| **ReDoS, XSS/SVG, W3C Trace, IP Extraction, Crypto Error Safety** | Coverage-guided Jazzer.js OSS-Fuzz harnesses + deterministic corpus/mutation tests | [`fuzz/`](fuzz/), [`oss-fuzz/`](oss-fuzz/), [`src/tests/fuzz.test.ts`](src/tests/fuzz.test.ts), [`.github/workflows/oss-fuzz.yml`](.github/workflows/oss-fuzz.yml) |
+| **ReDoS, XSS/SVG, W3C Trace, IP Extraction, Crypto Error Safety** | Dependency-free ClusterFuzzLite mutation harnesses + deterministic corpus/mutation tests | [`fuzz/`](fuzz/), [`.clusterfuzzlite/`](.clusterfuzzlite/), [`src/tests/fuzz.test.ts`](src/tests/fuzz.test.ts), [`.github/workflows/cflite.yml`](.github/workflows/cflite.yml) |
 | **Postgres Wire v3 SCRAM / TLS & Telemetry B2 SigV4 / Compaction** | Mock TLS Wire v3 protocol tests & Worker/B2 quota, replay, ETag & erasure tests | [`src/tests/postgres.test.ts`](src/tests/postgres.test.ts), [`src/tests/telemetry.test.ts`](src/tests/telemetry.test.ts) |
 | **Supply Chain (`dependencies: {}`, Zero `node:net`, `eval`, CDN, `process.env`)** | Static dist scanner & OpenSSF Scorecard + DCO check | [`src/tests/integration.test.ts`](src/tests/integration.test.ts), [`.github/workflows/scorecard.yml`](.github/workflows/scorecard.yml), [`.github/workflows/dco.yml`](.github/workflows/dco.yml) |
 

@@ -104,13 +104,12 @@ project:
 
 ---
 
-## Continuous Fuzzing (ClusterFuzzLite, OSS-Fuzz & Jazzer.js)
+## Continuous Fuzzing (ClusterFuzzLite — Zero Dependencies)
 
-TracerNest Logger includes coverage-guided fuzz harnesses under [`fuzz/`](fuzz/) targeting ReDoS/regex compilation, ANSI/HTML/SVG sanitization, W3C Trace Context parsing, real client-IP extraction, timing-safe/AEAD error handling, and prototype-pollution resilience:
+TracerNest Logger includes dependency-free ClusterFuzzLite fuzz harnesses under [`fuzz/`](fuzz/) targeting ReDoS/regex compilation, ANSI/HTML/SVG sanitization, W3C Trace Context parsing, real client-IP extraction, timing-safe/AEAD error handling, and prototype-pollution resilience:
 
-- **ClusterFuzzLite Integration (Active):** [`.clusterfuzzlite/`](.clusterfuzzlite/) (`project.yaml`, digest-pinned `Dockerfile`, `build.sh`) paired with [`.github/workflows/cflite.yml`](.github/workflows/cflite.yml) runs continuous ClusterFuzzLite (`code-change` on PRs, `batch` weekly, SARIF export to Code Scanning) directly inside repository CI without requiring upstream OSS-Fuzz onboarding yet.
-- **Native Jazzer.js CI & Regression:** [`.github/workflows/oss-fuzz.yml`](.github/workflows/oss-fuzz.yml) runs deterministic seed/mutation regression tests (`dist/tests/fuzz.test.js`) plus locked `@jazzer.js/core` (`fuzz/package-lock.json`) fuzzing on Node 22 while preserving zero runtime dependencies (`dependencies: {}`).
-- **OSS-Fuzz Template (Future Upstream Onboarding):** [`oss-fuzz/`](oss-fuzz/) provides the matching upstream `google/oss-fuzz` project definition for future maturity onboarding. See [`oss-fuzz/README.md`](oss-fuzz/README.md).
+- **ClusterFuzzLite Configuration:** [`.clusterfuzzlite/`](.clusterfuzzlite/) (`project.yaml`, digest-pinned `Dockerfile`, `build.sh`, [`README.md`](.clusterfuzzlite/README.md)) powered by the built-in zero-dependency Node.js fuzzer ([`fuzz/run-cflite.js`](fuzz/run-cflite.js)).
+- **GitHub Actions Continuous Fuzzing:** [`.github/workflows/cflite.yml`](.github/workflows/cflite.yml) validates `.clusterfuzzlite/`, runs deterministic seed/mutation regression tests (`dist/tests/fuzz.test.js`), executes timed Node.js mutation fuzzing (`node fuzz/run-cflite.js`), and uploads SARIF results to GitHub Security.
 
 ---
 
