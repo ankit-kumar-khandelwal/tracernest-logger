@@ -13,6 +13,7 @@ _Centralized visibility into application logs, HTTP requests and responses, appl
 [![npm version](https://img.shields.io/npm/v/tracernest-logger?style=flat-square)](https://www.npmjs.com/package/tracernest-logger)
 [![npm downloads](https://img.shields.io/npm/dm/tracernest-logger?style=flat-square)](https://www.npmjs.com/package/tracernest-logger)
 [![Socket Security](https://socket.dev/api/badge/npm/package/tracernest-logger)](https://socket.dev/npm/package/tracernest-logger)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/17647/baseline)](https://www.bestpractices.dev/projects/17647)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-10B981.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-10B981.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/package.json)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D22.5.0-38BDF8.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/package.json)
@@ -1262,6 +1263,8 @@ We welcome contributions of all forms from the community!
 - **[Code of Conduct](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CODE_OF_CONDUCT.md):** Standards and expectations for an inclusive, welcoming community.
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.
 - **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting (`security@tracernest.online`) and security architecture details.
+- **[Threat Model (STRIDE)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/THREAT_MODEL.md):** Assets, trust boundaries, STRIDE threat matrix, verified mitigations, and operator security assumptions.
+- **[SBOM (`sbom.spdx.json`)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/sbom.spdx.json) & [VEX (`vex.json`)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/vex.json):** Machine-readable `SPDX-2.3` Software Bill of Materials and `OpenVEX v0.2.0` vulnerability exploitability disclosures.
 - **[OSS-Fuzz & Continuous Fuzzing](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/oss-fuzz/README.md):** Coverage-guided Jazzer.js harnesses (`fuzz/`) and upstream OSS-Fuzz configuration (`oss-fuzz/`).
 - **[Changelog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CHANGELOG.md):** Release history and migration notes.
 - **[1-Year Roadmap](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ROADMAP.md):** 12-month plan (`Dec 2026 – Dec 2027`) for universal npm/runtime compatibility, security hardening, and global adoption.

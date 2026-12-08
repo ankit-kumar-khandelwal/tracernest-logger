@@ -82,6 +82,51 @@ TracerNest Logger actively targets and maintains a **bus factor of 2 or greater*
 
 ---
 
+## Collaborator Review & Permission Escalation Policy (OSPS-GV-04.01)
+
+TracerNest follows a controlled collaborator onboarding and permission escalation process to protect sensitive project resources and maintain the integrity of its software supply chain.
+
+### Collaborator Review
+
+Before granting elevated permissions, existing project maintainers must review the collaborator based on:
+
+- Contribution history and quality of contributions.
+- Understanding of the project's architecture, security policies, and development practices.
+- Adherence to the project's Code of Conduct and contribution guidelines.
+- Demonstrated reliability, responsible behaviour, and trustworthiness.
+- Operational need for the requested permissions.
+- Potential security risks associated with granting elevated access.
+
+### Sensitive Resources
+
+This policy applies to elevated access to:
+
+- GitHub repository administration and write permissions.
+- Protected branches and repository rulesets.
+- CI/CD workflows and deployment environments.
+- npm package publishing and registry administration.
+- Project secrets and credentials.
+- Cloud infrastructure, telemetry services, and storage resources.
+- Domain management and official communication services.
+- Security advisories and confidential vulnerability reports.
+
+### Permission Approval
+
+- Elevated permissions must be reviewed and approved by an existing authorized maintainer before access is granted.
+- Collaborators must not approve their own permission escalation requests.
+- Permission escalation decisions must be documented, including the justification, approved access scope, approving maintainer, and approval date.
+- Access must follow the principle of least privilege and be limited to the resources necessary for the collaborator's responsibilities.
+- Multi-factor authentication must be enabled before granting access to sensitive project resources.
+- Contributions alone do not automatically qualify a collaborator for elevated permissions.
+
+### Access Review and Revocation
+
+Granted permissions must be reviewed periodically and whenever collaborator responsibilities change.
+
+Unnecessary, inactive, inappropriate, or potentially compromised access must be promptly restricted or revoked.
+
+Project maintainers are responsible for ensuring that all permission escalation decisions comply with this policy and the project's security and credential management requirements.
+
 ## Contact & Escalation
 
 - **Project Governance & General Inquiries:** `info@tracernest.online`

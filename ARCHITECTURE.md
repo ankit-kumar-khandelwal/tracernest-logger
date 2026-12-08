@@ -280,4 +280,4 @@ Key collector guarantees ([`cloudflare-telemetry/src/worker.ts`](cloudflare-tele
 
 ---
 
-*For component-level configuration options, consult [`docs/configuration.md`](docs/configuration.md), [`docs/security.md`](docs/security.md), [`SECURITY.md`](SECURITY.md), [`GOVERNANCE.md`](GOVERNANCE.md), and [`ROADMAP.md`](ROADMAP.md).*
+*For component-level configuration options, consult [`docs/configuration.md`](docs/configuration.md), [`docs/security.md`](docs/security.md), [`SECURITY.md`](SECURITY.md), [`THREAT_MODEL.md`](THREAT_MODEL.md), [`GOVERNANCE.md`](GOVERNANCE.md), and [`ROADMAP.md`](ROADMAP.md).*
