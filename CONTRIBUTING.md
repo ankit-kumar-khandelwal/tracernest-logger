@@ -105,8 +105,9 @@ git commit -s -m "feat: describe your change"
 If you already committed changes without signing off, you can retroactively add the DCO trailer before pushing:
 
 ```bash
-# Enable local DCO hooks once per clone (auto-adds Signed-off-by on git commit and validates it):
+# Enable local DCO & conflict-free sync hooks once per clone (auto-adds Signed-off-by and guards against squash-merge rebase conflicts):
 git config core.hooksPath .githooks
+git config alias.sync "!node scripts/git-sync-main.js"
 
 # Single most recent commit:
 git commit --amend --no-edit -s

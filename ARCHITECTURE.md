@@ -1,6 +1,6 @@
 # TracerNest Logger Architecture
 
-> **Package:** `tracernest-logger` (`v2.1.2`) · **License:** Apache-2.0 · **Runtime:** Node.js `>=22.5.0` (Zero Third-Party Runtime Dependencies)  
+> **Package:** `tracernest-logger` (`v2.1.3`) · **License:** Apache-2.0 · **Runtime:** Node.js `>=22.5.0` (Zero Third-Party Runtime Dependencies)  
 > **Quick Navigation:** [Overview & Design Invariants](#1-overview--design-invariants) · [System Topology](#2-system-topology) · [Initialization Lifecycle](#3-initialization-lifecycle) · [Core Ingestion & Tracing Pipeline](#4-core-ingestion--tracing-pipeline) · [Storage & Encryption Engine](#5-storage--encryption-engine) · [Security, RBAC & Anti-Abuse](#6-security-rbac--anti-abuse) · [Embedded Dashboard & Server](#7-embedded-dashboard--server) · [Alerting & Lifecycle Management](#8-alerting--lifecycle-management) · [Framework Adapters & Laravel Bridge](#9-framework-adapters--laravel-bridge) · [Opt-In Telemetry Collector](#10-opt-in-telemetry-collector) · [Deployment & Supply-Chain Security](#11-deployment--supply-chain-security)
 
 ---
