@@ -108,8 +108,8 @@ project:
 
 TracerNest Logger includes dependency-free ClusterFuzzLite fuzz harnesses under [`fuzz/`](fuzz/) targeting ReDoS/regex compilation, ANSI/HTML/SVG sanitization, W3C Trace Context parsing, real client-IP extraction, timing-safe/AEAD error handling, and prototype-pollution resilience:
 
-- **ClusterFuzzLite Configuration:** [`.clusterfuzzlite/`](.clusterfuzzlite/) (`project.yaml`, digest-pinned `Dockerfile`, `build.sh`, [`README.md`](.clusterfuzzlite/README.md)) powered by the built-in zero-dependency Node.js fuzzer ([`fuzz/run-cflite.js`](fuzz/run-cflite.js)).
-- **GitHub Actions Continuous Fuzzing:** [`.github/workflows/cflite.yml`](.github/workflows/cflite.yml) validates `.clusterfuzzlite/`, runs deterministic seed/mutation regression tests (`dist/tests/fuzz.test.js`), executes timed Node.js mutation fuzzing (`node fuzz/run-cflite.js`), and uploads SARIF results to GitHub Security.
+- **ClusterFuzzLite Configuration:** [`.clusterfuzzlite/`](.clusterfuzzlite/) (`project.yaml`, digest-pinned `Dockerfile`, `build.sh`, [`README.md`](.clusterfuzzlite/README.md)) powered by the built-in zero-dependency Node.js fuzzer ([`fuzz/run-cflite.js`](fuzz/run-cflite.js) & [`fuzz/_cflite-worker.js`](fuzz/_cflite-worker.js)) supporting sync/async exception detection, V8 `node:inspector` coverage-guided mutations, `SharedArrayBuffer` timeout enforcement, `ddmin` input minimization, raw crash input preservation, and `--replay` verification.
+- **GitHub Actions Continuous Fuzzing:** [`.github/workflows/cflite.yml`](.github/workflows/cflite.yml) validates `.clusterfuzzlite/`, runs capability & seed/mutation regression tests (`dist/tests/fuzz.test.js`), executes coverage-guided fuzzing (`node fuzz/run-cflite.js`), and uploads SARIF results (`CFL-FUZZ-EXCEPTION`, `CFL-FUZZ-TIMEOUT`) to GitHub Security.
 
 ---
 
