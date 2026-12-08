@@ -1083,7 +1083,7 @@ By default, **all terminal logs (`process.stdout`, `process.stderr`, `console.lo
 
 - **Persistence Across Restarts**: When your Node.js server restarts (or restarts in PM2, Docker, or Kubernetes), TracerNest automatically reloads the most recent historical logs into memory on startup so your telemetry timeline remains continuous without losing any past logs.
 - **Dual-Tier Performance**: High-frequency logs are appended to an in-memory circular ring buffer for sub-millisecond SSE streaming and instant dashboard rendering, while asynchronously persisting indexed records to SQLite/MySQL.
-- **Configurable Retention**: Historical logs are automatically bounded by `maxPersistedLogs` (default: 50,000) and TTL policies (e.g. auto-purging debug or 2xx logs after configured durations).
+- **Configurable Retention**: Historical logs are automatically bounded in SQL storage by `maxPersistedLogs` (default: `50,000` rows, oldest pruned cleanly on overflow & periodic sweep) and `ttl` policies (`defaultTtlSeconds` and pattern/level/source `rules[]`; default built-in rules expire `debug` logs after `1h` and HTTP `info` logs after `24h` while retaining `warn`/`error` until `maxPersistedLogs` or explicit TTL rules apply). In memory, logs are bounded by both entry count (`bufferSize`) and byte budget (`maxMemoryBytes`).
 
 ```typescript
 const tracer = new TracerNestLogger({

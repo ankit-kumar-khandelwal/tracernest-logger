@@ -44,7 +44,7 @@ Login attempts on `/api/auth/login` consume rate-limit tokens from two independe
 2. `login:user:<normalizedUsername>`: Throttles distributed brute-force attacks against a single user account across multiple IPs.
 
 ### Memory-Bounded Rate Limiter Table
-The rate limiter table enforces a hard capacity limit (`maxEntries: 10000`). If an attacker floods the system with millions of unique synthetic IP keys to exhaust memory, expired entries are cleaned up immediately, and if still full, the oldest 10% of entries are evicted (FIFO/LRU), guaranteeing memory bounds.
+The rate limiter table enforces a hard capacity limit (`maxEntries: 10000`). If an attacker floods the system with unique synthetic IP keys to exhaust memory, expired entries are purged first. If the table remains at capacity under `'evict-lru'` (default), least-recently-used non-blocked entries are evicted before any actively blocked keys, preventing synthetic floods from displacing throttled IPs/accounts; under `'reject-new'`, unseen keys are rejected fail-closed while active entries remain protected.
 
 ---
 

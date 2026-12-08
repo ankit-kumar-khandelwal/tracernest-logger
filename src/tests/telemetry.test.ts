@@ -1720,3 +1720,36 @@ test('Telemetry: Laravel PHP integration files expose explicit consent config, n
     }
   }
 });
+
+test('Telemetry: slash normalization resists polynomial ReDoS on pathological inputs', async () => {
+  const { b2Mod } = loadTelemetryWorkerModules();
+  const manySlashes = '/'.repeat(80000);
+
+  const startedAt = Date.now();
+  assert.strictEqual(b2Mod.normalizeKeyPrefix(`${manySlashes}telemetry${manySlashes}`), 'telemetry/');
+  assert.strictEqual(b2Mod.normalizeKeyPrefix(manySlashes), '');
+
+  const signed = await b2Mod.signS3Request({
+    method: 'GET',
+    endpoint: `https://127.0.0.1:9000${manySlashes}`,
+    region: 'us-east-1',
+    bucketName: 'telemetry-test',
+    key: 'daily/2026-01-01.json',
+    keyId: '001122334455',
+    applicationKey: 'secret-app-key'
+  });
+  assert.strictEqual(signed.url, 'https://127.0.0.1:9000/telemetry-test/daily/2026-01-01.json');
+
+  const client = new b2Mod.B2S3ObjectStore({
+    endpoint: `https://127.0.0.1:9000${manySlashes}`,
+    region: 'us-east-1',
+    bucketName: 'telemetry-test',
+    keyId: '001122334455',
+    applicationKey: 'secret-app-key',
+    keyPrefix: `${manySlashes}prod${manySlashes}`
+  });
+  assert.strictEqual((client as any).fullKey(`${manySlashes}daily/2026-01-01.json`), 'prod/daily/2026-01-01.json');
+  assert.ok(client.storageBudget().limit > 0);
+  const elapsedMs = Date.now() - startedAt;
+  assert.ok(elapsedMs < 1000, `Expected linear-time slash normalization (<1000ms), took ${elapsedMs}ms`);
+});

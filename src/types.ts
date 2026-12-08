@@ -231,6 +231,29 @@ export interface LogQueryResult {
   };
 }
 
+export interface StorageHealthInfo {
+  degraded: boolean;
+  status: 'healthy' | 'degraded' | 'disabled' | 'unhealthy';
+  dialect: DatabaseDialect | 'memory';
+  errorCount: number;
+  consecutiveFailures: number;
+  lastError?: string;
+  lastErrorOperation?: string;
+  lastErrorAt?: number;
+  lastSuccessAt?: number;
+  persistedCount?: number;
+  maxPersistedLogs?: number;
+}
+
+export interface StreamHealthStats {
+  activeClients: number;
+  maxClients: number;
+  rejectedConnections: number;
+  droppedEvents: number;
+  backpressuredClients: number;
+  serializationFailures: number;
+}
+
 export interface TracerNestLoggerStats {
   totalLogs: number;
   errorCount: number;
@@ -239,9 +262,15 @@ export interface TracerNestLoggerStats {
   debugCount: number;
   logsPerSecond: number;
   bufferUsagePercent: number;
+  bufferBytes?: number;
+  maxMemoryBytes?: number;
+  bufferByteUsagePercent?: number;
+  droppedByMemoryLimit?: number;
   memoryUsageMb: number;
   uptimeSeconds: number;
   expiredLogsPurged: number;
+  storage?: StorageHealthInfo;
+  stream?: StreamHealthStats;
 }
 
 export type TraceNestStats = TracerNestLoggerStats;
@@ -541,6 +570,22 @@ export interface TracerNestLoggerConfig {
   bufferSize?: number;
 
   /**
+   * Maximum in-memory byte budget for entries stored in the circular ring buffer.
+   * Default: 67108864 (64 MB)
+   */
+  maxMemoryBytes?: number;
+
+  /**
+   * Alias for `maxMemoryBytes`: Maximum byte budget for the in-memory circular ring buffer.
+   */
+  maxBufferBytes?: number;
+
+  /**
+   * Maximum estimated byte size allowed for a single in-memory log entry before safe compaction.
+   */
+  maxEntryBytes?: number;
+
+  /**
    * Automatically persist terminal logs (stdout/stderr) and intercepted HTTP logs to SQLite or MySQL.
    * On server restarts, the latest logs are automatically reloaded into memory and displayed on the dashboard.
    * Default: true
@@ -635,6 +680,29 @@ export interface TracerNestLoggerConfig {
     windowMs?: number;
     maxAttempts?: number;
     maxEntries?: number;
+    overflowPolicy?: 'evict-lru' | 'reject-new';
+  };
+
+  /**
+   * Maximum number of concurrent SSE log stream clients.
+   * Default: 100
+   */
+  maxSseClients?: number;
+
+  /**
+   * Maximum per-client queued buffer size in bytes during SSE backpressure.
+   * Default: 1048576 (1 MB)
+   */
+  sseMaxBufferedBytes?: number;
+
+  /**
+   * Live Server-Sent Events (SSE) stream resource and backpressure limits.
+   */
+  sse?: {
+    maxClients?: number;
+    maxBufferedBytes?: number;
+    maxQueueSize?: number;
+    heartbeatIntervalMs?: number;
   };
 
   /**
@@ -782,14 +850,24 @@ export interface ServerHealthInfo {
     status: 'connected' | 'error';
     dialect: DatabaseDialect;
     hasUsers: boolean;
+    degraded?: boolean;
+    errorCount?: number;
+    lastError?: string;
+    lastErrorAt?: number;
   };
+  storage?: StorageHealthInfo;
   logs?: {
     bufferCount: number;
     capacity: number;
     bufferUsagePercent: number;
+    bufferBytes?: number;
+    maxMemoryBytes?: number;
+    bufferByteUsagePercent?: number;
+    droppedByMemoryLimit?: number;
     totalPurged: number;
     throughputPerSec: number;
   };
+  stream?: StreamHealthStats;
 }
 
 export interface GracefulShutdownOptions {

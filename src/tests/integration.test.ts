@@ -3509,6 +3509,18 @@ test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap
     assert.strictEqual(CryptoSecurity.constantTimeEqual('abc', 'abc\0'), false);
     assert.strictEqual(CryptoSecurity.constantTimeEqual('', ''), true);
 
+    // 9. Linear-time slash normalization prevents polynomial ReDoS on mount paths
+    const manySlashes = '/'.repeat(60000);
+    const t0 = Date.now();
+    const trimmed = (tracer as any).trimEdgeSlashes(`${manySlashes}api/v1${manySlashes}`, true, true);
+    assert.strictEqual(trimmed, 'api/v1');
+    const resolved = (tracer as any).resolveMountPaths({
+      path: `${manySlashes}tracernest`,
+      apiPrefix: `api${manySlashes}`
+    });
+    assert.strictEqual(resolved.publicPath, '/api/tracernest');
+    assert.ok(Date.now() - t0 < 500, 'Slash normalization must run in linear time');
+
     tracer.stop();
     tracer.sqlStore.close();
   } finally {

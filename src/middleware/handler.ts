@@ -15,6 +15,7 @@ import { HttpLogger } from './http-logger';
 import { RuntimeMonitor } from '../core/runtime-monitor';
 import { extractClientIp, extractRealIp } from '../security/client-ip';
 import { FastCrypto } from '../security/fast-crypto';
+import { LogSanitizer } from '../security/log-sanitizer';
 import { getDashboardHtml, sanitizeSvg } from '../ui/dashboard-html';
 
 export class HttpHandler {
@@ -505,7 +506,7 @@ export class HttpHandler {
           }
         }
 
-        const logEntry: LogEntry = {
+        const rawEntry: LogEntry = {
           id: entryId,
           timestamp,
           level,
@@ -515,6 +516,12 @@ export class HttpHandler {
           metadata: processedMeta,
           tags
         };
+
+        const logEntry = LogSanitizer.sanitizeLogEntry(rawEntry, {
+          redactSensitive: this.config.redactSensitive ?? true,
+          customPatterns: this.config.customRedactionPatterns,
+          sensitiveFieldKeys: this.config.sensitiveFieldKeys
+        });
 
         // Apply active TTL rules if matching
         this.ttlManager.applyTTL(logEntry);
@@ -713,7 +720,13 @@ export class HttpHandler {
       const search = parsedUrl.searchParams.get('search') || undefined;
       const clientId = `client_${Date.now()}_${randomUUID().slice(0, 8)}`;
 
-      this.streamManager.addClient(clientId, res, { level, search });
+      const accepted = this.streamManager.addClient(clientId, res, { level, search });
+      if (!accepted) {
+        this.sendJson(res, 503, {
+          error: 'Too many active SSE stream connections',
+          maxClients: this.streamManager.getMaxClients()
+        });
+      }
       return true;
     }
 
@@ -812,6 +825,7 @@ export class HttpHandler {
     if (method === 'GET' && subPath === '/api/metrics') {
       if (!this.checkPermission(res, user.role, 'logs:read')) return true;
       const stats = this.ringBuffer.getStats();
+      stats.stream = this.streamManager.getStats();
       this.sendJson(res, 200, { stats });
       return true;
     }
@@ -1298,8 +1312,10 @@ export class HttpHandler {
 
     const dbHealth = this.sqlStore.checkHealth();
     const stats = this.ringBuffer.getStats();
+    const storageHealth = stats.storage ?? this.ringBuffer.getStorageHealth();
+    const streamStats = this.streamManager.getStats();
 
-    const isDegraded = !dbHealth.connected || stats.errorCount > 500;
+    const isDegraded = !dbHealth.connected || storageHealth.degraded || stats.errorCount > 500;
     const status = !dbHealth.connected ? 'unhealthy' : (isDegraded ? 'degraded' : 'healthy');
 
     // Minimal public health check (SEC-05: prevents unauthenticated host fingerprinting)
@@ -1333,15 +1349,25 @@ export class HttpHandler {
       database: {
         status: dbHealth.connected ? 'connected' : 'error',
         dialect: dbHealth.dialect,
-        hasUsers: this.userStore.hasUsers()
+        hasUsers: this.userStore.hasUsers(),
+        degraded: storageHealth.degraded,
+        errorCount: storageHealth.errorCount,
+        ...(storageHealth.lastError ? { lastError: storageHealth.lastError } : {}),
+        ...(storageHealth.lastErrorAt !== undefined ? { lastErrorAt: storageHealth.lastErrorAt } : {})
       },
+      storage: storageHealth,
       logs: {
         bufferCount: this.ringBuffer.size(),
         capacity: this.config.bufferSize || 5000,
         bufferUsagePercent: stats.bufferUsagePercent,
+        bufferBytes: stats.bufferBytes,
+        maxMemoryBytes: stats.maxMemoryBytes,
+        bufferByteUsagePercent: stats.bufferByteUsagePercent,
+        droppedByMemoryLimit: stats.droppedByMemoryLimit,
         totalPurged: stats.expiredLogsPurged,
         throughputPerSec: stats.logsPerSecond
-      }
+      },
+      stream: streamStats
     };
   }
 

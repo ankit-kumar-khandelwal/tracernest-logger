@@ -26,10 +26,11 @@ try {
 } catch {
   // node:sqlite was introduced in Node.js v22.5.0
 }
-import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
+import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, StorageHealthInfo, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
 import { FastCrypto, EncryptedPayload } from './fast-crypto';
 import { CryptoSecurity } from './crypto';
 import { SafeRegex, SafePatternMatcher } from './safe-regex';
+import { LogSanitizer } from './log-sanitizer';
 import { PgPool, PgQueryable } from './pg-client';
 
 export interface StoredAlertConfig {
@@ -56,6 +57,7 @@ export interface SqlStoreOptions {
   postgres?: string | PostgresConfig;
   postgresql?: string | PostgresConfig;
   tablePrefix?: string;
+  maxPersistedLogs?: number;
 }
 
 export class SqlStore {
@@ -83,6 +85,16 @@ export class SqlStore {
   private timescaledbActive = false;
   private pgTimeColumn = 'timestamp';
   private pgUseTimestamptz = false;
+  private maxPersistedLogs?: number;
+  private estimatedLogCount: number | null = null;
+  private storageErrorCount = 0;
+  private storageConsecutiveFailures = 0;
+  private lastStorageError?: string;
+  private lastStorageErrorOperation?: string;
+  private lastStorageErrorAt?: number;
+  private lastStorageSuccessAt?: number;
+  private lastWarnedStorageErrorAt = 0;
+  private isReportingStorageError = false;
 
   constructor(options?: SqlStoreOptions) {
     const userSpecifiedDir = options?.dataDir || options?.storageDir || options?.folder || options?.initFolder;
@@ -94,6 +106,7 @@ export class SqlStore {
 
     const rawDialect = options?.dialect || 'sqlite';
     this.dialect = rawDialect === 'postgresql' ? 'postgres' : rawDialect;
+    this.maxPersistedLogs = options?.maxPersistedLogs;
     this.mysqlConfig = options?.mysql;
     const rawPg = options?.postgres ?? options?.postgresql;
     this.postgresConfig = typeof rawPg === 'string' ? { connectionString: rawPg } : rawPg;
@@ -715,6 +728,7 @@ export class SqlStore {
       try {
         return await client.query(sql, params);
       } catch (err: any) {
+        this.recordStorageError('mysql', err);
         console.warn('[LogVault] MySQL query warning:', err?.message || err);
       }
     }
@@ -1288,9 +1302,11 @@ export class SqlStore {
         const res = await client.query(sql, params);
         this.postgresConnected = true;
         this.lastPostgresError = undefined;
+        this.recordStorageSuccess();
         return res;
       } catch (err: any) {
         this.lastPostgresError = err?.message || String(err);
+        this.recordStorageError('postgres', err);
         console.warn('[LogVault] PostgreSQL query warning:', this.lastPostgresError);
       }
     }
@@ -1708,10 +1724,139 @@ export class SqlStore {
 
   // --- Persistent Telemetry Logs (stdout, stderr, http, api) ---
 
+  public setMaxPersistedLogs(limit?: number): void {
+    this.maxPersistedLogs = limit;
+  }
+
+  public getMaxPersistedLogs(): number | undefined {
+    return this.maxPersistedLogs;
+  }
+
+  private recordStorageSuccess(): void {
+    this.storageConsecutiveFailures = 0;
+    this.lastStorageSuccessAt = Date.now();
+  }
+
+  public recordStorageError(operation: string, err: unknown): void {
+    const now = Date.now();
+    const message = err instanceof Error ? err.message : String(err ?? 'Unknown storage error');
+    this.storageErrorCount++;
+    this.storageConsecutiveFailures++;
+    this.lastStorageError = message;
+    this.lastStorageErrorOperation = operation;
+    this.lastStorageErrorAt = now;
+
+    // Emit a rate-limited diagnostic notice without causing recursive stdout interception loops
+    if (!this.isReportingStorageError && now - this.lastWarnedStorageErrorAt >= 10000) {
+      this.isReportingStorageError = true;
+      this.lastWarnedStorageErrorAt = now;
+      try {
+        process.stderr.write(
+          `[TracerNest-Logger] Degraded storage (${operation}): ${message}\n`
+        );
+      } catch {
+      } finally {
+        this.isReportingStorageError = false;
+      }
+    }
+  }
+
+  public getStorageHealth(persistLogsEnabled = true): StorageHealthInfo {
+    if (!persistLogsEnabled) {
+      return {
+        degraded: false,
+        status: 'disabled',
+        dialect: 'memory',
+        errorCount: 0,
+        consecutiveFailures: 0,
+        maxPersistedLogs: this.maxPersistedLogs
+      };
+    }
+
+    const dbHealth = this.checkHealth();
+    const hasPostgresErr = this.dialect === 'postgres' && Boolean(this.lastPostgresError);
+    const degraded =
+      !dbHealth.connected ||
+      this.storageConsecutiveFailures > 0 ||
+      hasPostgresErr;
+
+    const status: StorageHealthInfo['status'] = !dbHealth.connected
+      ? 'unhealthy'
+      : degraded
+        ? 'degraded'
+        : 'healthy';
+
+    return {
+      degraded,
+      status,
+      dialect: this.dialect,
+      errorCount: this.storageErrorCount,
+      consecutiveFailures: this.storageConsecutiveFailures,
+      ...(this.lastStorageError ? { lastError: this.lastStorageError } : {}),
+      ...(this.lastStorageErrorOperation ? { lastErrorOperation: this.lastStorageErrorOperation } : {}),
+      ...(this.lastStorageErrorAt !== undefined ? { lastErrorAt: this.lastStorageErrorAt } : {}),
+      ...(this.lastStorageSuccessAt !== undefined ? { lastSuccessAt: this.lastStorageSuccessAt } : {}),
+      ...(this.estimatedLogCount !== null ? { persistedCount: this.estimatedLogCount } : {}),
+      ...(this.maxPersistedLogs !== undefined ? { maxPersistedLogs: this.maxPersistedLogs } : {})
+    };
+  }
+
+  public enforceMaxPersistedLogs(limit = this.maxPersistedLogs): number {
+    if (!limit || limit <= 0 || !this.db) return 0;
+    try {
+      const countRow = this.db.prepare(
+        `SELECT COUNT(*) as count FROM ${this.tableLogs}`
+      ).get() as { count: number };
+      const totalCount = Number(countRow?.count ?? 0);
+
+      if (totalCount <= limit) {
+        this.estimatedLogCount = totalCount;
+        this.recordStorageSuccess();
+        return 0;
+      }
+
+      const excess = totalCount - limit;
+      const delRes = this.db.prepare(`
+        DELETE FROM ${this.tableLogs}
+        WHERE rowid IN (
+          SELECT rowid FROM ${this.tableLogs}
+          ORDER BY timestamp ASC, rowid ASC
+          LIMIT ?
+        )
+      `).run(excess) as any;
+
+      const trimmed = Number(delRes?.changes ?? 0);
+      this.estimatedLogCount = Math.max(0, totalCount - trimmed);
+
+      if (this.dialect === 'mysql') {
+        this.executeMySqlQuery(
+          `DELETE FROM ${this.tableLogs} ORDER BY timestamp ASC, id ASC LIMIT ?`,
+          [excess]
+        );
+      } else if (this.dialect === 'postgres') {
+        const pgCol = this.pgUseTimestamptz ? this.pgTimeColumn : 'timestamp';
+        this.executePostgresQuery(`
+          DELETE FROM ${this.tableLogs}
+          WHERE (id, ${pgCol}) IN (
+            SELECT id, ${pgCol} FROM ${this.tableLogs}
+            ORDER BY ${pgCol} ASC, id ASC
+            LIMIT $1
+          )
+        `, [excess]);
+      }
+
+      this.recordStorageSuccess();
+      return trimmed;
+    } catch (err) {
+      this.recordStorageError('enforceMaxPersistedLogs', err);
+      return 0;
+    }
+  }
+
   public saveLog(entry: LogEntry): void {
     try {
-      const metaStr = entry.metadata ? JSON.stringify(entry.metadata) : null;
-      const tagsStr = entry.tags ? JSON.stringify(entry.tags) : null;
+      const metaStr = entry.metadata ? LogSanitizer.safeJsonStringify(entry.metadata).json : null;
+      const tagsStr = entry.tags ? LogSanitizer.safeJsonStringify(entry.tags).json : null;
       const rawStr = entry.raw || entry.message || '';
 
       if (!this.stmtInsertLog) {
@@ -1733,6 +1878,20 @@ export class SqlStore {
         metaStr,
         tagsStr
       );
+
+      this.recordStorageSuccess();
+
+      if (this.maxPersistedLogs && this.maxPersistedLogs > 0) {
+        if (this.estimatedLogCount === null) {
+          const row = this.db.prepare(`SELECT COUNT(*) as count FROM ${this.tableLogs}`).get() as { count: number };
+          this.estimatedLogCount = Number(row?.count ?? 0);
+        } else {
+          this.estimatedLogCount++;
+        }
+        if (this.estimatedLogCount > this.maxPersistedLogs) {
+          this.enforceMaxPersistedLogs(this.maxPersistedLogs);
+        }
+      }
 
       this.executeMySqlQuery(`
         INSERT INTO ${this.tableLogs}
@@ -1812,8 +1971,9 @@ export class SqlStore {
           ]);
         }
       }
-    } catch {
-      // Non-blocking so logging operations never throw or disrupt the application
+    } catch (err) {
+      // Non-blocking so logging never crashes the app, while surfacing explicit degraded storage state
+      this.recordStorageError('saveLog', err);
     }
   }
 
@@ -1857,7 +2017,8 @@ export class SqlStore {
           tags
         };
       });
-    } catch {
+    } catch (err) {
+      this.recordStorageError('getRecentLogs', err);
       return [];
     }
   }
@@ -1879,8 +2040,14 @@ export class SqlStore {
         WHERE expires_at IS NOT NULL AND expires_at <= $1
       `, [now]);
 
-      return res?.changes ?? 0;
-    } catch {
+      const purged = res?.changes ?? 0;
+      if (this.estimatedLogCount !== null && purged > 0) {
+        this.estimatedLogCount = Math.max(0, this.estimatedLogCount - purged);
+      }
+      this.recordStorageSuccess();
+      return purged;
+    } catch (err) {
+      this.recordStorageError('purgeExpiredLogs', err);
       return 0;
     }
   }
@@ -1990,16 +2157,24 @@ export class SqlStore {
   public clearLogs(): void {
     try {
       this.db.exec(`DELETE FROM ${this.tableLogs}`);
+      this.estimatedLogCount = 0;
       this.executeMySqlQuery(`TRUNCATE TABLE ${this.tableLogs}`);
       this.executePostgresQuery(`TRUNCATE TABLE ${this.tableLogs}`);
-    } catch { }
+      this.recordStorageSuccess();
+    } catch (err) {
+      this.recordStorageError('clearLogs', err);
+    }
   }
 
   public getLogsCount(): number {
     try {
       const row = this.db.prepare(`SELECT COUNT(*) as count FROM ${this.tableLogs}`).get() as { count: number };
-      return row?.count ?? 0;
-    } catch {
+      const count = row?.count ?? 0;
+      this.estimatedLogCount = count;
+      this.recordStorageSuccess();
+      return count;
+    } catch (err) {
+      this.recordStorageError('getLogsCount', err);
       return 0;
     }
   }
@@ -2010,8 +2185,10 @@ export class SqlStore {
         SELECT COUNT(*) as count FROM ${this.tableLogs}
         WHERE expires_at IS NULL OR expires_at > ?
       `).get(now) as any;
+      this.recordStorageSuccess();
       return Number(row?.count ?? 0);
-    } catch {
+    } catch (err) {
+      this.recordStorageError('getActiveLogsCount', err);
       return 0;
     }
   }
@@ -2037,6 +2214,7 @@ export class SqlStore {
         WHERE expires_at IS NULL OR expires_at > ?
       `).get(now) as any;
 
+      this.recordStorageSuccess();
       return {
         all: Number(row?.all_count ?? 0),
         error: Number(row?.error_count ?? 0),
@@ -2045,7 +2223,8 @@ export class SqlStore {
         debug: Number(row?.debug_count ?? 0),
         http: Number(row?.http_count ?? 0)
       };
-    } catch {
+    } catch (err) {
+      this.recordStorageError('getLogCounts', err);
       return { all: 0, error: 0, warn: 0, info: 0, debug: 0, http: 0 };
     }
   }
@@ -2059,6 +2238,7 @@ export class SqlStore {
         LIMIT ?
       `).all(now, limit) as any[];
 
+      this.recordStorageSuccess();
       return rows.map(r => {
         let metadata: any = undefined;
         if (r.metadata) {
@@ -2080,7 +2260,8 @@ export class SqlStore {
           tags
         };
       });
-    } catch {
+    } catch (err) {
+      this.recordStorageError('getAllActiveLogs', err);
       return [];
     }
   }
@@ -2303,7 +2484,10 @@ export class SqlStore {
           WHERE ${pgConditions.join(' AND ')}
         `, pgParams);
       }
-    } catch { }
+      this.recordStorageSuccess();
+    } catch (err) {
+      this.recordStorageError('applyRuleToExistingLogs', err);
+    }
   }
 
   public getMeta(key: string): string | null {

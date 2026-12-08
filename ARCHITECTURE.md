@@ -207,7 +207,7 @@ The interactive operations UI ([`src/ui/dashboard-html.ts`](src/ui/dashboard-htm
 ## 8. Alerting & Lifecycle Management
 
 ### 8.1 Retention (`TTLManager`) & Archival (`LogArchiver`)
-- **[`TTLManager`](src/core/ttl-manager.ts):** Assigns `expiresAt` stamps using matching `TTLRule` rules (built-in defaults: `debug` `3600s`, `http` `info` `86400s` when no custom rules exist) and runs a `.unref()`ed sweep every `30,000 ms` across both `RingBuffer` and `SqlStore`.
+- **[`TTLManager`](src/core/ttl-manager.ts):** Assigns `expiresAt` stamps using matching `TTLRule` rules (when no custom `rules` or `defaultTtlSeconds` are supplied, built-in presets expire `debug` logs after `3600s` and `http` `info` logs after `86400s`, leaving `warn`/`error` governed by explicit rules or `maxPersistedLogs`). Runs a `.unref()`ed sweep every `30,000 ms` across both `RingBuffer` and `SqlStore` and enforces `maxPersistedLogs` row caps.
 - **[`LogArchiver`](src/core/archiver.ts):** Before deleting expired records, can stream batches (default `1000`) into `.ndjson.gz` (`node:zlib` gzip) or `.ndjson` files under `directory` (`./logs/archive`), verify file existence/size on disk (`verifyArchive !== false`), and only then purge archived rows.
 
 ### 8.2 Cooldown-Throttled Alerts ([`src/alerts/alert-dispatcher.ts`](src/alerts/alert-dispatcher.ts))

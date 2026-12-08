@@ -1,12 +1,12 @@
-import { createServer } from 'node:http';
-import type { Server, IncomingMessage, ServerResponse } from 'node:http';
-import { TracerNestLoggerConfig, TraceNestConfig, LogVaultConfig, LogLevel, ExcludedRouteRule } from '../types';
-import { DEFAULT_TRACERNEST_LOGO, DEFAULT_TRACENEST_LOGO, DEFAULT_APP_TITLE, DEFAULT_BASE_PATH, DEFAULT_DATA_DIR, DEFAULT_SQL_PATH, DEFAULT_SQLITE_PATH, DEFAULT_TABLE_PREFIX } from '../constants';
+import { createServer, IncomingMessage, ServerResponse, Server } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { TracerNestLoggerConfig, LogLevel, ExcludedRouteRule, LogEntry } from '../types';
 import { CryptoSecurity } from '../security/crypto';
 import { RBACManager } from '../security/rbac';
-import { SqlStore } from '../security/sql-store';
 import { UserStore } from '../security/user-store';
+import { SqlStore } from '../security/sql-store';
 import { RateLimiter } from '../security/rate-limiter';
+import { LogSanitizer } from '../security/log-sanitizer';
 import { RingBuffer } from './ring-buffer';
 import { TerminalInterceptor } from './interceptor';
 import { StreamManager } from './stream-manager';
@@ -16,122 +16,151 @@ import { TTLManager } from './ttl-manager';
 import { HttpLogger } from '../middleware/http-logger';
 import { HttpHandler } from '../middleware/handler';
 import { GracefulShutdownManager } from './graceful-shutdown';
+import { TelemetryClient } from '../telemetry/telemetry-client';
 import { TraceContextManager } from './trace-context';
 import { LogArchiver } from './archiver';
 import { RuntimeMonitor } from './runtime-monitor';
-import { TelemetryClient } from '../telemetry/telemetry-client';
+import { NormalizedTracerNestConfig, validateAndNormalizeConfig } from './config-validator';
 
 export class TracerNestLogger {
-  public readonly config: TracerNestLoggerConfig;
-  public readonly secret: string;
-  public readonly rbac: RBACManager;
-  public readonly sqlStore: SqlStore;
-  public readonly userStore: UserStore;
-  public readonly alertDispatcher: AlertDispatcher;
-  public readonly ttlManager: TTLManager;
-  public readonly ringBuffer: RingBuffer;
-  public readonly interceptor: TerminalInterceptor;
-  public readonly streamManager: StreamManager;
-  public readonly auditLogger: AuditLogger;
-  public readonly rateLimiter: RateLimiter;
-  public readonly httpLogger: HttpLogger;
-  public readonly httpHandler: HttpHandler;
-  public readonly shutdownManager: GracefulShutdownManager;
-  public readonly archiver: LogArchiver;
-  public readonly runtimeMonitor: RuntimeMonitor;
-  public readonly telemetry: TelemetryClient;
+  public readonly config: NormalizedTracerNestConfig;
+  public readonly secret!: string;
+  public readonly rbac!: RBACManager;
+  public readonly sqlStore!: SqlStore;
+  public readonly userStore!: UserStore;
+  public readonly alertDispatcher!: AlertDispatcher;
+  public readonly ttlManager!: TTLManager;
+  public readonly ringBuffer!: RingBuffer;
+  public readonly interceptor!: TerminalInterceptor;
+  public readonly streamManager!: StreamManager;
+  public readonly auditLogger!: AuditLogger;
+  public readonly rateLimiter!: RateLimiter;
+  public readonly httpLogger!: HttpLogger;
+  public readonly httpHandler!: HttpHandler;
+  public readonly shutdownManager!: GracefulShutdownManager;
+  public readonly archiver!: LogArchiver;
+  public readonly runtimeMonitor!: RuntimeMonitor;
+  public readonly telemetry!: TelemetryClient;
   public readonly basePath: string;
   public readonly publicPath: string;
 
   private server: Server | null = null;
+  private isStopped: boolean = false;
 
-  constructor(config: TracerNestLoggerConfig) {
-    const dataDir = config.dataDir || config.storageDir || config.folder || config.initFolder || (config as any).dir || DEFAULT_DATA_DIR;
-    const defaultSqlPath = `${dataDir}/tracernest-logger.sql`;
-    const defaultSqlitePath = `${dataDir}/tracernest-logger.sqlite`;
-
-    const effectiveConfig: TracerNestLoggerConfig = {
-      path: DEFAULT_BASE_PATH,
-      title: DEFAULT_APP_TITLE,
-      logo: DEFAULT_TRACERNEST_LOGO,
-      dataDir,
-      storageDir: dataDir,
-      folder: dataDir,
-      initFolder: dataDir,
-      sqlFilePath: config.sqlFilePath || defaultSqlPath,
-      sqliteFilePath: config.sqliteFilePath || defaultSqlitePath,
-      tablePrefix: DEFAULT_TABLE_PREFIX,
-      ...config
-    };
+  constructor(config: TracerNestLoggerConfig = {}) {
+    const effectiveConfig = validateAndNormalizeConfig(config);
     this.config = effectiveConfig;
 
-    // 1. Initialize SQL Storage (SQLite + auto-synchronized encrypted SQL file, MySQL, or PostgreSQL/TimescaleDB)
+    const { basePath, publicPath } = this.resolveMountPaths(effectiveConfig);
+    this.basePath = basePath;
+    this.publicPath = publicPath;
+
+    const activeEncryptionKey = this.initStorageAndSecurity(effectiveConfig);
+    this.initBufferingAndRetention(effectiveConfig);
+    this.initIngestionAndHandlers(effectiveConfig, activeEncryptionKey);
+    this.initLifecycleServices(effectiveConfig);
+  }
+
+  private trimEdgeSlashes(value: string, trimLeading: boolean, trimTrailing: boolean): string {
+    let start = 0;
+    let end = value.length;
+    if (trimLeading) {
+      while (start < end && value.charCodeAt(start) === 47) start++;
+    }
+    if (trimTrailing) {
+      while (end > start && value.charCodeAt(end - 1) === 47) end--;
+    }
+    return start === 0 && end === value.length ? value : value.slice(start, end);
+  }
+
+  private resolveMountPaths(config: NormalizedTracerNestConfig): { basePath: string; publicPath: string } {
+    let basePath = config.path || '/tracernest-logger';
+    if (!basePath.startsWith('/')) basePath = '/' + basePath;
+    if (basePath.endsWith('/') && basePath.length > 1) basePath = basePath.slice(0, -1);
+
+    let publicPath = config.publicPath;
+    if (!publicPath && config.apiPrefix) {
+      const prefixed = config.apiPrefix.startsWith('/') ? config.apiPrefix : '/' + config.apiPrefix;
+      const cleanPfx = this.trimEdgeSlashes(prefixed, false, true);
+      const cleanBase = this.trimEdgeSlashes(basePath, true, false);
+      publicPath = `${cleanPfx}/${cleanBase}`;
+    }
+
+    return { basePath, publicPath: publicPath || basePath };
+  }
+
+  private initStorageAndSecurity(effectiveConfig: NormalizedTracerNestConfig): string {
     const userEncryptionKey = effectiveConfig.encryptionKey || effectiveConfig.secret || effectiveConfig.masterKey;
-    this.sqlStore = new SqlStore({
-      dataDir,
-      storageDir: dataDir,
-      folder: dataDir,
-      initFolder: dataDir,
+
+    (this as any).sqlStore = new SqlStore({
+      dataDir: effectiveConfig.dataDir,
       sqlFilePath: effectiveConfig.sqlFilePath,
       sqliteFilePath: effectiveConfig.sqliteFilePath,
       masterKey: userEncryptionKey,
       dialect: effectiveConfig.dialect,
       mysql: effectiveConfig.mysql,
       postgres: effectiveConfig.postgres,
-      postgresql: effectiveConfig.postgresql,
-      tablePrefix: effectiveConfig.tablePrefix
+      tablePrefix: effectiveConfig.tablePrefix,
+      maxPersistedLogs: effectiveConfig.maxPersistedLogs
     });
 
-    this.secret = userEncryptionKey || this.sqlStore.getMasterKey();
-
-    // Determine payload encryption for shared request/response bodies:
-    // Automatically enabled whenever ANY active encryption key exists (user-provided or auto-generated masterKey),
-    // unless explicitly disabled via effectiveConfig.encryptPayloads === false.
+    (this as any).secret = userEncryptionKey || this.sqlStore.getMasterKey();
     const activeEncryptionKey = userEncryptionKey || this.secret;
-    const shouldEncryptPayloads = effectiveConfig.encryptPayloads !== false && Boolean(activeEncryptionKey);
 
-    // 2. Initialize Security & Core Components
-    this.rbac = new RBACManager(effectiveConfig.customRolePermissions);
-    this.userStore = new UserStore(this.sqlStore);
+    (this as any).rbac = new RBACManager(effectiveConfig.customRolePermissions);
+    (this as any).userStore = new UserStore(this.sqlStore);
+    this.seedInitialAdminIfConfigured(effectiveConfig);
 
-    // Pre-seed initial administrator account if configured and database has no users
+    (this as any).alertDispatcher = new AlertDispatcher(this.sqlStore);
+    (this as any).auditLogger = new AuditLogger(1000, this.sqlStore);
+    (this as any).rateLimiter = new RateLimiter(effectiveConfig.rateLimit);
+
+    return activeEncryptionKey;
+  }
+
+  private seedInitialAdminIfConfigured(effectiveConfig: NormalizedTracerNestConfig): void {
     const adminUser = effectiveConfig.initialAdmin?.username;
     const adminPass = effectiveConfig.initialAdmin?.password;
-    if (adminUser && adminPass && !this.userStore.hasUsers()) {
-      try {
-        this.userStore.createUser(adminUser, adminPass, 'admin');
-        console.log(`[TracerNest-Logger] Initial administrator account '${adminUser}' provisioned successfully.`);
-      } catch (err: any) {
-        console.warn(`[TracerNest-Logger] Notice: Could not auto-provision initial admin:`, err?.message || err);
-      }
+    if (!adminUser || !adminPass || this.userStore.hasUsers()) {
+      return;
     }
 
-    this.alertDispatcher = new AlertDispatcher(this.sqlStore);
+    try {
+      this.userStore.createUser(adminUser, adminPass, 'admin');
+      console.log(`[TracerNest-Logger] Initial administrator account '${adminUser}' provisioned successfully.`);
+    } catch (err: any) {
+      console.error(`[TracerNest-Logger] Failed to provision initialAdmin '${adminUser}':`, err?.message || err);
+    }
+  }
+
+  private initBufferingAndRetention(effectiveConfig: NormalizedTracerNestConfig): void {
     const shouldPersistLogs = effectiveConfig.persistLogs !== false;
-    this.ringBuffer = new RingBuffer(
-      effectiveConfig.bufferSize ?? 5000,
+
+    (this as any).ringBuffer = new RingBuffer(
+      effectiveConfig.bufferSize,
       this.sqlStore,
-      shouldPersistLogs
+      shouldPersistLogs,
+      {
+        maxMemoryBytes: effectiveConfig.maxMemoryBytes,
+        maxEntryBytes: effectiveConfig.maxEntryBytes
+      }
     );
 
-    // Automatically reload persisted terminal and HTTP logs upon server startup
     if (shouldPersistLogs) {
+      this.sqlStore.enforceMaxPersistedLogs(effectiveConfig.maxPersistedLogs);
       try {
-        const persistedLogs = this.sqlStore.getRecentLogs(effectiveConfig.bufferSize ?? 5000);
+        const persistedLogs = this.sqlStore.getRecentLogs(effectiveConfig.bufferSize);
         if (persistedLogs.length > 0) {
           this.ringBuffer.loadPersistedLogs(persistedLogs);
         }
-      } catch (err: any) {
-        console.warn('[TracerNest-Logger] Notice: Could not reload persisted logs:', err?.message || err);
+      } catch (err) {
+        this.sqlStore.recordStorageError('startupLoadPersistedLogs', err);
       }
     }
 
-    this.streamManager = new StreamManager();
-    this.auditLogger = new AuditLogger(1000, this.sqlStore);
-    this.rateLimiter = new RateLimiter(effectiveConfig.rateLimit);
+    (this as any).streamManager = new StreamManager(effectiveConfig.sse);
 
-    // 3. Initialize TTL Manager & Archiver
-    this.ttlManager = new TTLManager({
+    (this as any).ttlManager = new TTLManager({
       config: effectiveConfig.ttl,
       ringBuffer: this.ringBuffer,
       sqlStore: this.sqlStore,
@@ -139,68 +168,54 @@ export class TracerNestLogger {
       skipSqlPurge: effectiveConfig.archive?.enabled === true
     });
 
-    this.archiver = new LogArchiver(this.sqlStore, effectiveConfig.archive);
+    (this as any).archiver = new LogArchiver(this.sqlStore, effectiveConfig.archive);
     if (this.archiver.isEnabled()) {
       this.archiver.start();
     }
+  }
 
-    // 4. HTTP Application Request/Response Interceptor
-    let basePath = effectiveConfig.path || effectiveConfig.basePath || DEFAULT_BASE_PATH;
-    if (!basePath.startsWith('/')) basePath = '/' + basePath;
-    if (basePath.endsWith('/') && basePath.length > 1) basePath = basePath.slice(0, -1);
-    this.basePath = basePath;
+  private initIngestionAndHandlers(
+    effectiveConfig: NormalizedTracerNestConfig,
+    activeEncryptionKey: string
+  ): void {
+    const shouldEncryptPayloads = effectiveConfig.encryptPayloads !== false && Boolean(activeEncryptionKey);
 
-    let publicPath = effectiveConfig.publicPath;
-    if (!publicPath && effectiveConfig.apiPrefix) {
-      const pfx = effectiveConfig.apiPrefix.startsWith('/') ? effectiveConfig.apiPrefix : '/' + effectiveConfig.apiPrefix;
-      let cleanPfx = pfx;
-      while (cleanPfx.endsWith('/')) cleanPfx = cleanPfx.slice(0, -1);
-      let cleanBase = basePath;
-      while (cleanBase.startsWith('/')) cleanBase = cleanBase.slice(1);
-      publicPath = `${cleanPfx}/${cleanBase}`;
-    }
-    this.publicPath = publicPath || basePath;
-
-    this.httpLogger = new HttpLogger({
+    (this as any).httpLogger = new HttpLogger({
       ringBuffer: this.ringBuffer,
       streamManager: this.streamManager,
       ttlManager: this.ttlManager,
       alertDispatcher: this.alertDispatcher,
-      basePath,
+      basePath: this.basePath,
       trustProxy: effectiveConfig.trustProxy,
       maxBodyBytes: effectiveConfig.maxHttpBodyBytes,
+      redactSensitive: effectiveConfig.redactSensitive ?? true,
       sensitiveHeaders: effectiveConfig.sensitiveHeaders,
       sensitiveFieldKeys: effectiveConfig.sensitiveFieldKeys,
-      excludeRoutes: effectiveConfig.excludeRoutes || effectiveConfig.excludePaths || effectiveConfig.ignoreRoutes,
+      excludeRoutes: effectiveConfig.excludeRoutes,
       customPatterns: effectiveConfig.customRedactionPatterns,
       encryptionKey: activeEncryptionKey,
       encryptPayloads: shouldEncryptPayloads,
       traceContext: effectiveConfig.traceContext
     });
 
-    // Load persisted UI-configured excluded routes
     try {
       const persistedExcludedRoutes = this.sqlStore.getExcludedRoutes();
       this.httpLogger.setDynamicExcludedRoutes(persistedExcludedRoutes);
-    } catch { }
+    } catch {}
 
-    // 5. Terminal Interceptor (stdout & stderr hook)
-    this.interceptor = new TerminalInterceptor({
+    (this as any).interceptor = new TerminalInterceptor({
       redactSensitive: effectiveConfig.redactSensitive ?? true,
       customPatterns: effectiveConfig.customRedactionPatterns,
       callback: (entry) => {
-        if (effectiveConfig.traceContext !== false) {
-          const activeTrace = TraceContextManager.getActiveContext();
-          if (activeTrace) {
-            entry.metadata = { ...(entry.metadata || {}), trace: activeTrace };
-          }
-        }
-        // Apply TTL rule
-        this.ttlManager.applyTTL(entry);
-        this.ringBuffer.push(entry);
-        this.streamManager.broadcast(entry);
-        // Asynchronously check and send Email / Teams alerts if configured
-        this.alertDispatcher.dispatch(entry);
+        const activeTrace = effectiveConfig.traceContext !== false ? TraceContextManager.getActiveContext() : undefined;
+        const enrichedEntry = activeTrace && !entry.metadata?.trace
+          ? { ...entry, metadata: { ...(entry.metadata || {}), trace: activeTrace } }
+          : entry;
+        const sanitizedEntry = this.sanitizeEntry(enrichedEntry);
+        this.ttlManager.applyTTL(sanitizedEntry);
+        this.ringBuffer.push(sanitizedEntry);
+        this.streamManager.broadcast(sanitizedEntry);
+        this.alertDispatcher.dispatch(sanitizedEntry);
       }
     });
 
@@ -211,10 +226,9 @@ export class TracerNestLogger {
       );
     }
 
-    this.runtimeMonitor = new RuntimeMonitor(effectiveConfig.runtimeMonitor);
+    (this as any).runtimeMonitor = new RuntimeMonitor(effectiveConfig.runtimeMonitor);
 
-    // 6. HTTP Middleware & Dashboard Handler
-    this.httpHandler = new HttpHandler({
+    (this as any).httpHandler = new HttpHandler({
       config: effectiveConfig,
       userStore: this.userStore,
       sqlStore: this.sqlStore,
@@ -229,29 +243,36 @@ export class TracerNestLogger {
       httpLogger: this.httpLogger,
       runtimeMonitor: this.runtimeMonitor
     });
+  }
 
-    // 7. Graceful Shutdown Management
+  private initLifecycleServices(effectiveConfig: NormalizedTracerNestConfig): void {
     const shutdownOpts = typeof effectiveConfig.gracefulShutdown === 'object' ? effectiveConfig.gracefulShutdown : {};
-    this.shutdownManager = new GracefulShutdownManager(this, undefined, shutdownOpts);
+    (this as any).shutdownManager = new GracefulShutdownManager(this, undefined, shutdownOpts);
     if (effectiveConfig.gracefulShutdown !== false) {
       this.shutdownManager.attach();
     }
 
-    // 8. Privacy-First Usage Telemetry (Strictly opt-in; disabled & non-blocking by default)
-    this.telemetry = new TelemetryClient(effectiveConfig, this.sqlStore);
+    (this as any).telemetry = new TelemetryClient(effectiveConfig, this.sqlStore);
     this.telemetry.start();
   }
 
+  private sanitizeEntry(entry: LogEntry): LogEntry {
+    return LogSanitizer.sanitizeLogEntry(entry, {
+      redactSensitive: this.config.redactSensitive !== false,
+      customPatterns: this.config.customRedactionPatterns,
+      sensitiveFieldKeys: this.config.sensitiveFieldKeys
+    });
+  }
+
   /**
-   * Express / Connect compatible middleware combining LogVault Dashboard/API
-   * with automatic application HTTP request & response JSON logging
+   * Combined Express / Connect Middleware
+   * Routes TraceNest requests seamlessly to the dashboard & API, while logging application requests.
    */
   public middleware(): (req: IncomingMessage, res: ServerResponse, next: (err?: any) => void) => void {
     const handlerMiddleware = this.httpHandler.middleware();
     const httpLoggerMiddleware = this.httpLogger.middleware();
 
     return (req, res, next) => {
-      // If interceptHttp is disabled, only mount the handler
       if (this.config.interceptHttp === false) {
         return handlerMiddleware(req, res, next);
       }
@@ -260,20 +281,19 @@ export class TracerNestLogger {
         return handlerMiddleware(req, res, next);
       }
 
-      // Otherwise, wrap with the HTTP request/response interceptor
       httpLoggerMiddleware(req, res, next);
     };
   }
 
   /**
-   * Raw HTTP request handler
+   * Manually handle incoming native HTTP requests
    */
   public async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     return this.httpHandler.handleRequest(req, res);
   }
 
   /**
-   * Attach directly to an existing Node.js HTTP server instance
+   * Attach TraceNest directly to an existing Node HTTP server instance
    */
   public attach(server: Server): void {
     this.shutdownManager.setServer(server);
@@ -309,133 +329,118 @@ export class TracerNestLogger {
   }
 
   /**
-   * Programmatic logging helper. Automatically correlates active W3C trace context when present.
+   * Programmatic logging helper. Automatically correlates active W3C trace context
+   * and applies centralized redaction + safe serialization.
    */
   public log(level: LogLevel, message: string, metadata?: Record<string, unknown>): void {
     const activeTrace = this.config.traceContext !== false ? TraceContextManager.getActiveContext() : undefined;
     const mergedMetadata = activeTrace
       ? { ...(metadata || {}), trace: activeTrace }
       : metadata;
-    const entry: any = {
+    const rawEntry: LogEntry = {
       id: `log_${Date.now()}_${CryptoSecurity.generateSecret(4)}`,
       timestamp: Date.now(),
       level,
-      source: 'api' as const,
+      source: 'api',
       message,
       raw: message,
       metadata: mergedMetadata
     };
+    const entry = this.sanitizeEntry(rawEntry);
     this.ttlManager.applyTTL(entry);
     this.ringBuffer.push(entry);
     this.streamManager.broadcast(entry);
     this.alertDispatcher.dispatch(entry);
   }
 
-  /** Log a debug-level message */
   public debug(message: string, metadata?: Record<string, unknown>): void {
     this.log('debug', message, metadata);
   }
 
-  /** Log an info-level message */
   public info(message: string, metadata?: Record<string, unknown>): void {
     this.log('info', message, metadata);
   }
 
-  /** Log a warn-level message */
   public warn(message: string, metadata?: Record<string, unknown>): void {
     this.log('warn', message, metadata);
   }
 
-  /** Log an error-level message */
   public error(message: string, metadata?: Record<string, unknown>): void {
     this.log('error', message, metadata);
   }
 
-  /**
-   * Retrieves all UI-configured dynamic excluded routes
-   */
   public getExcludedRoutes(): ExcludedRouteRule[] {
     return this.sqlStore.getExcludedRoutes();
   }
 
-  /**
-   * Dynamically adds a new excluded route rule and applies it immediately
-   */
   public addExcludedRoute(rule: Omit<ExcludedRouteRule, 'id' | 'createdAt'>): ExcludedRouteRule {
     const rules = this.sqlStore.getExcludedRoutes();
     const newRule: ExcludedRouteRule = {
-      id: `excl_${Date.now()}_${CryptoSecurity.generateSecret(3)}`,
-      path: rule.path.trim(),
-      method: (rule.method || 'ALL').toUpperCase(),
-      description: rule.description?.trim(),
+      id: `excl_${Date.now()}_${randomUUID().slice(0, 6)}`,
+      path: rule.path,
+      method: rule.method || 'ALL',
+      description: rule.description,
       enabled: rule.enabled !== false,
       createdAt: Date.now()
     };
-    rules.unshift(newRule);
+    rules.push(newRule);
     this.sqlStore.saveExcludedRoutes(rules);
     this.httpLogger.setDynamicExcludedRoutes(rules);
     return newRule;
   }
 
-  /**
-   * Deletes a dynamically configured excluded route by id
-   */
   public deleteExcludedRoute(id: string): boolean {
     const rules = this.sqlStore.getExcludedRoutes();
     const filtered = rules.filter(r => r.id !== id);
-    if (filtered.length === rules.length) return false;
-    this.sqlStore.saveExcludedRoutes(filtered);
-    this.httpLogger.setDynamicExcludedRoutes(filtered);
-    return true;
+    if (filtered.length !== rules.length) {
+      this.sqlStore.saveExcludedRoutes(filtered);
+      this.httpLogger.setDynamicExcludedRoutes(filtered);
+      return true;
+    }
+    return false;
   }
 
-  /**
-   * Toggles the enabled state of an excluded route
-   */
   public toggleExcludedRoute(id: string, enabled?: boolean): boolean {
     const rules = this.sqlStore.getExcludedRoutes();
-    const rule = rules.find(r => r.id === id);
-    if (!rule) return false;
-    rule.enabled = enabled !== undefined ? enabled : !rule.enabled;
-    this.sqlStore.saveExcludedRoutes(rules);
-    this.httpLogger.setDynamicExcludedRoutes(rules);
-    return true;
+    const target = rules.find(r => r.id === id);
+    if (target) {
+      target.enabled = enabled !== undefined ? enabled : !target.enabled;
+      this.sqlStore.saveExcludedRoutes(rules);
+      this.httpLogger.setDynamicExcludedRoutes(rules);
+      return true;
+    }
+    return false;
   }
 
-  /**
-   * Triggers a streaming NDJSON archival & log compaction run immediately
-   */
   public async archiveNow(now?: number) {
     return this.archiver.archiveNow(now);
   }
 
-  /**
-   * Deletes remote usage telemetry records (if enabled/assigned) and clears local telemetry state.
-   */
   public async deleteTelemetryData(): Promise<{ deleted: boolean; installationId?: string }> {
     return this.telemetry.deleteData();
   }
 
-  /**
-   * Triggers a graceful shutdown manually
-   */
   public async gracefulShutdown(signal?: string): Promise<void> {
     return this.shutdownManager.shutdown(signal);
   }
 
   /**
-   * Cleanly stop interception, SSE streams, background rate limiter, TTL manager, archiver, telemetry, SQL store, and server
+   * Idempotently stop ingestion, streams, background timers, SQL store, and standalone HTTP server.
    */
   public stop(): void {
+    if (this.isStopped) return;
+    this.isStopped = true;
+
     this.telemetry.stop();
     this.shutdownManager.detach();
     this.interceptor.restore();
-    this.streamManager.destroy();
+    this.runtimeMonitor.destroy();
     this.ttlManager.destroy();
     this.archiver.stop();
-    this.runtimeMonitor.destroy();
     this.rateLimiter.destroy();
+    this.streamManager.destroy();
     this.sqlStore.close();
+
     if (this.server) {
       this.server.close();
       this.server = null;
@@ -443,8 +448,5 @@ export class TracerNestLogger {
   }
 }
 
-/**
- * Backward-compatible aliases for TracerNestLogger
- */
 export class TraceNest extends TracerNestLogger { }
 export class LogVault extends TracerNestLogger { }
