@@ -466,9 +466,21 @@ export function parseB2RegionFromEndpoint(endpointUrl: string): string | null {
   }
 }
 
+function trimSlashes(value: string, trimLeading: boolean, trimTrailing: boolean): string {
+  let start = 0;
+  let end = value.length;
+  if (trimLeading) {
+    while (start < end && value.charCodeAt(start) === 47) start++;
+  }
+  if (trimTrailing) {
+    while (end > start && value.charCodeAt(end - 1) === 47) end--;
+  }
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 export function normalizeKeyPrefix(prefix?: string): string {
   if (!prefix) return '';
-  const clean = prefix.trim().replace(/^\/+|\/+$/g, '');
+  const clean = trimSlashes(prefix.trim(), true, true);
   return clean ? `${clean}/` : '';
 }
 
@@ -500,7 +512,7 @@ export async function signS3Request(params: SignedRequestParams): Promise<{ url:
     throw new Error('Backblaze B2 S3 endpoint must use HTTPS');
   }
 
-  const basePath = endpointUrl.pathname.replace(/\/+$/, '');
+  const basePath = trimSlashes(endpointUrl.pathname, false, true);
   const encodedBucket = encodeRfc3986(params.bucketName);
   const encodedKey = params.key ? '/' + encodeS3KeyPath(params.key) : '';
   const canonicalUri = `${basePath}/${encodedBucket}${encodedKey}` || '/';
@@ -604,7 +616,7 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
     this.maxResponseBytes = config.maxResponseBytes ?? 1048576;
     this.requestLimit = config.maxSubrequests ?? 40;
     this.remainingRequests = this.requestLimit;
-    this.endpoint = config.endpoint.trim().replace(/\/+$/, '');
+    this.endpoint = trimSlashes(config.endpoint.trim(), false, true);
     this.region = (config.region || parseB2RegionFromEndpoint(this.endpoint) || 'us-west-004').trim();
     this.bucketName = config.bucketName.trim();
     this.keyId = config.keyId.trim();
@@ -666,7 +678,7 @@ export class B2S3ObjectStore implements TelemetryObjectStore {
   }
 
   private fullKey(key: string): string {
-    const clean = key.replace(/^\/+/, '');
+    const clean = trimSlashes(key, true, false);
     return this.keyPrefix ? `${this.keyPrefix}${clean}` : clean;
   }
 

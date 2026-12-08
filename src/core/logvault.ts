@@ -61,6 +61,18 @@ export class TracerNestLogger {
     this.initLifecycleServices(effectiveConfig);
   }
 
+  private trimEdgeSlashes(value: string, trimLeading: boolean, trimTrailing: boolean): string {
+    let start = 0;
+    let end = value.length;
+    if (trimLeading) {
+      while (start < end && value.charCodeAt(start) === 47) start++;
+    }
+    if (trimTrailing) {
+      while (end > start && value.charCodeAt(end - 1) === 47) end--;
+    }
+    return start === 0 && end === value.length ? value : value.slice(start, end);
+  }
+
   private resolveMountPaths(config: NormalizedTracerNestConfig): { basePath: string; publicPath: string } {
     let basePath = config.path || '/tracernest-logger';
     if (!basePath.startsWith('/')) basePath = '/' + basePath;
@@ -68,8 +80,9 @@ export class TracerNestLogger {
 
     let publicPath = config.publicPath;
     if (!publicPath && config.apiPrefix) {
-      const cleanPfx = (config.apiPrefix.startsWith('/') ? config.apiPrefix : '/' + config.apiPrefix).replace(/\/+$/, '');
-      const cleanBase = basePath.replace(/^\/+/, '');
+      const prefixed = config.apiPrefix.startsWith('/') ? config.apiPrefix : '/' + config.apiPrefix;
+      const cleanPfx = this.trimEdgeSlashes(prefixed, false, true);
+      const cleanBase = this.trimEdgeSlashes(basePath, true, false);
       publicPath = `${cleanPfx}/${cleanBase}`;
     }
 
