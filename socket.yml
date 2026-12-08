@@ -11,6 +11,7 @@ projectIgnorePaths:
   - "src/tests/**"
   - "fuzz/**"
   - "oss-fuzz/**"
+  - ".clusterfuzzlite/**"
   - "artifacts/**"
   - "docs/**"
   - "assets/**"

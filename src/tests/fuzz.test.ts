@@ -7,6 +7,7 @@ import { join } from 'node:path';
 const ROOT_DIR = join(__dirname, '../..');
 const FUZZ_DIR = join(ROOT_DIR, 'fuzz');
 const OSS_FUZZ_DIR = join(ROOT_DIR, 'oss-fuzz');
+const CFLITE_DIR = join(ROOT_DIR, '.clusterfuzzlite');
 
 function nextDeterministicBytes(seedCounter: number, length: number): Buffer {
   const chunks: Buffer[] = [];
@@ -52,6 +53,27 @@ test('OSS-Fuzz configuration files (project.yaml, Dockerfile, build.sh) are vali
   assert.ok(buildSh.includes('compile_javascript_fuzzer'), 'build.sh must invoke compile_javascript_fuzzer');
   assert.ok(buildSh.includes('ci --ignore-scripts'), 'build.sh must use deterministic npm ci --ignore-scripts from lockfile');
   assert.ok(buildSh.includes('FUZZ_DIR="fuzz"'), 'build.sh FUZZ_DIR must point to fuzz/ where fuzz_*.js targets live');
+
+  // Verify ClusterFuzzLite integration directory (.clusterfuzzlite/)
+  const cflYamlPath = join(CFLITE_DIR, 'project.yaml');
+  const cflDockerPath = join(CFLITE_DIR, 'Dockerfile');
+  const cflBuildPath = join(CFLITE_DIR, 'build.sh');
+  assert.ok(existsSync(cflYamlPath), '.clusterfuzzlite/project.yaml must exist');
+  assert.ok(existsSync(cflDockerPath), '.clusterfuzzlite/Dockerfile must exist');
+  assert.ok(existsSync(cflBuildPath), '.clusterfuzzlite/build.sh must exist');
+
+  const cflYaml = readFileSync(cflYamlPath, 'utf8');
+  assert.ok(cflYaml.includes('language: javascript'), '.clusterfuzzlite/project.yaml must target language: javascript');
+  assert.ok(cflYaml.includes('libfuzzer'), '.clusterfuzzlite/project.yaml must configure libfuzzer');
+
+  const cflDocker = readFileSync(cflDockerPath, 'utf8');
+  assert.ok(cflDocker.includes('gcr.io/oss-fuzz-base/base-builder-javascript@sha256:'), '.clusterfuzzlite/Dockerfile must pin base-builder-javascript by sha256');
+  assert.ok(cflDocker.includes('COPY .clusterfuzzlite/build.sh $SRC/build.sh'), '.clusterfuzzlite/Dockerfile must copy .clusterfuzzlite/build.sh');
+
+  const cflBuild = readFileSync(cflBuildPath, 'utf8');
+  assert.ok(cflBuild.includes('compile_javascript_fuzzer'), '.clusterfuzzlite/build.sh must invoke compile_javascript_fuzzer');
+  assert.ok(cflBuild.includes('ci --ignore-scripts'), '.clusterfuzzlite/build.sh must install pinned deps with npm ci --ignore-scripts');
+  assert.ok(cflBuild.includes('FUZZ_DIR="fuzz"'), '.clusterfuzzlite/build.sh FUZZ_DIR must point to fuzz/');
 });
 
 test('OSS-Fuzz targets execute cleanly against seed corpora and deterministic mutations', () => {

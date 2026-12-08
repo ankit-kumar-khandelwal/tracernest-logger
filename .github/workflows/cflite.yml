@@ -1,0 +1,90 @@
+name: ClusterFuzzLite Continuous Fuzzing
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'fuzz/**'
+      - '.clusterfuzzlite/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/cflite.yml'
+  push:
+    branches:
+      - main
+  schedule:
+    # Weekly batch fuzzing run on Sundays at 02:00 UTC
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  fuzzing:
+    name: ClusterFuzzLite (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: code-change
+            event: pull_request
+            fuzz_seconds: 120
+          - mode: batch
+            event: schedule
+            fuzz_seconds: 300
+
+    if: |
+      (github.event_name == 'pull_request' && matrix.event == 'pull_request') ||
+      (github.event_name != 'pull_request' && matrix.event == 'schedule')
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build Fuzzers (ClusterFuzzLite)
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: javascript
+          sanitizer: address
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          dry-run: false
+
+      - name: Run Fuzzers (ClusterFuzzLite)
+        id: run
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: javascript
+          sanitizer: address
+          fuzz-seconds: ${{ matrix.fuzz_seconds }}
+          mode: ${{ matrix.mode }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          output-sarif: true
+          dry-run: false
+
+      - name: Check SARIF Output
+        id: sarif_check
+        if: always()
+        shell: bash
+        run: |
+          if [ -f cifuzz-sarif/results.sarif ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload SARIF Findings to GitHub Security
+        if: always() && steps.sarif_check.outputs.exists == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: cifuzz-sarif/results.sarif

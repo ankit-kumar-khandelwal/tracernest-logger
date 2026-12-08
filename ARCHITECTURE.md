@@ -272,7 +272,8 @@ Key collector guarantees ([`cloudflare-telemetry/src/worker.ts`](cloudflare-tele
 | Workflow | Security & Verification Role |
 | :--- | :--- |
 | `dco.yml` | Enforces [Developer Certificate of Origin (DCO v1.1)](DCO) `Signed-off-by` sign-off on pull request commits. |
-| `oss-fuzz.yml` | Validates [`oss-fuzz/`](oss-fuzz/) configuration, executes deterministic fuzz corpus regression tests, and runs coverage-guided Jazzer.js fuzzing on `fuzz/fuzz_*.js`. |
+| `cflite.yml` | Runs Google ClusterFuzzLite (`code-change` on PRs, `batch` weekly) against [`.clusterfuzzlite/`](.clusterfuzzlite/) with SARIF reporting. |
+| `oss-fuzz.yml` | Validates [`oss-fuzz/`](oss-fuzz/) and [`.clusterfuzzlite/`](.clusterfuzzlite/) configurations, executes deterministic fuzz corpus regression tests, and runs coverage-guided Jazzer.js fuzzing on `fuzz/fuzz_*.js`. |
 | `pr-integeration.yml` | Compiles TypeScript (`npm run build`), runs the native `node --test` suite, and executes security/static checks on PRs. |
 | `scorecard.yml` | Runs the OpenSSF Scorecard check and uploads SARIF results to GitHub Security. |
 | `publish.yml` | Builds and publishes signed `tracernest-logger` releases to npm with provenance (`"provenance": true` in [`package.json`](package.json)). |
