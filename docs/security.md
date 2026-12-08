@@ -524,6 +524,24 @@ Before publishing a release, project maintainers must:
 - Assess findings against the remediation thresholds defined in Section 11.2 and Section 11.3.
 - Document the resolution or approved disposition of identified violations.
 
+## 12. Security Researcher Recognition & Attribution
+
+TracerNest-Logger recognizes and appreciates security researchers, contributors, and community members who responsibly report security vulnerabilities.
+
+The project commits to:
+
+- Crediting all vulnerability reporters whose reports result in confirmed vulnerability remediation.
+- Providing attribution through published security advisories, release notes, or other appropriate public security documentation.
+- Respecting requests for anonymity or alternative attribution.
+- Obtaining reporter consent before disclosing personal information.
+- Providing appropriate recognition when multiple reporters independently identify the same vulnerability.
+
+Reporter attribution must be included when the corresponding vulnerability resolution is publicly disclosed, unless the reporter requests anonymity.
+
+Published security advisories are available at:
+
+https://github.com/ankit-kumar-khandelwal/tracernest-logger/security/advisories
+
 #### Release-Blocking Conditions
 
 A release must be blocked when any of the following conditions exist:

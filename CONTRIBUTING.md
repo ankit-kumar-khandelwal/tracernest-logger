@@ -135,6 +135,60 @@ Pull requests and pushes are automatically verified against [`.github/workflows/
 
 ---
 
+## Coding Standards & Style Guidelines
+
+TracerNest-Logger maintains consistent coding standards to ensure source code readability, maintainability, reliability, and security.
+
+### Language-Specific Style Guides
+
+The project adopts the following coding style guides as baseline standards:
+
+| Language | Coding Style Guide |
+| --- | --- |
+| TypeScript | [Google TypeScript Style Guide](https://google.github.io/styleguide/tsguide.html) |
+| JavaScript | [Google JavaScript Style Guide](https://google.github.io/styleguide/jsguide.html) |
+
+Repository-specific formatting, linting, and architectural conventions take precedence where they differ from the referenced style guides.
+
+### General Coding Standards
+
+All contributions must generally comply with the following requirements:
+
+- Use meaningful and descriptive variable, function, and class names.
+- Use camelCase for variables and functions, PascalCase for classes and types, and UPPER_SNAKE_CASE for appropriate constants.
+- Prefer `const` over `let` where reassignment is unnecessary.
+- Avoid unnecessary use of the TypeScript `any` type.
+- Prefer explicit typing for public APIs and security-sensitive interfaces.
+- Maintain consistent formatting, indentation, and import organization.
+- Write modular, reusable, and maintainable code.
+- Avoid unnecessary dependencies and duplicated functionality.
+- Implement appropriate error handling and input validation.
+- Document public APIs and complex implementation logic.
+- Include applicable tests for new functionality and bug fixes.
+- Avoid unrelated formatting changes in existing source files.
+
+### Secure Coding Requirements
+
+Contributors must also follow the project's security requirements, including:
+
+- Never hardcode credentials, secrets, or encryption keys.
+- Validate and sanitize untrusted inputs.
+- Use parameterized database queries.
+- Avoid exposing sensitive information through logs or error messages.
+- Maintain authentication and authorization controls.
+- Use established cryptographic implementations.
+- Avoid introducing known vulnerable or malicious dependencies.
+
+### Compliance and Code Review
+
+All contributors and maintainers are expected to generally comply with the applicable coding style guides and repository-specific standards.
+
+Compliance is evaluated through pull request reviews, TypeScript compilation, applicable linting and formatting checks, automated tests, and security analysis.
+
+Maintainers may request changes to contributions that do not meet the project's coding standards before approving them for merging.
+
+Reasonable deviations may be accepted when technically justified and approved during code review.
+
 ## Community & Questions
 
 If you have questions, encounter a bug, or want to propose a new feature, feel free to open a [GitHub Issue](https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues), email our support team at `support@tracernest.online`, send general inquiries to `info@tracernest.online`, or contact the maintainer at `ankit@tracernest.online`.
