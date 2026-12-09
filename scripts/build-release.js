@@ -197,6 +197,7 @@ KEY HIGHLIGHTS & ARCHITECTURE
 * Zero runtime npm dependencies (dependencies: {}).
 * Native SQLite WAL storage (Node.js >= 22.5.0) with auto-migration to private MySQL.
 * Hardware-accelerated AES-256-GCM authenticated payload encryption at rest.
+* Complete Dashboard RBAC (admin, operator, auditor, viewer) & User Login Security (scrypt, HttpOnly signed sessions, dual login throttling).
 * Built-in log stream, full inspector dialog, terminal logs & server health diagnostics.
 * Full-stack Laravel 13 PHP bridge with unified request correlation IDs.
 

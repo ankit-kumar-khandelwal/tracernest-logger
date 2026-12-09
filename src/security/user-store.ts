@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Role, User, UserProfile } from '../types';
 import { CryptoSecurity } from './crypto';
 import { SqlStore } from './sql-store';
+import { ClientValidationError } from './validation-error';
 
 export class UserStore {
   private sqlStore: SqlStore;
@@ -20,15 +21,15 @@ export class UserStore {
   public createUser(username: string, password: string, role: Role): UserProfile {
     const cleanUsername = username.trim().toLowerCase();
     if (!cleanUsername || cleanUsername.length < 3) {
-      throw new Error('Username must be at least 3 characters');
+      throw new ClientValidationError('USERNAME_TOO_SHORT');
     }
     if (!password || password.length < 6) {
-      throw new Error('Password must be at least 6 characters');
+      throw new ClientValidationError('PASSWORD_TOO_SHORT');
     }
 
     const existing = this.sqlStore.getUserByUsername(cleanUsername);
     if (existing) {
-      throw new Error(`User "${username}" already exists`);
+      throw new ClientValidationError('USER_ALREADY_EXISTS');
     }
 
     const { hash, salt } = CryptoSecurity.hashPassword(password);
@@ -77,7 +78,7 @@ export class UserStore {
       const allUsers = this.sqlStore.listUsers();
       const adminCount = allUsers.filter(u => u.role === 'admin').length;
       if (adminCount <= 1) {
-        throw new Error('Cannot delete the only remaining admin account');
+        throw new ClientValidationError('LAST_ADMIN_PROTECTED');
       }
     }
 
@@ -86,7 +87,7 @@ export class UserStore {
 
   public updatePassword(userId: string, newPass: string): boolean {
     if (!newPass || newPass.length < 6) {
-      throw new Error('Password must be at least 6 characters');
+      throw new ClientValidationError('PASSWORD_TOO_SHORT');
     }
     const { hash, salt } = CryptoSecurity.hashPassword(newPass);
     return this.sqlStore.updateUserPassword(userId, hash, salt, false);
@@ -94,7 +95,7 @@ export class UserStore {
 
   public changePassword(userId: string, newPass: string): boolean {
     if (!newPass || newPass.length < 6) {
-      throw new Error('New password must be at least 6 characters');
+      throw new ClientValidationError('NEW_PASSWORD_TOO_SHORT');
     }
     const { hash, salt } = CryptoSecurity.hashPassword(newPass);
     return this.sqlStore.updateUserPassword(userId, hash, salt, false);
@@ -102,7 +103,7 @@ export class UserStore {
 
   public resetAdminTemporaryPassword(temporaryPassword: string): User {
     if (!temporaryPassword || temporaryPassword.length < 6) {
-      throw new Error('Temporary password must be at least 6 characters');
+      throw new ClientValidationError('TEMP_PASSWORD_TOO_SHORT');
     }
     const { hash, salt } = CryptoSecurity.hashPassword(temporaryPassword);
 
