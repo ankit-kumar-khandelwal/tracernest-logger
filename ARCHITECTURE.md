@@ -1,6 +1,6 @@
 # TracerNest Logger Architecture
 
-> **Package:** `tracernest-logger` (`v2.1.3`) · **License:** Apache-2.0 · **Runtime:** Node.js `>=22.5.0` (Zero Third-Party Runtime Dependencies)  
+> **Package:** `tracernest-logger` (`v2.1.5`) · **License:** Apache-2.0 · **Runtime:** Node.js `>=22.5.0` (Zero Third-Party Runtime Dependencies)  
 > **Quick Navigation:** [Overview & Design Invariants](#1-overview--design-invariants) · [System Topology](#2-system-topology) · [Initialization Lifecycle](#3-initialization-lifecycle) · [Core Ingestion & Tracing Pipeline](#4-core-ingestion--tracing-pipeline) · [Storage & Encryption Engine](#5-storage--encryption-engine) · [Security, RBAC & Anti-Abuse](#6-security-rbac--anti-abuse) · [Embedded Dashboard & Server](#7-embedded-dashboard--server) · [Alerting & Lifecycle Management](#8-alerting--lifecycle-management) · [Framework Adapters & Laravel Bridge](#9-framework-adapters--laravel-bridge) · [Opt-In Telemetry Collector](#10-opt-in-telemetry-collector) · [Deployment & Supply-Chain Security](#11-deployment--supply-chain-security)
 
 ---
@@ -156,7 +156,8 @@ sequenceDiagram
 
 ### 5.1 Multi-Dialect `SqlStore` ([`src/security/sql-store.ts`](src/security/sql-store.ts))
 All table names share a validated prefix (default `tracenest_`, strictly enforced against `/^[a-zA-Z0-9_]{1,32}$/`):
-- `<prefix>users` — Salted Scrypt user credentials, roles, and active status.
+- `<prefix>users` — Salted Scrypt user credentials, roles, `token_version`, and `is_active` account status.
+- `<prefix>sessions` — Persistent server-side session records (`id`, `user_id`, `token_version`, `last_activity_at`, `expires_at`, `revoked`) for explicit logout revocation and idle/absolute timeout enforcement.
 - `<prefix>alert_configs` — AEAD-encrypted SMTP and Microsoft Teams channel credentials.
 - `<prefix>audit_logs` — Administrative & authentication security events.
 - `<prefix>system_meta` — Persistent key/value state (session signing secret, telemetry installation ID/secret metadata, dynamic excluded routes, TTL rules).
@@ -185,7 +186,7 @@ TracerNest embeds defense-in-depth primitives under [`src/security/`](src/securi
 
 | Control | Implementation | Security Guarantee |
 | :--- | :--- | :--- |
-| **Password KDF & Tokens** | [`CryptoSecurity`](src/security/crypto.ts) | Scrypt (`N=16384`, `r=8`, `p=1`, `maxmem=32 MiB`) with `16`-byte random salt (`scryptSync`), URL-safe base64 HMAC-SHA256 session tokens, and zero-padded `timingSafeEqual` verification (`constantTimeEqual`). |
+| **Password KDF & Server Sessions** | [`CryptoSecurity`](src/security/crypto.ts) & [`HttpHandler`](src/middleware/handler.ts) | Scrypt (`N=16384`, `r=8`, `p=1`, `maxmem=32 MiB`) with `16`-byte random salt (`scryptSync`), URL-safe base64 HMAC-SHA256 tokens carrying unique `jti`/`sid` claims verified against `<prefix>sessions`, `HttpOnly; SameSite=Lax` cookie transport (no browser `sessionStorage` tokens), explicit logout revocation, sliding idle + absolute timeouts (`401`), immediate revocation on password change/deactivation/role change, and `timingSafeEqual` verification. |
 | **Role-Based Access Control** | [`RBACManager`](src/security/rbac.ts) | Enforces granular permissions (`logs:read`, `logs:stream`, `logs:clear`, `logs:export`, `users:manage`, `alerts:manage`, `ttl:manage`, `audit:read`, `system:manage`) across built-in roles (`admin`, `operator`, `auditor`, `viewer`) plus custom role overlays. |
 | **Bounded Rate Limiting** | [`RateLimiter`](src/security/rate-limiter.ts) | Memory-bounded sliding map (`maxEntries` default `10,000`, `15 min` window, `5` attempts default, `128`-char key truncation, oldest-10% eviction + periodic cleanup) preventing brute-force login & map-OOM DoS. |
 | **Linear-Time Pattern Engine** | [`SafeRegex`](src/security/safe-regex.ts) | Rejects unsafe/backtracking regex patterns and compiles user search/filter expressions into a **Thompson NFA** (`MAX_NFA_STATES = 1024`) without invoking `new RegExp(userInput)`, eliminating ReDoS (`CWE-1333`) and regex injection (`CWE-185`). |

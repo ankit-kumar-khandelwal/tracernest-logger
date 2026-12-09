@@ -1,6 +1,6 @@
 # TracerNest Logger Threat Model
 
-> **Package:** `tracernest-logger` (`v2.1.3`) · **License:** Apache-2.0 · **Scope:** Node.js Core, Storage & Crypto Engine, Embedded UI, Laravel Bridge, Opt-In Telemetry Collector, Container/CI Supply Chain  
+> **Package:** `tracernest-logger` (`v2.1.5`) · **License:** Apache-2.0 · **Scope:** Node.js Core, Storage & Crypto Engine, Embedded UI, Laravel Bridge, Opt-In Telemetry Collector, Container/CI Supply Chain  
 > **Related Security Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/security.md`](docs/security.md) · [`vex.json`](vex.json) · [`sbom.spdx.json`](sbom.spdx.json) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`.clusterfuzzlite/README.md`](.clusterfuzzlite/README.md)
 
 ---
@@ -19,7 +19,7 @@ This threat model catalogs **system assets**, **trust boundaries**, **STRIDE thr
 | :--- | :--- | :--- | :--- |
 | **A1** | Host HTTP payloads, headers, terminal logs, trace baggage | `RingBuffer`, `SqlStore` (`logs`), SSE streams, `.ndjson.gz` archives | Leakage of user credentials, session tokens, PII, or payment PANs. |
 | **A2** | Master encryption key & HMAC session signing secret | Explicit `config.masterKey`/`secret`, or `.master.key` / `system_meta` | Forged admin session JWTs or offline decryption of alert configs and encrypted HTTP bodies. |
-| **A3** | Dashboard user accounts, RBAC roles, `tokenVersion` | `SqlStore` (`users` table) / Laravel `tracenest_users` | Unauthorized privilege escalation (`users:manage`, `logs:clear`, `alerts:manage`). |
+| **A3** | Dashboard user accounts, RBAC roles, `tokenVersion`, `sessions` | `SqlStore` (`users`, `sessions` tables) / Laravel `tracenest_users` | Unauthorized privilege escalation (`users:manage`, `logs:clear`, `alerts:manage`) or session replay. |
 | **A4** | Alert channel credentials (SMTP password, Teams webhook URL) | `SqlStore` (`alert_configs`, AES-256-GCM encrypted) | Email/webhook spoofing, credential theft, or internal SSRF pivoting. |
 | **A5** | Host application process availability (CPU, memory, event loop) | Host Node.js / PHP runtime | Process OOM crash, event-loop stall (ReDoS), or unhandled stream exceptions. |
 | **A6** | Security audit trail | `AuditLogger`, `SqlStore` (`audit_logs`) | Repudiation or masking of unauthorized access and destructive actions. |

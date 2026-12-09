@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.5] - 2026-12-09
+
+### Security
+- **Server-Side Session Storage & Explicit Logout Revocation (`src/security/sql-store.ts`, `src/middleware/handler.ts`, `src/security/crypto.ts`):**
+  - Added persistent `<prefix>sessions` table across SQLite, MySQL, and PostgreSQL storing per-session `id` (`sid` / `jti`), `tokenVersion`, `createdAt`, `lastActivityAt`, `expiresAt`, and `revoked` flags.
+  - Explicit logout (`POST /api/auth/logout`) immediately revokes the active server-side session, clears any active SSE stream tickets for the user, logs `AUTH_LOGOUT` in the audit trail, and expires the `HttpOnly` cookie (`Max-Age=0`); replaying logged-out cookies or tokens returns `401 Unauthorized`.
+- **Idle & Absolute Session Timeouts (`src/types.ts`, `src/core/config-validator.ts`, `src/middleware/handler.ts`):**
+  - Enforced configurable sliding idle inactivity timeout (`sessionIdleTimeoutSeconds`, default `1800`s / 30 min) and absolute maximum session lifetime (`sessionDurationSeconds`, default `86400`s / 24h) alongside strict JWT `exp <= now` checks in `CryptoSecurity.verifyToken()`.
+- **HttpOnly Cookie Storage Migration (`src/ui/dashboard-html.ts`, `integrations/laravel/dashboard.html`):**
+  - Removed all `logvault_token` `sessionStorage` persistence and client-side `Authorization: Bearer` headers from the embedded dashboard; switched all dashboard `fetch()` requests to `apiFetch(..., { credentials: 'same-origin' })` with automatic `401` login redirect and `EventSource(..., { withCredentials: true })`.
+- **Session Revocation on Password Changes & Account Deactivation (`src/security/user-store.ts`, `src/middleware/handler.ts`, `src/ui/dashboard-html.ts`):**
+  - Added user `isActive` (`is_active`) lifecycle state with `POST /api/users/:id/deactivate`, `POST /api/users/:id/activate`, and `isActive` support in `PUT`/`PATCH /api/users/:id` plus dashboard UI controls, guarded against self-deactivation and deactivating the last active admin.
+  - Password changes and account deactivation immediately increment `tokenVersion` and revoke all active server-side sessions and SSE tickets (`401 Unauthorized`).
+- **CodeQL Remediation (`js/stack-trace-exposure` & `js/polynomial-redos`):**
+  - Added `ClientValidationError` static message lookup (`src/security/validation-error.ts`) and sanitized HTTP error responses across `src/middleware/handler.ts`, `src/bin/server.ts`, `src/core/logvault.ts`, and `src/alerts/alert-dispatcher.ts` so stack traces, SQL errors, and server paths are kept in server logs only.
+  - Replaced polynomial `\/+$` / `^\/+|\/+$/g` regexes with linear-time two-pointer index slicing in `cloudflare-telemetry/src/b2-s3.ts` and `src/core/logvault.ts`.
+
+### Fixed & Changed
+- **Full Inspect Log Modal Responsive Layout ([#71](https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues/71), `src/ui/dashboard-html.ts`):**
+  - Fixed flex item collapse on limited-height viewports by adding `min-height: 0` on `.log-modal-body`, `flex-shrink: 0` on `.log-modal-body > *` / `.modal-http-banner` / `.modal-tab-nav`, wrapping tabs (`flex-wrap: wrap`), and `@media (max-height: 760px)` / `@media (max-height: 580px)` responsive viewer bounds.
+- **Zero-Dependency & Supply-Chain Hygiene:**
+  - Verified `dependencies: {}` and zero `process.env` reads; removed stale `node_modules/.cache`/`@typescript` leftovers, removed redundant runtime `npm ci --omit=dev` from `deploy/docker/Dockerfile`, hardened CI `npm ci --ignore-scripts`, and documented full dashboard RBAC + user login security across all repository READMEs.
+
+---
+
 ## [2.1.4] - 2026-12-09
 
 ### Added

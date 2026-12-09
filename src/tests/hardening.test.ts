@@ -704,7 +704,7 @@ test('Session Security: explicit logout revokes server-side session and dashboar
   } finally {
     logger.stop();
     logger.sqlStore.close();
-    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { }
   }
 });
 
@@ -805,7 +805,7 @@ test('Session Security: idle timeout and absolute timeout return 401 Unauthorize
     Date.now = origNow;
     logger.stop();
     logger.sqlStore.close();
-    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { }
   }
 });
 
@@ -970,7 +970,7 @@ test('Session Security: password change and account deactivation immediately inv
   } finally {
     logger.stop();
     logger.sqlStore.close();
-    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { }
   }
 });
 
