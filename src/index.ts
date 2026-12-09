@@ -40,6 +40,8 @@ export { SqlStore } from './security/sql-store';
 export { PgPool, PgNativeConnection, resolvePostgresConfig } from './security/pg-client';
 export { RateLimiter } from './security/rate-limiter';
 export { Sanitizer } from './security/sanitizer';
+export { LogSanitizer } from './security/log-sanitizer';
+export { validateAndNormalizeConfig } from './core/config-validator';
 export { AlertDispatcher } from './alerts/alert-dispatcher';
 export { HttpLogger } from './middleware/http-logger';
 export { HttpHandler } from './middleware/handler';

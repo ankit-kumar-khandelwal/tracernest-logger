@@ -48,13 +48,22 @@ function makeEscapeMatcher(esc: string, ignoreCase: boolean): CharMatcher {
   }
 }
 
+const MAX_NFA_STATES = 1024;
+
 class NfaCompiler {
   private pos = 0;
   public readonly states: NfaState[] = [];
 
-  constructor(private readonly pattern: string, private readonly ignoreCase: boolean) {}
+  constructor(
+    private readonly pattern: string,
+    private readonly ignoreCase: boolean,
+    private readonly maxStates: number = MAX_NFA_STATES
+  ) {}
 
   private addState(state: NfaState): number {
+    if (this.states.length >= this.maxStates) {
+      throw new Error('Regex state complexity limit exceeded');
+    }
     this.states.push(state);
     return this.states.length - 1;
   }
@@ -187,12 +196,16 @@ class NfaCompiler {
   }
 
   private cloneAtom(atomPattern: string): NfaFragment {
+    const remainingBudget = this.maxStates - this.states.length;
+    if (remainingBudget <= 0) {
+      throw new Error('Regex state complexity limit exceeded');
+    }
     const saved = this.pos;
-    const sub = new NfaCompiler(atomPattern, this.ignoreCase);
+    const sub = new NfaCompiler(atomPattern, this.ignoreCase, remainingBudget);
     const offset = this.states.length;
     const subFrag = sub.parseAtom();
     for (const st of sub.states) {
-      this.states.push({
+      this.addState({
         ...st,
         out1: st.out1 !== undefined ? st.out1 + offset : undefined,
         out2: st.out2 !== undefined ? st.out2 + offset : undefined

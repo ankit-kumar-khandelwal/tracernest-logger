@@ -10,9 +10,10 @@ Only the latest active minor release receives patches for critical, high, and me
 
 | Version | Supported          |
 | :------ | :----------------- |
-| `2.0.x` | :white_check_mark: |
-| `1.9.x` | :white_check_mark: |
-| `< 1.9` | :x:                |
+| `2.1.x` | :white_check_mark: |
+| `2.0.x` | Limited (90-day critical security support) |
+| `1.9.x` | Limited (90-day critical security support) |
+| `< 1.9` | :x: (End of Life)  |
 
 We strongly encourage all operators to upgrade to the latest patch release immediately when a security update is published.
 
@@ -56,7 +57,7 @@ TracerNest Logger is engineered with strict operational constraints:
    The production package has exactly `dependencies: {}`. By eliminating third-party transitive dependencies, TracerNest is immune to supply-chain attacks, malicious dependency takeovers, and prototype pollution vulnerabilities originating from nested packages.
 
 2. **Isolated Cryptographic Keys:**  
-   Master keys for AES-256-GCM data encryption at rest are **never stored inside the SQLite database or SQL dump files**. Keys are loaded from user configuration, `process.env.TRACERNEST_SECRET`, or isolated external key files with restricted `0600` filesystem permissions.
+   Master keys for AES-256-GCM encryption (`FastCrypto`, `hkdfSync`) are **never stored inside SQLite log/alert tables or SQL dump files**. Keys are supplied explicitly by the host application via configuration (`masterKey` / `secret`), CLI arguments, or isolated external `.master.key` files with restricted filesystem permissions.
 
 3. **Stream Memory Bounding (SEC-09):**  
    All HTTP body parsing enforces strict size caps (1 MiB default). If an incoming request stream crosses the threshold, data event listeners are detached immediately, the stream is safely drained via `req.resume()`, memory accumulators are freed, and an HTTP `413 Payload Too Large` error is returned.
@@ -64,8 +65,8 @@ TracerNest Logger is engineered with strict operational constraints:
 4. **Trusted Proxy Verification & Dual Throttling (SEC-10):**  
    Client IP extraction defaults strictly to the immediate TCP socket peer. Forwarding headers (`X-Forwarded-For`, `CF-Connecting-IP`, etc.) are only evaluated when the immediate socket connection is confirmed in an explicit `trustProxy` allowlist. Rate limiting enforces both peer IP throttling and account-level throttling with bounded memory eviction (FIFO/LRU).
 
-5. **Automatic PII & Secret Redaction:**  
-   Terminal outputs and HTTP logs are automatically scanned with high-performance regular expressions to mask API keys, bearer tokens, JWTs, Luhn-valid credit card numbers, and passwords before being buffered or transmitted.
+5. **Automatic PII & Secret Redaction & ReDoS-Safe Matching:**  
+   Terminal outputs, HTTP headers/URLs, W3C baggage, and JSON payloads are scanned via [`Sanitizer`](src/security/sanitizer.ts) and [`HttpLogger`](src/middleware/http-logger.ts) to mask API keys, bearer tokens, JWTs, credit card numbers (`13–19` digits), query secrets, and passwords before buffering or storage. Search/filter regexes compile into a linear-time Thompson NFA ([`SafeRegex`](src/security/safe-regex.ts), `MAX_NFA_STATES = 1024`) without invoking `new RegExp(userInput)`.
 
 6. **Timing Attack Protection:**  
    Authentication hashes and stateless session tokens are verified using `crypto.timingSafeEqual` to eliminate timing side-channel attacks.
@@ -100,6 +101,24 @@ project:
       issue: "networkAccess"
       reason: "Self-hosted HTTP observability dashboard requiring local HTTP interception and dashboard routing."
 ```
+
+---
+
+## Continuous Fuzzing (ClusterFuzzLite — Zero Dependencies)
+
+TracerNest Logger includes dependency-free ClusterFuzzLite fuzz harnesses under [`fuzz/`](fuzz/) targeting ReDoS/regex compilation, ANSI/HTML/SVG sanitization, W3C Trace Context parsing, real client-IP extraction, timing-safe/AEAD error handling, and prototype-pollution resilience:
+
+- **ClusterFuzzLite Configuration:** [`.clusterfuzzlite/`](.clusterfuzzlite/) (`project.yaml`, digest-pinned `Dockerfile`, `build.sh`, [`README.md`](.clusterfuzzlite/README.md)) powered by the built-in zero-dependency Node.js fuzzer ([`fuzz/run-cflite.js`](fuzz/run-cflite.js) & [`fuzz/_cflite-worker.js`](fuzz/_cflite-worker.js)) supporting sync/async exception detection, V8 `node:inspector` coverage-guided mutations, `SharedArrayBuffer` timeout enforcement, `ddmin` input minimization, raw crash input preservation, and `--replay` verification.
+- **GitHub Actions Continuous Fuzzing:** [`.github/workflows/cflite.yml`](.github/workflows/cflite.yml) validates `.clusterfuzzlite/`, runs capability & seed/mutation regression tests (`dist/tests/fuzz.test.js`), executes coverage-guided fuzzing (`node fuzz/run-cflite.js`), and uploads SARIF results (`CFL-FUZZ-EXCEPTION`, `CFL-FUZZ-TIMEOUT`) to GitHub Security.
+
+---
+
+## Supply Chain Verification, SBOM, VEX & Threat Model
+
+- **Software Bill of Materials (SBOM):** [`sbom.spdx.json`](sbom.spdx.json) (`SPDX-2.3`, describing zero-dependency `pkg:npm/tracernest-logger@2.1.3`).
+- **Vulnerability Exploitability eXchange (VEX):** [`vex.json`](vex.json) (`OpenVEX v0.2.0` statement ledger for active releases).
+- **Threat Model & Detailed Security Architecture:** [`THREAT_MODEL.md`](THREAT_MODEL.md) (STRIDE analysis mapped to source modules) and [`docs/security.md`](docs/security.md) (OSPS credential, release integrity, EOL, SBOM, and SCA policies).
+- **CI/CD Security Gates:** OpenSSF Scorecard ([`.github/workflows/scorecard.yml`](.github/workflows/scorecard.yml)), DCO v1.1 enforcement ([`.github/workflows/dco.yml`](.github/workflows/dco.yml)), and PR integration/supply-chain checks ([`.github/workflows/pr-integeration.yml`](.github/workflows/pr-integeration.yml)).
 
 ---
 

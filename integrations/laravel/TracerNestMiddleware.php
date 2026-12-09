@@ -52,10 +52,7 @@ class TracerNestMiddleware
         $path = $request->path();
         $url = '/' . ltrim($path, '/');
         $clientIp = $request->ip() ?: '127.0.0.1';
-        $realIp = $request->header('x-real-ip')
-            ?? $request->header('cf-connecting-ip')
-            ?? $request->header('true-client-ip')
-            ?? $clientIp;
+        $realIp = $clientIp;
 
         // Automatically resolve TracerNest route prefix to prevent logging own dashboard requests
         $rawPath = config('tracernest.path');
@@ -82,7 +79,13 @@ class TracerNestMiddleware
             return;
         }
 
-        // Check excluded routes
+        $rawPrefix = (string) config('tracernest.table_prefix', 'tracenest_');
+        $prefix = preg_match('/^[a-zA-Z0-9_]+$/', $rawPrefix) === 1 ? $rawPrefix : 'tracenest_';
+        $tableName = $prefix . 'logs';
+        $tableMeta = $prefix . 'meta';
+        $connection = config('tracernest.connection', null);
+
+        // Check static excluded routes
         $excluded = config('tracernest.exclude_routes', ['/up', '/healthz', '/livewire/update', '/sanctum/csrf-cookie']);
         foreach ($excluded as $ex) {
             $exTrimmed = rtrim($ex, '*');
@@ -91,17 +94,40 @@ class TracerNestMiddleware
             }
         }
 
+        // Check UI-configured dynamic exclusion rules stored in meta table
+        try {
+            $metaRow = DB::connection($connection)->table($tableMeta)->where('key', 'excluded_routes')->first();
+            if ($metaRow && is_string($metaRow->value)) {
+                $dynamicRules = json_decode($metaRow->value, true);
+                if (is_array($dynamicRules)) {
+                    foreach ($dynamicRules as $rule) {
+                        if (!is_array($rule) || empty($rule['enabled']) || empty($rule['path'])) continue;
+                        $ruleMethod = strtoupper((string) ($rule['method'] ?? 'ALL'));
+                        if ($ruleMethod !== 'ALL' && $ruleMethod !== strtoupper($method)) continue;
+                        $rulePath = (string) $rule['path'];
+                        $ruleTrimmed = rtrim($rulePath, '*');
+                        if ($url === $rulePath || str_starts_with($url, rtrim($rulePath, '/') . '/') || (str_ends_with($rulePath, '*') && str_starts_with($url, $ruleTrimmed))) {
+                            return;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // Continue safely if meta table is unavailable
+        }
+
         $message = sprintf('HTTP [%s] %s - %d (%.0fms)', $method, $url, $statusCode, $durationMs);
 
-        // Sanitize sensitive request parameters
+        // Sanitize sensitive request parameters & response payloads
         $sanitizedInput = $this->sanitizePayload($request->all());
 
-        // Extract response body (bounded by configured body_size_limit)
+        // Extract response body (bounded by configured body_size_limit and redacted)
         $bodyLimit = (int) config('tracernest.body_size_limit', 65536);
         $rawResponse = $response->getContent();
         $responseBody = null;
         if (is_string($rawResponse) && strlen($rawResponse) > 0 && strlen($rawResponse) <= $bodyLimit) {
-            $responseBody = json_decode($rawResponse, true) ?? $rawResponse;
+            $decodedResp = json_decode($rawResponse, true);
+            $responseBody = is_array($decodedResp) ? $this->sanitizePayload($decodedResp) : $this->redactStringSecrets($rawResponse);
         }
 
         $metadata = [
@@ -124,8 +150,6 @@ class TracerNestMiddleware
 
         // Mode 1: Direct MySQL table write (Zero HTTP overhead, shared database)
         $mode = config('tracernest.mode', 'database');
-        $tableName = config('tracernest.table_prefix', 'tracenest_') . 'logs';
-        $connection = config('tracernest.connection', null);
 
         if ($mode === 'database') {
             try {
@@ -163,6 +187,13 @@ class TracerNestMiddleware
             $ingestUrl = rtrim($ingestUrl, '/') . '/api/logs/ingest';
         }
 
+        $parsedIngest = parse_url($ingestUrl);
+        $scheme = strtolower((string) ($parsedIngest['scheme'] ?? ''));
+        $host = strtolower((string) ($parsedIngest['host'] ?? ''));
+        if ($scheme !== 'https' && !($scheme === 'http' && in_array($host, ['127.0.0.1', 'localhost', '::1'], true))) {
+            return;
+        }
+
         $apiKey = config('tracernest.key');
 
         try {
@@ -197,10 +228,19 @@ class TracerNestMiddleware
         foreach ($data as $key => $val) {
             if (is_array($val)) {
                 $data[$key] = $this->sanitizePayload($val);
-            } elseif (in_array(strtolower($key), $sensitiveKeys, true)) {
+            } elseif (in_array(strtolower((string) $key), $sensitiveKeys, true)) {
                 $data[$key] = '••••••••••••';
+            } elseif (is_string($val)) {
+                $data[$key] = $this->redactStringSecrets($val);
             }
         }
         return $data;
+    }
+
+    protected function redactStringSecrets(string $val): string
+    {
+        $val = preg_replace('/(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/i', '$1[REDACTED]', $val) ?? $val;
+        $val = preg_replace('/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/', '[REDACTED_JWT]', $val) ?? $val;
+        return preg_replace('/((?:password|secret|token|api_key)\s*[=:]\s*)[^\s&]+/i', '$1[REDACTED]', $val) ?? $val;
     }
 }

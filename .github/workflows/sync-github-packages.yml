@@ -12,7 +12,7 @@ on:
       - main
 
   schedule:
-    - cron: '0 0 * * *'
+    - cron: "0 0 * * *"
 
 permissions: read-all
 
@@ -25,17 +25,18 @@ jobs:
     name: Synchronize Packages and Releases
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
     permissions:
       contents: read
       packages: write
 
     if: >-
       github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
 
     env:
       SOURCE_PACKAGE: tracernest-logger
-      TARGET_PACKAGE: '@ankit-kumar-khandelwal/tracernest-logger'
+      TARGET_PACKAGE: "@ankit-kumar-khandelwal/tracernest-logger"
 
       SOURCE_REGISTRY: https://registry.npmjs.org
       TARGET_REGISTRY: https://npm.pkg.github.com
@@ -48,11 +49,11 @@ jobs:
       # ==================================================
 
       - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://npm.pkg.github.com
-          scope: '@ankit-kumar-khandelwal'
+          scope: "@ankit-kumar-khandelwal"
 
       # ==================================================
       # Remove Deprecated NPM Configuration

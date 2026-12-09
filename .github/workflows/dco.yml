@@ -1,0 +1,122 @@
+name: Developer Certificate of Origin (DCO) Check
+
+on:
+  pull_request:
+    branches:
+      - main
+      - developer
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  push:
+    branches:
+      - main
+      - developer
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  dco:
+    name: Verify DCO Sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Commit Signed-off-by Trailers
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Unix timestamp (2026-12-07T14:58:00Z) after which all commits strictly require DCO sign-off.
+          # Older historical commits recorded before this cutoff are grandfathered even if unsigned.
+          DCO_EFFECTIVE_TIMESTAMP: '1796655480'
+        run: |
+          set -euo pipefail
+
+          TARGET_HEAD="${HEAD_SHA:-HEAD}"
+          ZERO_SHA="0000000000000000000000000000000000000000"
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "${BASE_SHA:-}" ]; then
+            COMMITS=$(git rev-list --no-merges "${BASE_SHA}..${TARGET_HEAD}")
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != "$ZERO_SHA" ] && git merge-base --is-ancestor "$BEFORE_SHA" "$TARGET_HEAD" 2>/dev/null; then
+            COMMITS=$(git rev-list --no-merges "${BEFORE_SHA}..${TARGET_HEAD}")
+          else
+            COMMITS=$(git rev-list -n 1 --no-merges "${TARGET_HEAD}")
+          fi
+
+          if [ -z "$COMMITS" ]; then
+            echo "No non-merge commits to verify."
+            exit 0
+          fi
+
+          MISSING=()
+          TOTAL=0
+          GRANDFATHERED=0
+          PASSED=0
+
+          for SHA in $COMMITS; do
+            TOTAL=$((TOTAL + 1))
+            AUTHOR=$(git log -1 --format='%an <%ae>' "$SHA")
+            COMMIT_TS=$(git log -1 --format='%ct' "$SHA")
+            MSG=$(git log -1 --format='%B' "$SHA" | tr -d '\r')
+
+            # Allow automated Dependabot / GitHub Actions bot commits
+            if [[ "$AUTHOR" == *"[bot] <"* ]]; then
+              echo "PASS (bot commit): $SHA ($AUTHOR)"
+              PASSED=$((PASSED + 1))
+              continue
+            fi
+
+            # Grandfather historical commits recorded prior to DCO enforcement cutoff
+            if [ "$COMMIT_TS" -lt "$DCO_EFFECTIVE_TIMESTAMP" ]; then
+              echo "PASS (grandfathered pre-DCO history): $SHA"
+              GRANDFATHERED=$((GRANDFATHERED + 1))
+              continue
+            fi
+
+            if echo "$MSG" | grep -qE '^Signed-off-by:[[:space:]]+[^<>]+[[:space:]]+<[^<>[:space:]]+@[^<>[:space:]]+\.[^<>[:space:]]+>[[:space:]]*$'; then
+              echo "PASS: $SHA ($AUTHOR)"
+              PASSED=$((PASSED + 1))
+            else
+              echo "FAIL: $SHA missing valid Signed-off-by trailer ($AUTHOR)"
+              MISSING+=("$SHA")
+            fi
+          done
+
+          {
+            echo "## Developer Certificate of Origin (DCO) Check"
+            echo ""
+            echo "- Effective strict cutoff (UTC): \`2026-12-07T14:58:00Z\` (\`$DCO_EFFECTIVE_TIMESTAMP\`)"
+            echo "- Commits inspected: $TOTAL"
+            echo "- Verified sign-off / bots: $PASSED"
+            echo "- Grandfathered (pre-DCO history): $GRANDFATHERED"
+            echo "- Missing sign-off: ${#MISSING[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            {
+              echo ""
+              echo "### How to fix missing DCO sign-offs"
+              echo "Add a \`Signed-off-by\` trailer certifying compliance with [developercertificate.org](https://developercertificate.org/):"
+              echo '```bash'
+              echo "git rebase --signoff HEAD~${#MISSING[@]}"
+              echo "git push --force-with-lease"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            echo "::error::${#MISSING[@]} commit(s) are missing a DCO 'Signed-off-by: Name <email>' trailer. Run 'git commit --amend -s' or 'git rebase --signoff' and push again."
+            exit 1
+          fi

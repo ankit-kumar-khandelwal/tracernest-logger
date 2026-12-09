@@ -1,0 +1,7 @@
+homepage: "https://tracernest.info/"
+main_repo: "https://github.com/ankit-kumar-khandelwal/tracernest-logger.git"
+language: javascript
+fuzzing_engines:
+  - builtin-node-mutation
+sanitizers:
+  - none

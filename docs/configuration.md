@@ -31,7 +31,11 @@ const tracer = new TracerNestLogger(config);
 | **`masterKey`** / **`secret`** | `string` | Auto-generated | 32+ character passphrase used for AES-256-GCM database encryption and HMAC tokens. |
 | **`encryptionKey`** | `string` | `undefined` | 32+ character passphrase used for AES-256-GCM encryption of all captured HTTP request & response payloads. Defaults to `masterKey`/`secret` if set. |
 | **`encryptPayloads`** | `boolean` | `true` if key present | Explicit flag to enable or disable HTTP request and response payload encryption. |
-| **`bufferSize`** | `number` | `5000` | In-memory circular ring buffer capacity. Maximum recommended: `100000`. |
+| **`bufferSize`** | `number` | `5000` | In-memory circular ring buffer entry limit. Must be a positive integer. |
+| **`maxMemoryBytes`** / **`maxBufferBytes`** | `number` | `67108864` (64 MB) | Maximum byte budget for logs retained in the in-memory ring buffer. |
+| **`maxEntryBytes`** | `number` | `min(2 MB, maxMemoryBytes)` | Maximum estimated byte size of a single buffered log entry before safe compaction. |
+| **`persistLogs`** | `boolean` | `true` | Persists logs to SQLite/MySQL/PostgreSQL and reloads recent history on startup. |
+| **`maxPersistedLogs`** | `number` | `50000` | Hard cap on historical rows retained in SQL storage (oldest rows pruned on insert & sweep). |
 | **`dialect`** | `'sqlite' \| 'mysql' \| 'postgres' \| 'postgresql'` | `'sqlite'` | Storage engine dialect. Defaults to embedded zero-config SQLite. |
 | **`mysql`** | `MySQLConnectionConfig` | `undefined` | Configuration options when using MySQL storage. |
 | **`postgres`** / **`postgresql`** | `string \| PostgresConfig` | `undefined` | Configuration options or `postgres://`/`postgresql://` connection string when using PostgreSQL & TimescaleDB storage. |
@@ -45,7 +49,8 @@ const tracer = new TracerNestLogger(config);
 | **`sensitiveFieldKeys`** | `string[]` | `[...]` | Additional JSON object keys to redact in request and response bodies. |
 | **`customRedactionPatterns`** | `RegExp[]` | `[]` | Additional regular expressions to mask in URLs, logs, and payloads. |
 | **`excludeRoutes`** | `RouteFilterRule[]` | `[]` | Route patterns, globs, RegExps, or predicates excluded from HTTP logging. |
-| **`ttl`** | `TTLRuleConfig[]` | `[]` | Automated log expiration rules based on level, endpoint pattern, or status code. |
+| **`ttl`** | `TTLConfig` | Built-in defaults | Automated TTL configuration object (`defaultTtlSeconds`, `rules[]`, `sweepIntervalMs`). When omitted with no `defaultTtlSeconds`, `debug` logs expire after `3600s` (1h) and `http` `info` logs after `86400s` (24h). |
+| **`sse`** | `SseConfig` | `maxClients: 100`, `maxBufferedBytes: 1048576` | Resource & backpressure limits for live SSE streams (`maxClients`, `maxBufferedBytes`, `maxQueueSize`, `heartbeatIntervalMs`). Also accepts `maxSseClients` / `sseMaxBufferedBytes`. |
 | **`healthCheck`** | `'minimal' \| 'detailed'` | `'minimal'` | Public detail level for `/api/health`. Unauthenticated probes default to minimal. |
 | **`gracefulShutdown`** | `boolean \| object` | `true` | Automatically hooks `SIGINT`/`SIGTERM` to close HTTP connections and flush SQL stores. |
 | **`rateLimit`** | `RateLimitConfig` | Defaults | Memory-bounded rate limiter configuration for login routes. |
@@ -100,32 +105,43 @@ const tracer = new TracerNestLogger({
 
 ---
 
-### 3. Automated Retention Rules (`ttl`)
+### 3. Automated Retention Rules (`ttl` & `maxPersistedLogs`)
 
-Configure automated cleanup rules to prevent database bloat:
+Configure automated time-based expiration (`ttl`) and row-count retention (`maxPersistedLogs`) to prevent database bloat:
+
+- **Default TTL behavior (when neither `ttl.rules` nor `ttl.defaultTtlSeconds` is set):** `debug` logs expire after **1 hour** (`3600s`) and `http` `info` logs expire after **24 hours** (`86400s`). `warn` and `error` logs remain retained until pruned by `maxPersistedLogs` (`50000` default) or an explicit `ttl` rule / `defaultTtlSeconds`.
+- **`ttl.defaultTtlSeconds: 0`:** Disables default time-based expiration for logs that do not match an explicit rule (bounded only by `bufferSize`/`maxMemoryBytes` in memory and `maxPersistedLogs` in SQL storage).
+- **Sweep & enforcement:** `TTLManager` sweeps expired entries every `sweepIntervalMs` (default `30000` ms) and enforces `maxPersistedLogs` across both startup, inserts, and periodic sweeps.
 
 ```typescript
 const tracer = new TracerNestLogger({
-  ttl: [
-    // Purge successful health checks after 60 seconds
-    {
-      name: 'Purge Health Checks',
-      pattern: '/healthz',
-      ttlSeconds: 60
-    },
-    // Retain 2xx success logs for 24 hours
-    {
-      name: 'Success Logs',
-      statusCode: 200,
-      ttlSeconds: 86400
-    },
-    // Retain errors for 30 days
-    {
-      name: 'Production Errors',
-      level: 'error',
-      ttlSeconds: 2592000
-    }
-  ]
+  maxPersistedLogs: 50000,
+  ttl: {
+    defaultTtlSeconds: 604800, // Fallback 7-day TTL for unmatched logs (0 = disable fallback expiration)
+    sweepIntervalMs: 30000,
+    rules: [
+      // Purge health check HTTP logs after 60 seconds
+      {
+        name: 'Purge Health Checks',
+        source: 'http',
+        pattern: '/healthz',
+        ttlSeconds: 60
+      },
+      // Retain HTTP info logs for 24 hours
+      {
+        name: 'HTTP Info Logs',
+        level: 'info',
+        source: 'http',
+        ttlSeconds: 86400
+      },
+      // Retain errors for 30 days
+      {
+        name: 'Production Errors',
+        level: 'error',
+        ttlSeconds: 2592000
+      }
+    ]
+  }
 });
 ```
 

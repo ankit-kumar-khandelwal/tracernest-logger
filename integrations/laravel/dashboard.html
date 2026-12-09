@@ -4003,16 +4003,24 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
     }
 
     function escapeRegex(str) {
-      var specials = '-[]/{}()*+?.\^$|';
+      var specials = '-[]/{}()*+?.' + String.fromCharCode(92) + '^$|';
       return str.split('').map(function(c) {
         return specials.indexOf(c) !== -1 ? String.fromCharCode(92) + c : c;
       }).join('');
+    }
+
+    function isSafeClientRegex(pat) {
+      if (!pat || pat.length > 128) return false;
+      if (/([^)]*[*+?][^)]*)[*+?]/.test(pat)) return false;
+      if (/[*+?][*+?]/.test(pat)) return false;
+      return true;
     }
 
     function highlightSearch(text, queryStr) {
       const q = (queryStr !== undefined ? queryStr : (document.getElementById('searchInput')?.value || '')).trim();
       if (!q || !text) return escapeHtml(text || '');
       const escapedText = escapeHtml(text || '');
+      if (isRegex && !isSafeClientRegex(q)) return escapedText;
       try {
         const pattern = isRegex ? q : escapeRegex(q);
         const regex = new RegExp('(' + pattern + ')', 'gi');
@@ -4201,7 +4209,7 @@ IjIiIGZpbGw9IiMzOGJkZjgiLz4KPC9zdmc+" alt="TracerNest-Logger Logo" style="width:
       const s = document.getElementById('searchInput')?.value.trim();
       if (s) {
         const ipStr = entry.metadata?.http?.clientIp || entry.metadata?.clientIp || entry.metadata?.ip || '';
-        if (isRegex) {
+        if (isRegex && isSafeClientRegex(s)) {
           try {
             const re = new RegExp(s, 'i');
             const matchMsg = re.test(entry.message);

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Non-blocking pre-rebase hook: allows standard `git pull`, `git rebase`, and automated sync flows.
+exit 0

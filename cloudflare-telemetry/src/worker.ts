@@ -224,7 +224,6 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'"
 };
 
-const EPHEMERAL_SALT = Math.floor(Math.random() * 0x7fffffff);
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 const isolateSeenNonces = new Map<string, number>();
 const isolateDailyCounts = new Map<string, number>();
@@ -283,13 +282,23 @@ function isAuthorizedAdmin(request: Request, env: TelemetryWorkerEnv, diagnostic
   return constantTimeEqual(provided, token);
 }
 
-function ephemeralHash(input: string): string {
-  let h = (2166136261 ^ EPHEMERAL_SALT) >>> 0;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
+async function enforceAdminAuth(
+  request: Request,
+  env: TelemetryWorkerEnv,
+  diagnostics?: Diagnostics
+): Promise<Response | null> {
+  if (isAuthorizedAdmin(request, env, diagnostics)) {
+    return null;
   }
-  return h.toString(36);
+  const bucketKey =
+    env.TELEMETRY_RATE_LIMIT_SECRET && env.TELEMETRY_RATE_LIMIT_SECRET.length >= 32
+      ? await getClientBucketKey(request, env, 'admin-fail')
+      : 'admin-fail:unconfigured';
+  const authFailLimit = checkRateLimit(bucketKey, 10, 60000);
+  if (!authFailLimit.allowed) {
+    return jsonResponse({ error: 'Too many unauthorized attempts' }, 429, { 'Retry-After': '60' });
+  }
+  return jsonResponse({ error: 'Unauthorized' }, 401);
 }
 
 export function checkRateLimit(
@@ -1329,7 +1338,7 @@ export async function compactDirtyDates(
   status: 'idle' | 'complete' | 'partial' | 'locked';
 }> {
   let subrequestsUsed = 0;
-  const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const runId = crypto.randomUUID();
 
   // 1. Acquire short-lived lease lock to prevent concurrent compaction overwrite races
   diagnostics?.at('lock_read');
@@ -2245,6 +2254,14 @@ async function handleRequest(request: Request, env: TelemetryWorkerEnv, diagnost
       if (!checkAndRecordIsolateNonce(nonceKey, nowMs + replayWindowMs * 2, nowMs)) {
         return jsonResponse({ error: 'Replay detected' }, 409);
       }
+      const edgeDeleteNonceFresh = await tryCheckEdgeCacheNonce(
+        nonceKey,
+        Math.ceil((replayWindowMs * 2) / 1000),
+        diagnostics
+      );
+      if (!edgeDeleteNonceFresh) {
+        return jsonResponse({ error: 'Replay detected' }, 409);
+      }
     }
 
     diagnostics.begin('validation', 'REQUEST_BODY_READ_FAILED', 'read_body');
@@ -2304,13 +2321,8 @@ async function handleRequest(request: Request, env: TelemetryWorkerEnv, diagnost
   if (path === '/v1/stats' || path === '/v1/admin/ready') {
     if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
     diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
-    if (!isAuthorizedAdmin(request, env, diagnostics)) {
-      const authFailLimit = checkRateLimit(await getClientBucketKey(request, env, 'admin-fail'), 10, 60000);
-      if (!authFailLimit.allowed) {
-        return jsonResponse({ error: 'Too many unauthorized attempts' }, 429, { 'Retry-After': '60' });
-      }
-      return jsonResponse({ error: 'Unauthorized' }, 401);
-    }
+    const authErr = await enforceAdminAuth(request, env, diagnostics);
+    if (authErr) return authErr;
     if (path === '/v1/admin/ready') {
       diagnostics.begin('rate_limit', 'EDGE_RATE_LIMIT_FAILED', 'rate_limit');
       const limit = await checkEdgeRateLimit(
@@ -2339,9 +2351,8 @@ async function handleRequest(request: Request, env: TelemetryWorkerEnv, diagnost
   if (path === '/v1/admin/compact') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
     diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
-    if (!isAuthorizedAdmin(request, env, diagnostics)) {
-      return jsonResponse({ error: 'Unauthorized' }, 401);
-    }
+    const authErr = await enforceAdminAuth(request, env, diagnostics);
+    if (authErr) return authErr;
     const store = openStore(env, diagnostics);
     diagnostics.begin('compaction', 'COMPACTION_FAILED');
     const result = await compactDirtyDates(
@@ -2356,9 +2367,8 @@ async function handleRequest(request: Request, env: TelemetryWorkerEnv, diagnost
   if (path === '/v1/admin/prune') {
     if (method !== 'POST') return methodNotAllowed(['POST']);
     diagnostics.begin('authentication', 'WORKER_OPERATION_FAILED', 'verify_admin');
-    if (!isAuthorizedAdmin(request, env, diagnostics)) {
-      return jsonResponse({ error: 'Unauthorized' }, 401);
-    }
+    const authErr = await enforceAdminAuth(request, env, diagnostics);
+    if (authErr) return authErr;
     const store = openStore(env, diagnostics);
     const result = await runRetentionPrune(store, resolveRetentionDays(env), Date.now(), {
       purgeVersions: shouldPurgeVersions(env),

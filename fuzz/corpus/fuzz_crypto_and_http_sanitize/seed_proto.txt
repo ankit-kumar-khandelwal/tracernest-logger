@@ -1,0 +1,4 @@
+eyJhbGciOiJIUzI1NiJ9.e30.sig
+/api/login?token=abc123&safe=1
+deadbeef0123456789abcdef01234567
+{"__proto__":{"polluted":"yes"},"constructor":"bad","password":"secret","nested":{"apiKey":"sk-12345678901234567890"}}

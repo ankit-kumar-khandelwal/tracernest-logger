@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { LogVaultConfig, Permission, UserProfile, ServerHealthInfo, ExcludedRouteRule, LogEntry, LogLevel } from '../types';
 import { CryptoSecurity } from '../security/crypto';
 import { RBACManager } from '../security/rbac';
@@ -15,7 +15,8 @@ import { HttpLogger } from './http-logger';
 import { RuntimeMonitor } from '../core/runtime-monitor';
 import { extractClientIp, extractRealIp } from '../security/client-ip';
 import { FastCrypto } from '../security/fast-crypto';
-import { getDashboardHtml } from '../ui/dashboard-html';
+import { LogSanitizer } from '../security/log-sanitizer';
+import { getDashboardHtml, sanitizeSvg } from '../ui/dashboard-html';
 
 export class HttpHandler {
   private config: LogVaultConfig;
@@ -447,9 +448,11 @@ export class HttpHandler {
 
       let isAuthorized = false;
 
-      if (apiKeyHeader && apiKeyHeader === this.secret) {
+      const singleApiKey = Array.isArray(apiKeyHeader) ? apiKeyHeader[0] : apiKeyHeader;
+
+      if (singleApiKey && CryptoSecurity.constantTimeEqual(singleApiKey, this.secret)) {
         isAuthorized = true;
-      } else if (bearerToken && bearerToken === this.secret) {
+      } else if (bearerToken && CryptoSecurity.constantTimeEqual(bearerToken, this.secret)) {
         isAuthorized = true;
       } else {
         const authedUser = this.authenticateRequest(req, parsedUrl);
@@ -503,7 +506,7 @@ export class HttpHandler {
           }
         }
 
-        const logEntry: LogEntry = {
+        const rawEntry: LogEntry = {
           id: entryId,
           timestamp,
           level,
@@ -513,6 +516,12 @@ export class HttpHandler {
           metadata: processedMeta,
           tags
         };
+
+        const logEntry = LogSanitizer.sanitizeLogEntry(rawEntry, {
+          redactSensitive: this.config.redactSensitive ?? true,
+          customPatterns: this.config.customRedactionPatterns,
+          sensitiveFieldKeys: this.config.sensitiveFieldKeys
+        });
 
         // Apply active TTL rules if matching
         this.ttlManager.applyTTL(logEntry);
@@ -709,9 +718,15 @@ export class HttpHandler {
 
       const level = (parsedUrl.searchParams.get('level') as any) || undefined;
       const search = parsedUrl.searchParams.get('search') || undefined;
-      const clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      const clientId = `client_${Date.now()}_${randomUUID().slice(0, 8)}`;
 
-      this.streamManager.addClient(clientId, res, { level, search });
+      const accepted = this.streamManager.addClient(clientId, res, { level, search });
+      if (!accepted) {
+        this.sendJson(res, 503, {
+          error: 'Too many active SSE stream connections',
+          maxClients: this.streamManager.getMaxClients()
+        });
+      }
       return true;
     }
 
@@ -763,12 +778,21 @@ export class HttpHandler {
       });
 
       if (format === 'csv') {
+        const escapeCsvCell = (raw: unknown): string => {
+          const str = String(raw ?? '');
+          const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+          return `"${neutralized.replace(/"/g, '""')}"`;
+        };
         const header = 'id,timestamp,iso_time,level,source,message,url,status\n';
         const rows = result.logs.map(l => {
-          const escapedMsg = `"${l.message.replace(/"/g, '""')}"`;
-          const url = l.metadata?.http?.url ? `"${l.metadata.http.url}"` : '""';
+          const idCell = escapeCsvCell(l.id);
+          const isoCell = escapeCsvCell(new Date(l.timestamp).toISOString());
+          const levelCell = escapeCsvCell(l.level);
+          const sourceCell = escapeCsvCell(l.source);
+          const msgCell = escapeCsvCell(l.message);
+          const urlCell = escapeCsvCell(l.metadata?.http?.url || '');
           const status = l.metadata?.http?.statusCode ?? '';
-          return `${l.id},${l.timestamp},"${new Date(l.timestamp).toISOString()}",${l.level},${l.source},${escapedMsg},${url},${status}`;
+          return `${idCell},${l.timestamp},${isoCell},${levelCell},${sourceCell},${msgCell},${urlCell},${status}`;
         }).join('\n');
 
         res.writeHead(200, {
@@ -801,6 +825,7 @@ export class HttpHandler {
     if (method === 'GET' && subPath === '/api/metrics') {
       if (!this.checkPermission(res, user.role, 'logs:read')) return true;
       const stats = this.ringBuffer.getStats();
+      stats.stream = this.streamManager.getStats();
       this.sendJson(res, 200, { stats });
       return true;
     }
@@ -1287,8 +1312,10 @@ export class HttpHandler {
 
     const dbHealth = this.sqlStore.checkHealth();
     const stats = this.ringBuffer.getStats();
+    const storageHealth = stats.storage ?? this.ringBuffer.getStorageHealth();
+    const streamStats = this.streamManager.getStats();
 
-    const isDegraded = !dbHealth.connected || stats.errorCount > 500;
+    const isDegraded = !dbHealth.connected || storageHealth.degraded || stats.errorCount > 500;
     const status = !dbHealth.connected ? 'unhealthy' : (isDegraded ? 'degraded' : 'healthy');
 
     // Minimal public health check (SEC-05: prevents unauthenticated host fingerprinting)
@@ -1322,15 +1349,25 @@ export class HttpHandler {
       database: {
         status: dbHealth.connected ? 'connected' : 'error',
         dialect: dbHealth.dialect,
-        hasUsers: this.userStore.hasUsers()
+        hasUsers: this.userStore.hasUsers(),
+        degraded: storageHealth.degraded,
+        errorCount: storageHealth.errorCount,
+        ...(storageHealth.lastError ? { lastError: storageHealth.lastError } : {}),
+        ...(storageHealth.lastErrorAt !== undefined ? { lastErrorAt: storageHealth.lastErrorAt } : {})
       },
+      storage: storageHealth,
       logs: {
         bufferCount: this.ringBuffer.size(),
         capacity: this.config.bufferSize || 5000,
         bufferUsagePercent: stats.bufferUsagePercent,
+        bufferBytes: stats.bufferBytes,
+        maxMemoryBytes: stats.maxMemoryBytes,
+        bufferByteUsagePercent: stats.bufferByteUsagePercent,
+        droppedByMemoryLimit: stats.droppedByMemoryLimit,
         totalPurged: stats.expiredLogsPurged,
         throughputPerSec: stats.logsPerSecond
-      }
+      },
+      stream: streamStats
     };
   }
 
@@ -1538,11 +1575,15 @@ export class HttpHandler {
     if (!logo) return undefined;
     const trimmed = logo.trim();
     if (trimmed.startsWith('<svg')) {
-      return `data:image/svg+xml;base64,${Buffer.from(trimmed).toString('base64')}`;
+      const cleanSvg = sanitizeSvg(trimmed);
+      if (!cleanSvg) return undefined;
+      return `data:image/svg+xml;base64,${Buffer.from(cleanSvg).toString('base64')}`;
     }
     if (trimmed.startsWith('data:image/svg+xml;utf8,') && (trimmed.includes('"') || trimmed.includes('<'))) {
       const raw = trimmed.slice('data:image/svg+xml;utf8,'.length);
-      return `data:image/svg+xml;base64,${Buffer.from(raw).toString('base64')}`;
+      const cleanSvg = sanitizeSvg(raw);
+      if (!cleanSvg) return undefined;
+      return `data:image/svg+xml;base64,${Buffer.from(cleanSvg).toString('base64')}`;
     }
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
       return trimmed;

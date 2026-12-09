@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { LogEntry, LogLevel } from '../types';
 import { Sanitizer } from '../security/sanitizer';
+import { LogSanitizer } from '../security/log-sanitizer';
 
 export type LogCallback = (entry: LogEntry) => void;
 
@@ -107,7 +108,7 @@ export class TerminalInterceptor {
       // Not JSON, ignore
     }
 
-    const entry: LogEntry = {
+    const rawEntry: LogEntry = {
       id: `log_${Date.now()}_${randomBytes(4).toString('hex')}`,
       timestamp: Date.now(),
       level,
@@ -116,6 +117,11 @@ export class TerminalInterceptor {
       raw: sanitizedRaw,
       metadata
     };
+
+    const entry = LogSanitizer.sanitizeLogEntry(rawEntry, {
+      redactSensitive: this.redactSensitive,
+      customPatterns: this.customPatterns
+    });
 
     if (this.callback) {
       this.callback(entry);

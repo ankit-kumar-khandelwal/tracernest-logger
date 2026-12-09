@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [2.1.2] - 2026-12-04
+## [2.1.3] - 2026-12-04
 
 ### Security & UI
 - **Supply-Chain Hardening (`Debug access` & `Environment variable access`):**
@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Comprehensive TypeScript Definitions & DX (#47):**
   - Expanded `src/types.ts` and `src/index.ts` exports (`StorageAdapter`, `SqlQueryable`, typed `debug`/`info`/`warn`/`error` methods, JSDoc defaults) and added `package.json` `exports` map with strict-mode compilation tests.
 - **Docker Compose, Helm & Benchmark Recipes (#25):**
-  - Added production `Dockerfile`, `docker-compose.yml`, sidecar compose recipe (`deploy/docker/`), Helm chart (`deploy/helm/tracernest-logger/`), throughput benchmark (`scripts/benchmark.js`), and `docs/DEPLOYMENT.md`.
+  - Added production `Dockerfile`, `docker-compose.yml`, sidecar compose recipe (`deploy/docker/`), Helm chart (`deploy/helm/tracernest-logger/`), throughput benchmark (`scripts/benchmark.js`), and `docs/deployment.md`.
 
 ---
 

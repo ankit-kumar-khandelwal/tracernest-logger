@@ -1,0 +1,24 @@
+#!/bin/sh
+# Automatically append Developer Certificate of Origin (DCO v1.1) Signed-off-by trailer
+# whenever committing without `-s` so `git add` + `git commit` always stays DCO-compliant.
+
+MSG_FILE="$1"
+COMMIT_SOURCE="${2:-}"
+
+if [ "$COMMIT_SOURCE" = "merge" ] || [ "$COMMIT_SOURCE" = "squash" ]; then
+  exit 0
+fi
+
+GIT_DIR_PATH="$(git rev-parse --git-dir 2>/dev/null || echo .git)"
+if [ -f "$GIT_DIR_PATH/MERGE_HEAD" ]; then
+  exit 0
+fi
+
+NAME="$(git config user.name 2>/dev/null || true)"
+EMAIL="$(git config user.email 2>/dev/null || true)"
+
+if [ -n "$NAME" ] && [ -n "$EMAIL" ]; then
+  if ! tr -d '\r' < "$MSG_FILE" | grep -qiE '^Signed-off-by:[[:space:]]+'; then
+    git interpret-trailers --in-place --if-exists doNothing --trailer "Signed-off-by: $NAME <$EMAIL>" "$MSG_FILE"
+  fi
+fi

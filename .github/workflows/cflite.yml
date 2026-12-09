@@ -1,0 +1,88 @@
+name: Continuous Security Fuzzing
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  push:
+    branches:
+      - main
+
+  schedule:
+    # Weekly extended fuzzing on Sundays at 02:00 UTC
+    - cron: '0 2 * * 0'
+
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: 'Seconds per fuzz target (1-120)'
+        required: false
+        default: '30'
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: security-fuzzing-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzzing:
+    name: Security Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install Build Dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Compile Project
+        run: npm run build
+
+      - name: Run Deterministic Fuzz Tests
+        run: node --test dist/tests/fuzz.test.js
+
+      - name: Run Dependency-Free Fuzzing
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || (github.event_name == 'schedule' && '60') || (github.event_name == 'push' && '30') || '10' }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$FUZZ_SECONDS" =~ ^[1-9][0-9]{0,2}$ ]] ||
+             [ "$FUZZ_SECONDS" -gt 120 ]; then
+            echo "::error::fuzz_seconds must be between 1 and 120"
+            exit 1
+          fi
+
+          mkdir -p fuzz/artifacts
+
+          node fuzz/run-cflite.js \
+            --max-seconds="$FUZZ_SECONDS" \
+            --timeout-ms=2000 \
+            --minimize-ms=3000 \
+            --artifact-prefix=fuzz/artifacts/crash- \
+            --sarif-out=fuzz/artifacts/cflite-results.sarif
+
+      - name: Upload Fuzzing Artifacts
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: security-fuzzing-artifacts
+          path: fuzz/artifacts/
+          retention-days: 14
+          if-no-files-found: ignore

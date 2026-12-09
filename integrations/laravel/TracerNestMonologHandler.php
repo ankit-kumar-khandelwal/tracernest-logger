@@ -34,19 +34,20 @@ class TracerNestMonologHandler extends AbstractProcessingHandler
             $e = $context['exception'];
             $context['exception'] = [
                 'class' => get_class($e),
-                'message' => $e->getMessage(),
+                'message' => $this->redactString($e->getMessage()),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
                 'trace' => array_slice(explode("\n", $e->getTraceAsString()), 0, 15),
             ];
         }
 
+        $safeMessage = $this->redactString($record->message);
         $metadata = [
             'framework' => 'laravel',
             'version' => '13',
             'channel' => $record->channel,
-            'context' => $context,
-            'extra' => $record->extra,
+            'context' => $this->sanitizeArray($context),
+            'extra' => $this->sanitizeArray($record->extra),
         ];
 
         $retentionDays = (int) config('tracernest.retention_days', 30);
@@ -54,7 +55,9 @@ class TracerNestMonologHandler extends AbstractProcessingHandler
 
         // Mode 1: Direct MySQL table write (Zero HTTP overhead, shared database)
         $mode = config('tracernest.mode', 'database');
-        $tableName = config('tracernest.table_prefix', 'tracenest_') . 'logs';
+        $rawPrefix = (string) config('tracernest.table_prefix', 'tracenest_');
+        $prefix = preg_match('/^[a-zA-Z0-9_]+$/', $rawPrefix) === 1 ? $rawPrefix : 'tracenest_';
+        $tableName = $prefix . 'logs';
         $connection = config('tracernest.connection', null);
 
         if ($mode === 'database') {
@@ -65,8 +68,8 @@ class TracerNestMonologHandler extends AbstractProcessingHandler
                     'expires_at' => $expiresAt,
                     'level' => $level,
                     'source' => 'laravel',
-                    'message' => $record->message,
-                    'raw' => $record->message,
+                    'message' => $safeMessage,
+                    'raw' => $safeMessage,
                     'metadata' => json_encode($metadata),
                     'tags' => json_encode(['laravel', 'laravel13', 'monolog', $record->channel]),
                 ]);
@@ -100,6 +103,13 @@ class TracerNestMonologHandler extends AbstractProcessingHandler
             $ingestUrl = rtrim($ingestUrl, '/') . '/api/logs/ingest';
         }
 
+        $parsedIngest = parse_url($ingestUrl);
+        $scheme = strtolower((string) ($parsedIngest['scheme'] ?? ''));
+        $host = strtolower((string) ($parsedIngest['host'] ?? ''));
+        if ($scheme !== 'https' && !($scheme === 'http' && in_array($host, ['127.0.0.1', 'localhost', '::1'], true))) {
+            return;
+        }
+
         $apiKey = config('tracernest.key');
 
         try {
@@ -111,7 +121,7 @@ class TracerNestMonologHandler extends AbstractProcessingHandler
                 ->post($ingestUrl, [
                     'level' => $level,
                     'source' => 'laravel',
-                    'message' => $record->message,
+                    'message' => $safeMessage,
                     'timestamp' => (int) ($record->datetime->getTimestamp() * 1000),
                     'metadata' => $metadata,
                     'tags' => ['laravel', 'laravel13', 'monolog', $record->channel],
@@ -119,5 +129,30 @@ class TracerNestMonologHandler extends AbstractProcessingHandler
         } catch (\Throwable $e) {
             // Silently ignore to never disrupt application execution
         }
+    }
+
+    protected function sanitizeArray(array $data): array
+    {
+        $sensitiveKeys = config('tracernest.sanitize_fields', [
+            'password', 'password_confirmation', 'current_password', 'secret', 'token',
+            'api_key', 'access_token', 'refresh_token', 'authorization', 'credit_card', 'card_number', 'cvv'
+        ]);
+        foreach ($data as $k => $v) {
+            if (is_array($v)) {
+                $data[$k] = $this->sanitizeArray($v);
+            } elseif (in_array(strtolower((string) $k), $sensitiveKeys, true)) {
+                $data[$k] = '••••••••••••';
+            } elseif (is_string($v)) {
+                $data[$k] = $this->redactString($v);
+            }
+        }
+        return $data;
+    }
+
+    protected function redactString(string $val): string
+    {
+        $val = preg_replace('/(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/i', '$1[REDACTED]', $val) ?? $val;
+        $val = preg_replace('/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/', '[REDACTED_JWT]', $val) ?? $val;
+        return preg_replace('/((?:password|secret|token|api_key)\s*[=:]\s*)[^\s&]+/i', '$1[REDACTED]', $val) ?? $val;
     }
 }

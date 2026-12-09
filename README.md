@@ -13,6 +13,7 @@ _Centralized visibility into application logs, HTTP requests and responses, appl
 [![npm version](https://img.shields.io/npm/v/tracernest-logger?style=flat-square)](https://www.npmjs.com/package/tracernest-logger)
 [![npm downloads](https://img.shields.io/npm/dm/tracernest-logger?style=flat-square)](https://www.npmjs.com/package/tracernest-logger)
 [![Socket Security](https://socket.dev/api/badge/npm/package/tracernest-logger)](https://socket.dev/npm/package/tracernest-logger)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/17647/baseline)](https://www.bestpractices.dev/projects/17647)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-10B981.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-10B981.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/package.json)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D22.5.0-38BDF8.svg?style=flat-square)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/package.json)
@@ -93,7 +94,7 @@ const tracer = new TracerNestLogger({
 });
 ```
 
-- **Docker, Kubernetes/Helm & Benchmarks:** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), `deploy/docker/`, `deploy/helm/tracernest-logger/`, and `node scripts/benchmark.js`.
+- **Docker, Kubernetes/Helm & Benchmarks:** See [`docs/deployment.md`](docs/deployment.md), `deploy/docker/`, `deploy/helm/tracernest-logger/`, and `node scripts/benchmark.js`.
 
 ### Option D: Laravel 13 (PHP 8.2+)
 
@@ -1082,7 +1083,7 @@ By default, **all terminal logs (`process.stdout`, `process.stderr`, `console.lo
 
 - **Persistence Across Restarts**: When your Node.js server restarts (or restarts in PM2, Docker, or Kubernetes), TracerNest automatically reloads the most recent historical logs into memory on startup so your telemetry timeline remains continuous without losing any past logs.
 - **Dual-Tier Performance**: High-frequency logs are appended to an in-memory circular ring buffer for sub-millisecond SSE streaming and instant dashboard rendering, while asynchronously persisting indexed records to SQLite/MySQL.
-- **Configurable Retention**: Historical logs are automatically bounded by `maxPersistedLogs` (default: 50,000) and TTL policies (e.g. auto-purging debug or 2xx logs after configured durations).
+- **Configurable Retention**: Historical logs are automatically bounded in SQL storage by `maxPersistedLogs` (default: `50,000` rows, oldest pruned cleanly on overflow & periodic sweep) and `ttl` policies (`defaultTtlSeconds` and pattern/level/source `rules[]`; default built-in rules expire `debug` logs after `1h` and HTTP `info` logs after `24h` while retaining `warn`/`error` until `maxPersistedLogs` or explicit TTL rules apply). In memory, logs are bounded by both entry count (`bufferSize`) and byte budget (`maxMemoryBytes`).
 
 ```typescript
 const tracer = new TracerNestLogger({
@@ -1233,7 +1234,8 @@ Complete architectural guides and deep dives are available in the [`docs/`](http
 | [**Production Deployment**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/deployment.md)                   | Docker, Kubernetes, Nginx, and multi-instance clusters.         |
 | [**Laravel 13 Integration**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/laravel.md)                     | Native telemetry flight recorder for Laravel 13, 12 & 11.       |
 | [**Troubleshooting Guide**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/troubleshooting.md)              | Solutions to common operational edge cases.                     |
-| [**Architecture Deep Dive**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md)                | Internal component topology and memory lifecycles.              |
+| [**Architecture Guide (Overview & v2.1 Topology)**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ARCHITECTURE.md) | End-to-end system topology, startup order, security primitives, Laravel bridge, telemetry collector, and CI/CD architecture. |
+| [**Architecture Deep Dive (`docs/`)**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/architecture.md) | Internal component breakdown and memory lifecycles. |
 | [**Production Debugging Playbook**](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/docs/production-debugging.md) | Step-by-step incident response playbook.                        |
 
 ---
@@ -1254,11 +1256,18 @@ Current Release: **`2.0.3`**
 
 We welcome contributions of all forms from the community!
 
-- **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, and PR submission guidelines.
+- **[Architecture Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ARCHITECTURE.md):** Full system architecture, data flows, storage/crypto design, and supply-chain pipeline.
+- **[Project Governance, Roles & Continuity](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/GOVERNANCE.md):** Decision-making model, maintainer roles & responsibilities, 7-day access continuity plan, and bus factor (`>= 2`) policy.
+- **[Contributing Guide](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CONTRIBUTING.md):** Development setup, zero-dependency policy, DCO sign-off (`git commit -s`), and PR submission guidelines.
+- **[Developer Certificate of Origin (DCO)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/DCO):** [DCO v1.1](https://developercertificate.org/) contributor certification terms required on all commits.
 - **[Code of Conduct](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CODE_OF_CONDUCT.md):** Standards and expectations for an inclusive, welcoming community.
 - **[Accessibility Statement](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ACCESSIBILITY.md):** Accessibility commitments, supported environments, and barrier reporting.
 - **[Security Policy](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/SECURITY.md):** Responsible vulnerability reporting (`security@tracernest.online`) and security architecture details.
+- **[Threat Model (STRIDE)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/THREAT_MODEL.md):** Assets, trust boundaries, STRIDE threat matrix, verified mitigations, and operator security assumptions.
+- **[SBOM (`sbom.spdx.json`)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/sbom.spdx.json) & [VEX (`vex.json`)](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/vex.json):** Machine-readable `SPDX-2.3` Software Bill of Materials and `OpenVEX v0.2.0` vulnerability exploitability disclosures.
+- **[ClusterFuzzLite & Continuous Fuzzing](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/.clusterfuzzlite/README.md):** Dependency-free Node.js fuzzing harnesses (`fuzz/`), ClusterFuzzLite config (`.clusterfuzzlite/`), and CI workflow (`cflite.yml`).
 - **[Changelog](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/CHANGELOG.md):** Release history and migration notes.
+- **[1-Year Roadmap](https://github.com/ankit-kumar-khandelwal/tracernest-logger/blob/main/ROADMAP.md):** 12-month plan (`Dec 2026 – Dec 2027`) for universal npm/runtime compatibility, security hardening, and global adoption.
 - **Official Contact Channels:** Maintainer (`ankit@tracernest.online`) · General Inquiries (`info@tracernest.online`) · Technical Support (`support@tracernest.online`) · Security Disclosures (`security@tracernest.online`)
 
 ---
