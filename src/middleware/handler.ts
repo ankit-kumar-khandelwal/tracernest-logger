@@ -16,6 +16,7 @@ import { RuntimeMonitor } from '../core/runtime-monitor';
 import { extractClientIp, extractRealIp } from '../security/client-ip';
 import { FastCrypto } from '../security/fast-crypto';
 import { LogSanitizer } from '../security/log-sanitizer';
+import { ClientValidationError, getSafePublicErrorMessage } from '../security/validation-error';
 import { getDashboardHtml, sanitizeSvg } from '../ui/dashboard-html';
 
 export class HttpHandler {
@@ -625,7 +626,7 @@ export class HttpHandler {
           token: freshToken
         });
       } catch (err: any) {
-        this.sendJson(res, 400, { error: err.message || 'Failed to update password' });
+        this.sendSafeCatchError(res, err, 'Password update failure', 'Failed to update password');
       }
       return true;
     }
@@ -707,7 +708,8 @@ export class HttpHandler {
         const decrypted = FastCrypto.decryptPayload(payload, key);
         this.sendJson(res, 200, { success: true, decrypted });
       } catch (err: any) {
-        this.sendJson(res, 400, { success: false, error: err.message || 'Decryption failed' });
+        console.error('[TracerNest-Logger] Payload decryption error:', err?.message || err);
+        this.sendJson(res, 400, { success: false, error: 'Decryption failed or invalid payload' });
       }
       return true;
     }
@@ -870,7 +872,7 @@ export class HttpHandler {
 
         this.sendJson(res, 201, { rule });
       } catch (err: any) {
-        this.sendJson(res, 400, { error: err.message });
+        this.sendSafeCatchError(res, err, 'TTL rule creation error', 'Failed to create TTL rule');
       }
       return true;
     }
@@ -931,7 +933,7 @@ export class HttpHandler {
         });
         this.sendJson(res, 201, { user: newUser });
       } catch (err: any) {
-        this.sendJson(res, 400, { error: err.message });
+        this.sendSafeCatchError(res, err, 'User creation error', 'Failed to create user');
       }
       return true;
     }
@@ -954,7 +956,7 @@ export class HttpHandler {
           this.sendJson(res, 404, { error: 'User not found' });
         }
       } catch (err: any) {
-        this.sendJson(res, 400, { error: err.message });
+        this.sendSafeCatchError(res, err, 'User deletion error', 'Failed to delete user');
       }
       return true;
     }
@@ -984,7 +986,7 @@ export class HttpHandler {
           this.sendJson(res, 404, { error: 'User not found' });
         }
       } catch (err: any) {
-        this.sendJson(res, 400, { error: err.message });
+        this.sendSafeCatchError(res, err, 'User role update error', 'Failed to update user role');
       }
       return true;
     }
@@ -1328,6 +1330,12 @@ export class HttpHandler {
       };
     }
 
+    const safeStorageHealth = {
+      ...storageHealth,
+      ...(storageHealth.degraded
+        ? { lastError: 'Storage persistence error (see server logs)' }
+        : { lastError: undefined })
+    };
     const mem = process.memoryUsage();
     return {
       status,
@@ -1352,10 +1360,10 @@ export class HttpHandler {
         hasUsers: this.userStore.hasUsers(),
         degraded: storageHealth.degraded,
         errorCount: storageHealth.errorCount,
-        ...(storageHealth.lastError ? { lastError: storageHealth.lastError } : {}),
+        ...(storageHealth.degraded ? { lastError: 'Storage persistence error (see server logs)' } : {}),
         ...(storageHealth.lastErrorAt !== undefined ? { lastErrorAt: storageHealth.lastErrorAt } : {})
       },
-      storage: storageHealth,
+      storage: safeStorageHealth,
       logs: {
         bufferCount: this.ringBuffer.size(),
         capacity: this.config.bufferSize || 5000,
@@ -1411,6 +1419,16 @@ export class HttpHandler {
 
   private getRealIp(req: IncomingMessage): string {
     return extractRealIp(req);
+  }
+
+  private sendSafeCatchError(res: ServerResponse, err: unknown, logLabel: string, fallback: string): void {
+    if (err instanceof ClientValidationError) {
+      this.sendJson(res, 400, { error: getSafePublicErrorMessage(err, fallback) });
+      return;
+    }
+    const detail = err instanceof Error ? (err.stack || err.message) : String(err);
+    console.error(`[TracerNest-Logger] ${logLabel}:`, detail);
+    this.sendJson(res, 500, { error: fallback });
   }
 
   private sendJson(res: ServerResponse, statusCode: number, data: any): void {

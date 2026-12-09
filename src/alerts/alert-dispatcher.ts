@@ -432,7 +432,8 @@ export class AlertDispatcher {
       }
       return { success: true, message: `Test alert dispatched successfully to ${channel.toUpperCase()}!` };
     } catch (err: any) {
-      return { success: false, message: err.message || 'Failed to dispatch test alert' };
+      console.error('[TracerNest-Logger] Test alert dispatch failed:', err?.stack || err?.message || err);
+      return { success: false, message: 'Failed to dispatch test alert' };
     }
   }
 }

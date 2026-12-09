@@ -118,12 +118,13 @@ Examples:
           return;
         }
         res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Not Found', path: req.url }));
+        res.end(JSON.stringify({ error: 'Not Found' }));
       }
     }).catch(err => {
-      if (!res.headersSent) {
+      console.error('[TracerNest-Server] Request error:', err?.stack || err?.message || err);
+      if (!res.headersSent && !res.writableEnded) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Internal Server Error', message: err?.message }));
+        res.end(JSON.stringify({ error: 'Internal Server Error' }));
       }
     });
   });
