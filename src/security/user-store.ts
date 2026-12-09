@@ -50,7 +50,7 @@ export class UserStore {
   public verifyCredentials(username: string, password: string): User | null {
     const cleanUsername = username.trim().toLowerCase();
     const user = this.sqlStore.getUserByUsername(cleanUsername);
-    if (!user) return null;
+    if (!user || user.isActive === false) return null;
 
     const isValid = CryptoSecurity.verifyPassword(password, user.salt, user.passwordHash);
     if (isValid) {
@@ -76,13 +76,32 @@ export class UserStore {
     // Prevent deleting the last remaining admin
     if (user.role === 'admin') {
       const allUsers = this.sqlStore.listUsers();
-      const adminCount = allUsers.filter(u => u.role === 'admin').length;
-      if (adminCount <= 1) {
+      const adminCount = allUsers.filter(u => u.role === 'admin' && u.isActive !== false).length;
+      if (adminCount <= 1 && user.isActive !== false) {
         throw new ClientValidationError('LAST_ADMIN_PROTECTED');
       }
     }
 
     return this.sqlStore.deleteUser(id);
+  }
+
+  public setUserActive(id: string, isActive: boolean, actorUserId?: string): boolean {
+    const user = this.sqlStore.getUserById(id);
+    if (!user) return false;
+
+    if (!isActive) {
+      if (actorUserId && actorUserId === id) {
+        throw new ClientValidationError('SELF_DEACTIVATION_FORBIDDEN');
+      }
+      if (user.role === 'admin' && user.isActive !== false) {
+        const activeAdmins = this.sqlStore.listUsers().filter(u => u.role === 'admin' && u.isActive !== false).length;
+        if (activeAdmins <= 1) {
+          throw new ClientValidationError('LAST_ADMIN_PROTECTED');
+        }
+      }
+    }
+
+    return this.sqlStore.setUserActive(id, isActive);
   }
 
   public updatePassword(userId: string, newPass: string): boolean {

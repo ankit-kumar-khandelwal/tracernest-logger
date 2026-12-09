@@ -57,6 +57,7 @@ export interface NormalizedTracerNestConfig extends TracerNestLoggerConfig {
   maxPersistedLogs: number;
   maxHttpBodyBytes: number;
   sessionDurationSeconds: number;
+  sessionIdleTimeoutSeconds: number;
   sse: NormalizedSseConfig;
 }
 
@@ -103,6 +104,13 @@ export function validateAndNormalizeConfig(
     : 86400;
   if (sessionDurationSeconds < 1) {
     throw new Error("[TracerNest-Logger] Invalid configuration: 'sessionDurationSeconds' must be >= 1");
+  }
+
+  const sessionIdleTimeoutSeconds = config.sessionIdleTimeoutSeconds !== undefined
+    ? assertPositiveNumber(config.sessionIdleTimeoutSeconds, 'sessionIdleTimeoutSeconds')
+    : 1800;
+  if (sessionIdleTimeoutSeconds < 1) {
+    throw new Error("[TracerNest-Logger] Invalid configuration: 'sessionIdleTimeoutSeconds' must be >= 1");
   }
 
   const rawMaxSseClients = config.sse?.maxClients ?? config.maxSseClients;
@@ -274,6 +282,7 @@ export function validateAndNormalizeConfig(
     maxPersistedLogs,
     maxHttpBodyBytes,
     sessionDurationSeconds,
+    sessionIdleTimeoutSeconds,
     sse: {
       maxClients: sseMaxClients,
       maxBufferedBytes: sseMaxBufferedBytes,

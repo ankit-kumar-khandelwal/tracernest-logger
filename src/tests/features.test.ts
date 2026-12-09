@@ -231,14 +231,12 @@ test('Real-Time V8 Memory & Event-Loop Widget (#24): metrics snapshot and API en
     ok(typeof snap.current.eventLoopLagMs.p99 === 'number');
 
     // Login & query /api/runtime/metrics
-    const adminUser = logger.userStore.listUsers().find(u => u.username === 'admin')!;
-    const { CryptoSecurity } = require('../security/crypto');
-    const token = CryptoSecurity.createToken({
-      userId: adminUser.id,
-      username: adminUser.username,
-      role: adminUser.role,
-      tokenVersion: adminUser.tokenVersion || 1
-    }, logger.secret, 3600);
+    const loginMock = createMockReqRes('POST', '/tracernest-logger/api/auth/login', {
+      'content-type': 'application/json'
+    });
+    loginMock.req.body = { username: 'admin', password: 'Password123!' };
+    await logger.handleRequest(loginMock.req, loginMock.res);
+    const { token } = JSON.parse(loginMock.res.getBody());
 
     const metricsMock = createMockReqRes('GET', '/tracernest-logger/api/runtime/metrics', {
       authorization: `Bearer ${token}`

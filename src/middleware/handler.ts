@@ -38,6 +38,7 @@ export class HttpHandler {
   private runtimeMonitor?: RuntimeMonitor;
   private streamTickets = new Map<string, { userId: string; expiresAt: number }>();
   private sessionDurationSeconds: number;
+  private sessionIdleTimeoutSeconds: number;
 
   constructor(dependencies: {
     config: LogVaultConfig;
@@ -91,6 +92,7 @@ export class HttpHandler {
     }
 
     this.sessionDurationSeconds = dependencies.config.sessionDurationSeconds ?? 86400;
+    this.sessionIdleTimeoutSeconds = dependencies.config.sessionIdleTimeoutSeconds ?? 1800;
   }
 
   /**
@@ -300,15 +302,15 @@ export class HttpHandler {
         }
 
         const adminProfile = this.userStore.createUser(username, password, 'admin');
-        const token = CryptoSecurity.createToken(
+        const token = this.issueSessionToken(
           {
-            userId: adminProfile.id,
+            id: adminProfile.id,
             username: adminProfile.username,
             role: 'admin',
             tokenVersion: adminProfile.tokenVersion || 1
           },
-          this.secret,
-          this.sessionDurationSeconds
+          res,
+          req
         );
 
         this.auditLogger.log({
@@ -320,9 +322,6 @@ export class HttpHandler {
         });
 
         if (!res.headersSent) {
-          const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
-          res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
-
           this.sendJson(res, 201, {
             token,
             user: {
@@ -399,16 +398,7 @@ export class HttpHandler {
       this.rateLimiter.reset(`login:user:${normalizedUsername}`);
 
       const permissions = this.rbac.getPermissions(user.role);
-      const token = CryptoSecurity.createToken(
-        {
-          userId: user.id,
-          username: user.username,
-          role: user.role,
-          tokenVersion: user.tokenVersion || 1
-        },
-        this.secret,
-        this.sessionDurationSeconds
-      );
+      const token = this.issueSessionToken(user, res, req);
 
       this.auditLogger.log({
         action: 'AUTH_LOGIN_SUCCESS',
@@ -416,9 +406,6 @@ export class HttpHandler {
         username: user.username,
         ip: clientIp
       });
-
-      const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
-      res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
 
       this.sendJson(res, 200, {
         token,
@@ -556,7 +543,7 @@ export class HttpHandler {
       const ticketUserId = this.consumeStreamTicket(ticket);
       if (ticketUserId) {
         const dbUser = this.userStore.getUserById(ticketUserId);
-        if (dbUser) {
+        if (dbUser && dbUser.isActive !== false) {
           user = {
             id: dbUser.id,
             username: dbUser.username,
@@ -615,19 +602,17 @@ export class HttpHandler {
         });
 
         const refreshedUser = this.userStore.getUserById(user.id);
-        const freshToken = CryptoSecurity.createToken(
+        this.revokeStreamTicketsForUser(user.id);
+        const freshToken = this.issueSessionToken(
           {
-            userId: user.id,
+            id: user.id,
             username: user.username,
-            role: user.role,
+            role: refreshedUser?.role || user.role,
             tokenVersion: refreshedUser?.tokenVersion || 1
           },
-          this.secret,
-          this.sessionDurationSeconds
+          res,
+          req
         );
-
-        const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
-        res.setHeader('Set-Cookie', `tracernest_token=${encodeURIComponent(freshToken)}; Path=/; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`);
 
         this.sendJson(res, 200, {
           success: true,
@@ -640,9 +625,23 @@ export class HttpHandler {
       return true;
     }
 
-    // 5.2 Logout (Clear session cookie)
+    // 5.2 Logout (Revoke active server-side session & clear HttpOnly cookie)
     if (method === 'POST' && subPath === '/api/auth/logout') {
-      res.setHeader('Set-Cookie', `tracernest_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; HttpOnly; SameSite=Lax`);
+      const rawToken = this.extractRequestToken(req);
+      if (rawToken) {
+        const claims = CryptoSecurity.verifyToken<{ sid?: string }>(rawToken, this.secret);
+        if (claims?.sid) {
+          this.sqlStore.revokeSession(claims.sid);
+        }
+      }
+      this.revokeStreamTicketsForUser(user.id);
+      this.auditLogger.log({
+        action: 'AUTH_LOGOUT',
+        userId: user.id,
+        username: user.username,
+        ip: this.getClientIp(req)
+      });
+      this.clearSessionCookie(res, req);
       this.sendJson(res, 200, { success: true, message: 'Logged out successfully' });
       return true;
     }
@@ -954,6 +953,7 @@ export class HttpHandler {
       try {
         const success = this.userStore.deleteUser(targetId);
         if (success) {
+          this.revokeStreamTicketsForUser(targetId);
           this.auditLogger.log({
             action: 'USER_DELETED',
             userId: user.id,
@@ -970,27 +970,90 @@ export class HttpHandler {
       return true;
     }
 
-    // 17.1 Users Management: Update Role (SEC-02: Revokes old sessions and assigns new role)
+    // 17.1 Users Management: Deactivate / Activate User Account
+    if (method === 'POST' && subPath.startsWith('/api/users/') && (subPath.endsWith('/deactivate') || subPath.endsWith('/activate'))) {
+      if (!this.checkPermission(res, user.role, 'users:manage')) return true;
+      const activate = subPath.endsWith('/activate');
+      const targetId = subPath.replace('/api/users/', '').split('/')[0].trim();
+      try {
+        const success = this.userStore.setUserActive(targetId, activate, user.id);
+        if (success) {
+          if (!activate) {
+            this.revokeStreamTicketsForUser(targetId);
+          }
+          this.auditLogger.log({
+            action: activate ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+            userId: user.id,
+            username: user.username,
+            details: { targetUserId: targetId }
+          });
+          this.sendJson(res, 200, {
+            message: activate ? 'User account activated' : 'User account deactivated',
+            isActive: activate
+          });
+        } else {
+          this.sendJson(res, 404, { error: 'User not found' });
+        }
+      } catch (err: any) {
+        this.sendSafeCatchError(res, err, 'User status update error', 'Failed to update user status');
+      }
+      return true;
+    }
+
+    // 17.2 Users Management: Update Role and/or Active Status (SEC-02: Revokes old sessions)
     if ((method === 'PUT' || method === 'PATCH') && subPath.startsWith('/api/users/')) {
       if (!this.checkPermission(res, user.role, 'users:manage')) return true;
       const targetId = subPath.replace('/api/users/', '').split('/')[0].trim();
       const body = await this.readJsonBody(req, res);
       if (body === null) return true;
       const newRole = body?.role;
-      if (!newRole || !this.rbac.listRoles().includes(newRole.toLowerCase())) {
+      const requestedActive = typeof body?.isActive === 'boolean'
+        ? body.isActive
+        : (typeof body?.active === 'boolean' ? body.active : undefined);
+
+      if (newRole === undefined && requestedActive === undefined) {
+        this.sendJson(res, 400, { error: 'Role or active status is required' });
+        return true;
+      }
+      if (newRole !== undefined && (!newRole || !this.rbac.listRoles().includes(String(newRole).toLowerCase()))) {
         this.sendJson(res, 400, { error: 'Invalid or missing role' });
         return true;
       }
       try {
-        const success = this.userStore.updateRole(targetId, newRole);
-        if (success) {
-          this.auditLogger.log({
-            action: 'USER_ROLE_UPDATED',
-            userId: user.id,
-            username: user.username,
-            details: { targetUserId: targetId, newRole }
+        let updated = false;
+        if (newRole !== undefined) {
+          updated = this.userStore.updateRole(targetId, newRole) || updated;
+          if (updated) {
+            this.revokeStreamTicketsForUser(targetId);
+            this.auditLogger.log({
+              action: 'USER_ROLE_UPDATED',
+              userId: user.id,
+              username: user.username,
+              details: { targetUserId: targetId, newRole }
+            });
+          }
+        }
+        if (requestedActive !== undefined) {
+          const activeUpdated = this.userStore.setUserActive(targetId, requestedActive, user.id);
+          updated = updated || activeUpdated;
+          if (activeUpdated) {
+            if (!requestedActive) {
+              this.revokeStreamTicketsForUser(targetId);
+            }
+            this.auditLogger.log({
+              action: requestedActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+              userId: user.id,
+              username: user.username,
+              details: { targetUserId: targetId }
+            });
+          }
+        }
+        if (updated) {
+          this.sendJson(res, 200, {
+            message: newRole !== undefined ? 'User role updated' : 'User status updated',
+            ...(newRole !== undefined ? { role: newRole } : {}),
+            ...(requestedActive !== undefined ? { isActive: requestedActive } : {})
           });
-          this.sendJson(res, 200, { message: 'User role updated', role: newRole });
         } else {
           this.sendJson(res, 404, { error: 'User not found' });
         }
@@ -1221,45 +1284,129 @@ export class HttpHandler {
     return data.userId;
   }
 
-  private authenticateRequest(req: IncomingMessage, _url?: { pathname: string; searchParams: URLSearchParams }): UserProfile | null {
-    let token: string | null = null;
-
-    // 1. Authorization header: "Bearer <token>"
+  private extractRequestToken(req: IncomingMessage): string | null {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
+      return authHeader.substring(7).trim();
     }
 
-    // 2. Cookie fallback for browser same-origin requests (e.g. SSE EventSource)
-    if (!token && req.headers.cookie) {
+    if (req.headers.cookie) {
       const match = req.headers.cookie.match(/(?:^|;\s*)tracernest_token=([^;]+)/);
       if (match) {
-        token = decodeURIComponent(match[1]).trim();
+        return decodeURIComponent(match[1]).trim();
       }
     }
 
-    // SEC-01: No fallback to url.searchParams.get('token')!
-    // Query string bearer tokens are strictly rejected to prevent URL leakage in proxy/browser logs.
+    return null;
+  }
 
+  private setSessionCookie(res: ServerResponse, req: IncomingMessage, token: string): void {
+    const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
+    res.setHeader(
+      'Set-Cookie',
+      `tracernest_token=${encodeURIComponent(token)}; Path=/; Max-Age=${Math.floor(this.sessionDurationSeconds)}; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`
+    );
+  }
+
+  private clearSessionCookie(res: ServerResponse, req: IncomingMessage): void {
+    const isHttps = req.headers['x-forwarded-proto'] === 'https' || (req.socket as any)?.encrypted;
+    res.setHeader(
+      'Set-Cookie',
+      `tracernest_token=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:01 GMT; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`
+    );
+  }
+
+  private issueSessionToken(
+    user: { id: string; username: string; role: string; tokenVersion?: number },
+    res: ServerResponse,
+    req: IncomingMessage
+  ): string {
+    const sessionId = randomBytes(16).toString('hex');
+    const nowMs = Date.now();
+    const tokenVersion = user.tokenVersion || 1;
+    const absoluteExpiresAtMs = nowMs + this.sessionDurationSeconds * 1000;
+
+    const token = CryptoSecurity.createToken(
+      {
+        userId: user.id,
+        username: user.username,
+        role: user.role,
+        tokenVersion,
+        sid: sessionId
+      },
+      this.secret,
+      this.sessionDurationSeconds
+    );
+
+    this.sqlStore.createSession({
+      id: sessionId,
+      userId: user.id,
+      tokenVersion,
+      createdAt: nowMs,
+      lastActivityAt: nowMs,
+      expiresAt: absoluteExpiresAtMs,
+      revoked: false
+    });
+
+    this.setSessionCookie(res, req, token);
+    return token;
+  }
+
+  private revokeStreamTicketsForUser(userId: string): void {
+    for (const [ticket, info] of this.streamTickets.entries()) {
+      if (info.userId === userId) {
+        this.streamTickets.delete(ticket);
+      }
+    }
+  }
+
+  private authenticateRequest(req: IncomingMessage, _url?: { pathname: string; searchParams: URLSearchParams }): UserProfile | null {
+    // SEC-01: Query string bearer tokens are strictly rejected to prevent URL leakage in proxy/browser logs.
+    const token = this.extractRequestToken(req);
     if (!token) return null;
 
-    const payload = CryptoSecurity.verifyToken<{ userId: string; username: string; role: string; tokenVersion?: number }>(token, this.secret);
-    if (!payload || !payload.userId) return null;
+    const payload = CryptoSecurity.verifyToken<{
+      userId: string;
+      username: string;
+      role: string;
+      tokenVersion?: number;
+      sid?: string;
+    }>(token, this.secret);
+    if (!payload || !payload.userId || !payload.sid) return null;
 
-    // SEC-02: Resolve current user from database to prevent stale / revoked sessions
+    // SEC-02: Resolve current user from database and reject deleted or deactivated accounts
     const user = this.userStore.getUserById(payload.userId);
-    if (!user) {
-      // User account was deleted or does not exist
+    if (!user || user.isActive === false) {
       return null;
     }
 
-    // SEC-02: Check token version revocation (invalidated on password change or role modification)
+    // SEC-02: Check token version revocation (invalidated on password change, deactivation, or role change)
     const currentTokenVersion = user.tokenVersion || 1;
     const tokenVersionClaim = payload.tokenVersion || 1;
     if (currentTokenVersion !== tokenVersionClaim) {
-      // Session has been revoked
       return null;
     }
+
+    // SEC-02: Server-side session check (explicit logout, idle timeout, and absolute lifetime)
+    const session = this.sqlStore.getSessionById(payload.sid);
+    if (!session || session.revoked || session.userId !== user.id || session.tokenVersion !== currentTokenVersion) {
+      return null;
+    }
+
+    const nowMs = Date.now();
+    if (nowMs >= session.expiresAt) {
+      this.sqlStore.revokeSession(session.id);
+      return null;
+    }
+
+    const idleLimitMs = this.sessionIdleTimeoutSeconds * 1000;
+    if (nowMs - session.lastActivityAt >= idleLimitMs) {
+      this.sqlStore.revokeSession(session.id);
+      return null;
+    }
+
+    // Extend sliding idle timeout window on valid authenticated activity
+    this.sqlStore.touchSession(session.id, nowMs);
 
     // SEC-02: Use live database role rather than stale token payload
     const activeRole = user.role;
@@ -1272,7 +1419,8 @@ export class HttpHandler {
       createdAt: user.createdAt,
       lastLoginAt: user.lastLoginAt,
       mustChangePassword: user.mustChangePassword,
-      tokenVersion: user.tokenVersion
+      tokenVersion: user.tokenVersion,
+      isActive: user.isActive
     };
   }
 

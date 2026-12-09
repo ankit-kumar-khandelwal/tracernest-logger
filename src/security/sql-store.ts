@@ -26,7 +26,7 @@ try {
 } catch {
   // node:sqlite was introduced in Node.js v22.5.0
 }
-import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, StorageHealthInfo, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
+import { AuditLogEntry, DatabaseDialect, ExcludedRouteRule, LogEntry, LogLevel, LogQueryOptions, LogQueryResult, MySqlConfig, PostgresConfig, Role, SessionRecord, StorageHealthInfo, TimescaleDbConfig, TTLRule, User, UserProfile } from '../types';
 import { FastCrypto, EncryptedPayload } from './fast-crypto';
 import { CryptoSecurity } from './crypto';
 import { SafeRegex, SafePatternMatcher } from './safe-regex';
@@ -71,6 +71,7 @@ export class SqlStore {
   public readonly postgresConfig?: PostgresConfig;
   public readonly tablePrefix: string;
   public readonly tableUsers: string;
+  public readonly tableSessions: string;
   public readonly tableAlerts: string;
   public readonly tableAudit: string;
   public readonly tableMeta: string;
@@ -130,6 +131,7 @@ export class SqlStore {
     if (!p.endsWith('_')) p += '_';
     this.tablePrefix = p;
     this.tableUsers = `${this.tablePrefix}users`;
+    this.tableSessions = `${this.tablePrefix}sessions`;
     this.tableAlerts = `${this.tablePrefix}alert_configs`;
     this.tableAudit = `${this.tablePrefix}audit_logs`;
     this.tableMeta = `${this.tablePrefix}system_meta`;
@@ -230,8 +232,21 @@ export class SqlStore {
         created_at INTEGER NOT NULL,
         last_login_at INTEGER,
         must_change_password INTEGER DEFAULT 0,
-        token_version INTEGER DEFAULT 1
+        token_version INTEGER DEFAULT 1,
+        is_active INTEGER DEFAULT 1
       );
+
+      CREATE TABLE IF NOT EXISTS ${this.tableSessions} (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        token_version INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        last_activity_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_${this.tableSessions}_user ON ${this.tableSessions} (user_id);
 
       CREATE TABLE IF NOT EXISTS ${this.tableAlerts} (
         id TEXT PRIMARY KEY,
@@ -280,6 +295,9 @@ export class SqlStore {
     } catch { }
     try {
       this.db.exec(`ALTER TABLE ${this.tableUsers} ADD COLUMN token_version INTEGER DEFAULT 1`);
+    } catch { }
+    try {
+      this.db.exec(`ALTER TABLE ${this.tableUsers} ADD COLUMN is_active INTEGER DEFAULT 1`);
     } catch { }
     try {
       this.db.exec(`ALTER TABLE ${this.tableLogs} ADD COLUMN expires_at INTEGER`);
@@ -346,7 +364,21 @@ export class SqlStore {
             created_at BIGINT NOT NULL,
             last_login_at BIGINT NULL,
             must_change_password TINYINT(1) NOT NULL DEFAULT 0,
-            token_version INT NOT NULL DEFAULT 1
+            token_version INT NOT NULL DEFAULT 1,
+            is_active TINYINT(1) NOT NULL DEFAULT 1
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        `);
+
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableSessions} (
+            id VARCHAR(64) PRIMARY KEY,
+            user_id VARCHAR(64) NOT NULL,
+            token_version INT NOT NULL DEFAULT 1,
+            created_at BIGINT NOT NULL,
+            last_activity_at BIGINT NOT NULL,
+            expires_at BIGINT NOT NULL,
+            revoked TINYINT(1) NOT NULL DEFAULT 0,
+            INDEX idx_sessions_user (user_id)
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         `);
 
@@ -356,6 +388,9 @@ export class SqlStore {
         } catch { }
         try {
           await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN token_version INT NOT NULL DEFAULT 1`);
+        } catch { }
+        try {
+          await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1`);
         } catch { }
 
         await client.query(`
@@ -828,15 +863,32 @@ export class SqlStore {
             created_at BIGINT NOT NULL,
             last_login_at BIGINT NULL,
             must_change_password SMALLINT NOT NULL DEFAULT 0,
-            token_version INTEGER NOT NULL DEFAULT 1
+            token_version INTEGER NOT NULL DEFAULT 1,
+            is_active SMALLINT NOT NULL DEFAULT 1
           );
         `);
+
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS ${this.tableSessions} (
+            id VARCHAR(64) PRIMARY KEY,
+            user_id VARCHAR(64) NOT NULL,
+            token_version INTEGER NOT NULL DEFAULT 1,
+            created_at BIGINT NOT NULL,
+            last_activity_at BIGINT NOT NULL,
+            expires_at BIGINT NOT NULL,
+            revoked SMALLINT NOT NULL DEFAULT 0
+          );
+        `);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_${this.tableSessions}_user ON ${this.tableSessions} (user_id);`);
 
         try {
           await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN IF NOT EXISTS must_change_password SMALLINT NOT NULL DEFAULT 0`);
         } catch { }
         try {
           await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1`);
+        } catch { }
+        try {
+          await client.query(`ALTER TABLE ${this.tableUsers} ADD COLUMN IF NOT EXISTS is_active SMALLINT NOT NULL DEFAULT 1`);
         } catch { }
 
         await client.query(`
@@ -1392,12 +1444,28 @@ export class SqlStore {
     return row.count;
   }
 
+  private mapUserRow(row: any): User {
+    return {
+      id: row.id,
+      username: row.username,
+      passwordHash: row.password_hash,
+      salt: row.salt,
+      role: row.role,
+      createdAt: Number(row.created_at),
+      lastLoginAt: row.last_login_at ? Number(row.last_login_at) : undefined,
+      mustChangePassword: Boolean(row.must_change_password),
+      tokenVersion: row.token_version != null ? Number(row.token_version) : 1,
+      isActive: row.is_active == null ? true : Boolean(row.is_active)
+    };
+  }
+
   public createUser(user: User): UserProfile {
     const mustChange = user.mustChangePassword ? 1 : 0;
     const tokenVersion = user.tokenVersion || 1;
+    const isActive = user.isActive === false ? 0 : 1;
     this.db.prepare(`
-      INSERT INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       user.id,
       user.username.toLowerCase(),
@@ -1407,17 +1475,18 @@ export class SqlStore {
       user.createdAt,
       user.lastLoginAt ?? null,
       mustChange,
-      tokenVersion
+      tokenVersion,
+      isActive
     );
 
     this.executeMySqlQuery(`
-      REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [user.id, user.username.toLowerCase(), user.passwordHash, user.salt, user.role.toLowerCase(), user.createdAt, user.lastLoginAt ?? null, mustChange, tokenVersion]);
+      REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [user.id, user.username.toLowerCase(), user.passwordHash, user.salt, user.role.toLowerCase(), user.createdAt, user.lastLoginAt ?? null, mustChange, tokenVersion, isActive]);
 
     this.executePostgresQuery(`
-      INSERT INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      INSERT INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version, is_active)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       ON CONFLICT (id) DO UPDATE SET
         username = EXCLUDED.username,
         password_hash = EXCLUDED.password_hash,
@@ -1425,8 +1494,9 @@ export class SqlStore {
         role = EXCLUDED.role,
         last_login_at = EXCLUDED.last_login_at,
         must_change_password = EXCLUDED.must_change_password,
-        token_version = EXCLUDED.token_version
-    `, [user.id, user.username.toLowerCase(), user.passwordHash, user.salt, user.role.toLowerCase(), user.createdAt, user.lastLoginAt ?? null, mustChange, tokenVersion]);
+        token_version = EXCLUDED.token_version,
+        is_active = EXCLUDED.is_active
+    `, [user.id, user.username.toLowerCase(), user.passwordHash, user.salt, user.role.toLowerCase(), user.createdAt, user.lastLoginAt ?? null, mustChange, tokenVersion, isActive]);
 
     this.syncSqlFile();
 
@@ -1438,44 +1508,23 @@ export class SqlStore {
       createdAt: user.createdAt,
       lastLoginAt: user.lastLoginAt,
       mustChangePassword: Boolean(mustChange),
-      tokenVersion
+      tokenVersion,
+      isActive: Boolean(isActive)
     };
   }
 
   public getUserByUsername(username: string): User | null {
     const row = this.db.prepare(`SELECT * FROM ${this.tableUsers} WHERE username = ?`).get(username.toLowerCase()) as any;
-    if (!row) return null;
-    return {
-      id: row.id,
-      username: row.username,
-      passwordHash: row.password_hash,
-      salt: row.salt,
-      role: row.role,
-      createdAt: Number(row.created_at),
-      lastLoginAt: row.last_login_at ? Number(row.last_login_at) : undefined,
-      mustChangePassword: Boolean(row.must_change_password),
-      tokenVersion: row.token_version != null ? Number(row.token_version) : 1
-    };
+    return row ? this.mapUserRow(row) : null;
   }
 
   public getUserById(id: string): User | null {
     const row = this.db.prepare(`SELECT * FROM ${this.tableUsers} WHERE id = ?`).get(id) as any;
-    if (!row) return null;
-    return {
-      id: row.id,
-      username: row.username,
-      passwordHash: row.password_hash,
-      salt: row.salt,
-      role: row.role,
-      createdAt: Number(row.created_at),
-      lastLoginAt: row.last_login_at ? Number(row.last_login_at) : undefined,
-      mustChangePassword: Boolean(row.must_change_password),
-      tokenVersion: row.token_version != null ? Number(row.token_version) : 1
-    };
+    return row ? this.mapUserRow(row) : null;
   }
 
   public listUsers(): UserProfile[] {
-    const rows = this.db.prepare(`SELECT id, username, role, created_at, last_login_at, must_change_password, token_version FROM ${this.tableUsers} ORDER BY created_at ASC`).all() as any[];
+    const rows = this.db.prepare(`SELECT id, username, role, created_at, last_login_at, must_change_password, token_version, is_active FROM ${this.tableUsers} ORDER BY created_at ASC`).all() as any[];
     return rows.map(r => ({
       id: r.id,
       username: r.username,
@@ -1484,11 +1533,13 @@ export class SqlStore {
       createdAt: Number(r.created_at),
       lastLoginAt: r.last_login_at ? Number(r.last_login_at) : undefined,
       mustChangePassword: Boolean(r.must_change_password),
-      tokenVersion: r.token_version != null ? Number(r.token_version) : 1
+      tokenVersion: r.token_version != null ? Number(r.token_version) : 1,
+      isActive: r.is_active == null ? true : Boolean(r.is_active)
     }));
   }
 
   public deleteUser(id: string): boolean {
+    this.revokeSessionsByUser(id);
     const res = this.db.prepare(`DELETE FROM ${this.tableUsers} WHERE id = ?`).run(id);
     const deleted = (res as any).changes > 0;
     if (deleted) {
@@ -1500,8 +1551,11 @@ export class SqlStore {
   }
 
   public clearAllUsers(): void {
+    this.db.exec(`DELETE FROM ${this.tableSessions}`);
     this.db.exec(`DELETE FROM ${this.tableUsers}`);
+    this.executeMySqlQuery(`DELETE FROM ${this.tableSessions}`);
     this.executeMySqlQuery(`DELETE FROM ${this.tableUsers}`);
+    this.executePostgresQuery(`DELETE FROM ${this.tableSessions}`);
     this.executePostgresQuery(`DELETE FROM ${this.tableUsers}`);
     this.syncSqlFile();
   }
@@ -1511,6 +1565,7 @@ export class SqlStore {
     const res = this.db.prepare(`UPDATE ${this.tableUsers} SET password_hash = ?, salt = ?, must_change_password = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`).run(passwordHash, salt, flag, id);
     const updated = (res as any).changes > 0;
     if (updated) {
+      this.revokeSessionsByUser(id);
       this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET password_hash = ?, salt = ?, must_change_password = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`, [passwordHash, salt, flag, id]);
       this.executePostgresQuery(`UPDATE ${this.tableUsers} SET password_hash = $1, salt = $2, must_change_password = $3, token_version = COALESCE(token_version, 1) + 1 WHERE id = $4`, [passwordHash, salt, flag, id]);
       this.syncSqlFile();
@@ -1522,8 +1577,34 @@ export class SqlStore {
     const res = this.db.prepare(`UPDATE ${this.tableUsers} SET role = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`).run(role.toLowerCase(), id);
     const updated = (res as any).changes > 0;
     if (updated) {
+      this.revokeSessionsByUser(id);
       this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET role = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`, [role.toLowerCase(), id]);
       this.executePostgresQuery(`UPDATE ${this.tableUsers} SET role = $1, token_version = COALESCE(token_version, 1) + 1 WHERE id = $2`, [role.toLowerCase(), id]);
+      this.syncSqlFile();
+    }
+    return updated;
+  }
+
+  public setUserActive(id: string, isActive: boolean): boolean {
+    const flag = isActive ? 1 : 0;
+    const res = this.db.prepare(`
+      UPDATE ${this.tableUsers}
+      SET is_active = ?, token_version = COALESCE(token_version, 1) + 1
+      WHERE id = ?
+    `).run(flag, id);
+    const updated = (res as any).changes > 0;
+    if (updated) {
+      if (!isActive) {
+        this.revokeSessionsByUser(id);
+      }
+      this.executeMySqlQuery(
+        `UPDATE ${this.tableUsers} SET is_active = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`,
+        [flag, id]
+      );
+      this.executePostgresQuery(
+        `UPDATE ${this.tableUsers} SET is_active = $1, token_version = COALESCE(token_version, 1) + 1 WHERE id = $2`,
+        [flag, id]
+      );
       this.syncSqlFile();
     }
     return updated;
@@ -1533,11 +1614,87 @@ export class SqlStore {
     const res = this.db.prepare(`UPDATE ${this.tableUsers} SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`).run(id);
     const updated = (res as any).changes > 0;
     if (updated) {
+      this.revokeSessionsByUser(id);
       this.executeMySqlQuery(`UPDATE ${this.tableUsers} SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?`, [id]);
       this.executePostgresQuery(`UPDATE ${this.tableUsers} SET token_version = COALESCE(token_version, 1) + 1 WHERE id = $1`, [id]);
       this.syncSqlFile();
     }
     return updated;
+  }
+
+  public createSession(session: SessionRecord): void {
+    const revoked = session.revoked ? 1 : 0;
+    this.db.prepare(`
+      INSERT OR REPLACE INTO ${this.tableSessions}
+        (id, user_id, token_version, created_at, last_activity_at, expires_at, revoked)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      session.id,
+      session.userId,
+      session.tokenVersion,
+      session.createdAt,
+      session.lastActivityAt,
+      session.expiresAt,
+      revoked
+    );
+
+    // Opportunistically prune old expired/revoked sessions to bound table size
+    const pruneBefore = Date.now() - 86400_000;
+    try {
+      this.db.prepare(`DELETE FROM ${this.tableSessions} WHERE expires_at < ?`).run(pruneBefore);
+    } catch { }
+
+    this.executeMySqlQuery(`
+      REPLACE INTO ${this.tableSessions}
+        (id, user_id, token_version, created_at, last_activity_at, expires_at, revoked)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [session.id, session.userId, session.tokenVersion, session.createdAt, session.lastActivityAt, session.expiresAt, revoked]);
+
+    this.executePostgresQuery(`
+      INSERT INTO ${this.tableSessions}
+        (id, user_id, token_version, created_at, last_activity_at, expires_at, revoked)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (id) DO UPDATE SET
+        last_activity_at = EXCLUDED.last_activity_at,
+        expires_at = EXCLUDED.expires_at,
+        revoked = EXCLUDED.revoked
+    `, [session.id, session.userId, session.tokenVersion, session.createdAt, session.lastActivityAt, session.expiresAt, revoked]);
+  }
+
+  public getSessionById(id: string): SessionRecord | null {
+    const row = this.db.prepare(`SELECT * FROM ${this.tableSessions} WHERE id = ?`).get(id) as any;
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      tokenVersion: Number(row.token_version ?? 1),
+      createdAt: Number(row.created_at),
+      lastActivityAt: Number(row.last_activity_at),
+      expiresAt: Number(row.expires_at),
+      revoked: Boolean(row.revoked)
+    };
+  }
+
+  public touchSession(id: string, lastActivityAt: number): void {
+    this.db.prepare(`UPDATE ${this.tableSessions} SET last_activity_at = ? WHERE id = ? AND revoked = 0`).run(lastActivityAt, id);
+    this.executeMySqlQuery(`UPDATE ${this.tableSessions} SET last_activity_at = ? WHERE id = ? AND revoked = 0`, [lastActivityAt, id]);
+    this.executePostgresQuery(`UPDATE ${this.tableSessions} SET last_activity_at = $1 WHERE id = $2 AND revoked = 0`, [lastActivityAt, id]);
+  }
+
+  public revokeSession(id: string): boolean {
+    const res = this.db.prepare(`UPDATE ${this.tableSessions} SET revoked = 1 WHERE id = ?`).run(id);
+    const revoked = (res as any).changes > 0;
+    if (revoked) {
+      this.executeMySqlQuery(`UPDATE ${this.tableSessions} SET revoked = 1 WHERE id = ?`, [id]);
+      this.executePostgresQuery(`UPDATE ${this.tableSessions} SET revoked = 1 WHERE id = $1`, [id]);
+    }
+    return revoked;
+  }
+
+  public revokeSessionsByUser(userId: string): void {
+    this.db.prepare(`UPDATE ${this.tableSessions} SET revoked = 1 WHERE user_id = ?`).run(userId);
+    this.executeMySqlQuery(`UPDATE ${this.tableSessions} SET revoked = 1 WHERE user_id = ?`, [userId]);
+    this.executePostgresQuery(`UPDATE ${this.tableSessions} SET revoked = 1 WHERE user_id = $1`, [userId]);
   }
 
   public updateLastLogin(id: string, timestamp: number): void {
@@ -2607,7 +2764,8 @@ export class SqlStore {
       sqlContent += `  created_at INTEGER NOT NULL,\n`;
       sqlContent += `  last_login_at INTEGER,\n`;
       sqlContent += `  must_change_password INTEGER DEFAULT 0,\n`;
-      sqlContent += `  token_version INTEGER DEFAULT 1\n`;
+      sqlContent += `  token_version INTEGER DEFAULT 1,\n`;
+      sqlContent += `  is_active INTEGER DEFAULT 1\n`;
       sqlContent += `);\n\n`;
 
       sqlContent += `CREATE TABLE IF NOT EXISTS ${this.tableAlerts} (\n`;
@@ -2647,14 +2805,14 @@ export class SqlStore {
 
       sqlContent += `-- --- MySQL Equivalent DDL (Copy-pasteable for MySQL Workbench / CLI) ---\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableMeta} (\`key\` VARCHAR(191) PRIMARY KEY, \`value\` TEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n`;
-      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableUsers} (id VARCHAR(64) PRIMARY KEY, username VARCHAR(191) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, salt VARCHAR(64) NOT NULL, role VARCHAR(32) NOT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL, must_change_password TINYINT(1) NOT NULL DEFAULT 0, token_version INT NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableUsers} (id VARCHAR(64) PRIMARY KEY, username VARCHAR(191) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, salt VARCHAR(64) NOT NULL, role VARCHAR(32) NOT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL, must_change_password TINYINT(1) NOT NULL DEFAULT 0, token_version INT NOT NULL DEFAULT 1, is_active TINYINT(1) NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAlerts} (id VARCHAR(64) PRIMARY KEY, channel VARCHAR(32) UNIQUE NOT NULL, enabled TINYINT(1) NOT NULL, level_threshold VARCHAR(32) NOT NULL, ciphertext TEXT NOT NULL, iv VARCHAR(64) NOT NULL, auth_tag VARCHAR(64) NOT NULL, salt VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAudit} (id VARCHAR(64) PRIMARY KEY, timestamp BIGINT NOT NULL, user_id VARCHAR(64) NULL, username VARCHAR(191) NULL, action VARCHAR(64) NOT NULL, ip VARCHAR(64) NULL, details TEXT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableLogs} (id VARCHAR(64) PRIMARY KEY, timestamp BIGINT NOT NULL, expires_at BIGINT NULL, level VARCHAR(16) NOT NULL, source VARCHAR(32) NOT NULL, message TEXT NOT NULL, raw MEDIUMTEXT NULL, metadata MEDIUMTEXT NULL, tags TEXT NULL, INDEX idx_logs_ts (timestamp DESC), INDEX idx_logs_level (level), INDEX idx_logs_source (source)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n\n`;
 
       sqlContent += `-- --- PostgreSQL / TimescaleDB Equivalent DDL ---\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableMeta} ("key" VARCHAR(191) PRIMARY KEY, "value" TEXT NOT NULL);\n`;
-      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableUsers} (id VARCHAR(64) PRIMARY KEY, username VARCHAR(191) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, salt VARCHAR(64) NOT NULL, role VARCHAR(32) NOT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL, must_change_password SMALLINT NOT NULL DEFAULT 0, token_version INTEGER NOT NULL DEFAULT 1);\n`;
+      sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableUsers} (id VARCHAR(64) PRIMARY KEY, username VARCHAR(191) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, salt VARCHAR(64) NOT NULL, role VARCHAR(32) NOT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL, must_change_password SMALLINT NOT NULL DEFAULT 0, token_version INTEGER NOT NULL DEFAULT 1, is_active SMALLINT NOT NULL DEFAULT 1);\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAlerts} (id VARCHAR(64) PRIMARY KEY, channel VARCHAR(32) UNIQUE NOT NULL, enabled SMALLINT NOT NULL, level_threshold VARCHAR(32) NOT NULL, ciphertext TEXT NOT NULL, iv VARCHAR(64) NOT NULL, auth_tag VARCHAR(64) NOT NULL, salt VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableAudit} (id VARCHAR(64) NOT NULL, timestamp BIGINT NOT NULL, user_id VARCHAR(64) NULL, username VARCHAR(191) NULL, action VARCHAR(64) NOT NULL, ip VARCHAR(64) NULL, details TEXT NULL, PRIMARY KEY (id, timestamp));\n`;
       sqlContent += `-- CREATE TABLE IF NOT EXISTS ${this.tableLogs} (id VARCHAR(64) NOT NULL, timestamp BIGINT NOT NULL, expires_at BIGINT NULL, level VARCHAR(16) NOT NULL, source VARCHAR(32) NOT NULL, message TEXT NOT NULL, raw TEXT NULL, metadata TEXT NULL, tags TEXT NULL, PRIMARY KEY (id, timestamp));\n`;
@@ -2672,7 +2830,8 @@ export class SqlStore {
           const uLogin = escapeSqlNullableNumber(u.last_login_at);
           const mustChange = u.must_change_password ? 1 : 0;
           const tokenVer = escapeSqlNumber(u.token_version, 1);
-          sqlContent += `INSERT OR REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version) VALUES (${id}, ${username}, ${hash}, ${salt}, ${role}, ${createdAt}, ${uLogin}, ${mustChange}, ${tokenVer});\n`;
+          const isActive = u.is_active === 0 ? 0 : 1;
+          sqlContent += `INSERT OR REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version, is_active) VALUES (${id}, ${username}, ${hash}, ${salt}, ${role}, ${createdAt}, ${uLogin}, ${mustChange}, ${tokenVer}, ${isActive});\n`;
         }
         sqlContent += `\n`;
       }
@@ -2765,7 +2924,7 @@ export class SqlStore {
 
     try {
       userStmt = this.db.prepare(
-        `INSERT OR REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT OR REPLACE INTO ${this.tableUsers} (id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       alertStmt = this.db.prepare(
         `INSERT OR REPLACE INTO ${this.tableAlerts} (id, channel, enabled, level_threshold, ciphertext, iv, auth_tag, salt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2898,7 +3057,8 @@ export class SqlStore {
             const last_login_at = typeof vals[6] === 'number' ? vals[6] : null;
             const must_change_password = vals[7] ? 1 : 0;
             const token_version = typeof vals[8] === 'number' ? vals[8] : 1;
-            userStmt.run(id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version);
+            const is_active = vals.length >= 10 && vals[9] === 0 ? 0 : 1;
+            userStmt.run(id, username, password_hash, salt, role, created_at, last_login_at, must_change_password, token_version, is_active);
           }
         } catch { }
       } else if (rawTable === this.tableAlerts.toLowerCase() || rawTable.endsWith('_alert_configs') || rawTable === 'alert_configs') {
