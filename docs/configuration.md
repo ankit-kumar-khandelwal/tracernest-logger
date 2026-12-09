@@ -54,7 +54,9 @@ const tracer = new TracerNestLogger(config);
 | **`healthCheck`** | `'minimal' \| 'detailed'` | `'minimal'` | Public detail level for `/api/health`. Unauthenticated probes default to minimal. |
 | **`gracefulShutdown`** | `boolean \| object` | `true` | Automatically hooks `SIGINT`/`SIGTERM` to close HTTP connections and flush SQL stores. |
 | **`rateLimit`** | `RateLimitConfig` | Defaults | Memory-bounded rate limiter configuration for login routes. |
-| **`customRolePermissions`** | `Record<string, Permission[]>` | `undefined` | Custom overrides for role permissions (`Admin`, `Developer`, `Viewer`). |
+| **`customRolePermissions`** | `Record<string, Permission[]>` | `undefined` | Custom overrides for built-in role permissions (`admin`, `operator`, `auditor`, `viewer`). |
+| **`sessionDurationSeconds`** | `number` | `86400` (24 hours) | Absolute maximum lifetime of an authenticated session before `401 Unauthorized` re-authentication is required. |
+| **`sessionIdleTimeoutSeconds`** | `number` | `1800` (30 minutes) | Sliding idle inactivity timeout for authenticated sessions before automatic server-side revocation (`401`). |
 | **`telemetry`** | `boolean` (optional) | `false` | Optional privacy-first usage telemetry opt-in (`true`) or silent opt-out (`false`). When omitted (`undefined`), stays disabled and prints a one-time consent notice. |
 | **`environment`** | `string` | `'unspecified'` | Optional application environment label reported when `telemetry: true` (e.g. `'production'`, `'staging'`, `'development'`). |
 | **`framework`** | `string` | Auto-detected | Optional host framework label reported when `telemetry: true` (e.g. `'express'`, `'fastify'`, `'node:http'`). |

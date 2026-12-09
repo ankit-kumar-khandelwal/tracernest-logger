@@ -42,7 +42,7 @@ TracerNest was engineered specifically around a **path-based integration approac
 - **Single Port:** The dashboard and telemetry APIs mount directly onto your existing HTTP server (e.g., `app.use(logger.middleware())`).
 - **Configurable Route:** Access the complete telemetry console via a secure path on your application (e.g., `https://api.yourdomain.com/tracernest`).
 - **Zero Extra Ports:** No separate monitoring port or external daemon process is required for supported path-based access.
-- **Embedded Security:** Secured with Scrypt-hashed credentials, stateless HMAC-SHA256 session tokens, role-based access control (RBAC), and dual-layer rate limiting.
+- **Embedded Security:** Secured with Scrypt-hashed credentials, server-side validated `HttpOnly` cookie sessions (with explicit logout revocation and idle/absolute timeouts), role-based access control (RBAC), and dual-layer rate limiting.
 - **Optional Standalone Port:** For architectures that *do* prefer complete network isolation for internal tools, TracerNest also provides an optional standalone listener (`logger.listen(3015)`).
 
 ---

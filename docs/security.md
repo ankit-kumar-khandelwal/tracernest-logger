@@ -8,8 +8,10 @@ Because TracerNest operates directly inside the host Node.js application and rec
 
 - **Password Hashing:** Passwords are never stored in plaintext. They are hashed using Node.js native `crypto.scrypt` with a unique 16-byte cryptographically secure salt, producing a 64-byte derived key.
 - **Timing-Safe Verification (SEC-01):** Password hash comparisons use `crypto.timingSafeEqual` to eliminate side-channel timing attack vectors.
-- **Stateless HMAC-SHA256 Tokens:** Authenticated sessions use signed tokens generated via `crypto.createHmac('sha256', secret)`.
-- **Token Invalidation on Role Change (SEC-02):** Each user record maintains an integer `tokenVersion`. If an administrator changes a user's role or revokes access, `tokenVersion` increments, invalidating all outstanding tokens immediately.
+- **Server-Side Sessions & `HttpOnly` Cookie Storage:** Authenticated sessions issue HMAC-SHA256 signed tokens carrying unique `sid`/`jti` claims backed by `<prefix>sessions` rows across SQLite, MySQL, and PostgreSQL. The embedded dashboard stores zero session tokens in `sessionStorage` and relies on `HttpOnly; SameSite=Lax` cookies (`; Secure` over HTTPS).
+- **Explicit Logout, Idle & Absolute Timeouts:** Calling `POST /api/auth/logout` revokes the server-side session record immediately (`401` on replay). Sessions enforce both a sliding idle timeout (`sessionIdleTimeoutSeconds`, default `1800`s) and an absolute lifetime (`sessionDurationSeconds`, default `86400`s).
+- **Instant Revocation on Password Change, Role Change, or Account Deactivation (SEC-02):** Changing passwords, deactivating an account (`POST /api/users/:id/deactivate`), deleting a user, or changing a user's role increments `token_version` and revokes all active server sessions and SSE tickets immediately.
+- **HTTP Error Hygiene:** All API catch paths return safe generic errors (`ClientValidationError` static messages only), suppressing stack traces, SQL syntax details, and server file paths.
 
 ---
 

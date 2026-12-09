@@ -1,6 +1,6 @@
 # TracerNest Logger — 1-Year Roadmap (Dec 2026 – Dec 2027)
 
-**Current Version:** `v2.1.3`  
+**Current Version:** `v2.1.5`  
 **Core Commitments:** Zero Runtime Dependencies (`dependencies: {}`) • Apache 2.0 License • Privacy-First Opt-In Telemetry • Supply-Chain Verified (`npm --provenance`, Socket.dev, CodeQL, OSSF Scorecard, DCO v1.1)
 
 This roadmap outlines the engineering, security, compatibility, and ecosystem plan for the next 12 months (`Q1 2027 – Q4 2027`) to make **TracerNest Logger** (`tracernest-logger`) universally compatible across npm-supported applications, uncompromising on security, and adopted by engineering teams worldwide.
@@ -17,7 +17,7 @@ This roadmap outlines the engineering, security, compatibility, and ecosystem pl
 
 ---
 
-## Current Baseline (`v2.1.3`)
+## Current Baseline (`v2.1.5`)
 
 - **Core:** Zero-dependency Node.js `>=22.5.0` logger, terminal (`stdout`/`stderr`) & HTTP req/res interceptor, AES-256-GCM payload encryption, RBAC, TTL rules, NDJSON `LogArchiver`, V8 `RuntimeMonitor`, W3C `TraceContextManager`, Email/Teams `AlertDispatcher`, and built-in air-gapped dashboard.
 - **Storage:** Built-in SQLite (`node:sqlite`), MySQL (`mysql2` pool), PostgreSQL & TimescaleDB (zero-dependency `node:tls` Wire v3 client in `src/security/pg-client.ts`).

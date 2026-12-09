@@ -708,16 +708,6 @@ test('Session Security: explicit logout revokes server-side session and dashboar
   }
 });
 
-test('UI Responsive Layout: Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
-  const html = getDashboardHtml('/tracernest');
-  assert.ok(html.includes('.log-modal-body > *'), 'Modal body children must explicitly prevent flex shrinking');
-  assert.ok(html.includes('min-height: 0;'), 'Modal body flex container must enforce min-height: 0 for clean vertical scrolling');
-  assert.ok(html.includes('@media (max-height: 760px)'), 'Dashboard CSS must include responsive short-viewport height rules (760px)');
-  assert.ok(html.includes('@media (max-height: 580px)'), 'Dashboard CSS must include compact short-viewport height rules (580px)');
-  const tabNavMatch = html.match(/\.modal-tab-nav\s*\{[\s\S]*?\}/);
-  assert.ok(tabNavMatch && tabNavMatch[0].includes('flex-shrink: 0') && tabNavMatch[0].includes('flex-wrap: wrap'), 'Tab nav must enforce flex-shrink: 0 and flex-wrap: wrap');
-});
-
 test('Session Security: idle timeout and absolute timeout return 401 Unauthorized', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tn-session-timeouts-'));
   const origNow = Date.now;
@@ -807,16 +797,6 @@ test('Session Security: idle timeout and absolute timeout return 401 Unauthorize
     logger.sqlStore.close();
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
-});
-
-test('UI Responsive Layout: Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
-  const html = getDashboardHtml('/tracernest');
-  assert.ok(html.includes('.log-modal-body > *'), 'Modal body children must explicitly prevent flex shrinking');
-  assert.ok(html.includes('min-height: 0;'), 'Modal body flex container must enforce min-height: 0 for clean vertical scrolling');
-  assert.ok(html.includes('@media (max-height: 760px)'), 'Dashboard CSS must include responsive short-viewport height rules (760px)');
-  assert.ok(html.includes('@media (max-height: 580px)'), 'Dashboard CSS must include compact short-viewport height rules (580px)');
-  const tabNavMatch = html.match(/\.modal-tab-nav\s*\{[\s\S]*?\}/);
-  assert.ok(tabNavMatch && tabNavMatch[0].includes('flex-shrink: 0') && tabNavMatch[0].includes('flex-wrap: wrap'), 'Tab nav must enforce flex-shrink: 0 and flex-wrap: wrap');
 });
 
 test('Session Security: password change and account deactivation immediately invalidate active sessions', async () => {
@@ -974,7 +954,7 @@ test('Session Security: password change and account deactivation immediately inv
   }
 });
 
-test('UI Responsive Layout: Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
+test('UI Responsive Layout (#71): Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
   const html = getDashboardHtml('/tracernest');
   assert.ok(html.includes('.log-modal-body > *'), 'Modal body children must explicitly prevent flex shrinking');
   assert.ok(html.includes('min-height: 0;'), 'Modal body flex container must enforce min-height: 0 for clean vertical scrolling');
