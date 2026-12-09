@@ -5,6 +5,7 @@ export type PublicErrorCode =
   | 'TEMP_PASSWORD_TOO_SHORT'
   | 'USER_ALREADY_EXISTS'
   | 'LAST_ADMIN_PROTECTED'
+  | 'SELF_DEACTIVATION_FORBIDDEN'
   | 'UNSAFE_TTL_PATTERN';
 
 export const PUBLIC_ERROR_MESSAGES: Record<PublicErrorCode, string> = {
@@ -14,6 +15,7 @@ export const PUBLIC_ERROR_MESSAGES: Record<PublicErrorCode, string> = {
   TEMP_PASSWORD_TOO_SHORT: 'Temporary password must be at least 6 characters',
   USER_ALREADY_EXISTS: 'User already exists',
   LAST_ADMIN_PROTECTED: 'Cannot delete the only remaining admin account',
+  SELF_DEACTIVATION_FORBIDDEN: 'Cannot deactivate your own account',
   UNSAFE_TTL_PATTERN: 'Unsafe TTL pattern: potentially catastrophic backtracking construct or pattern exceeds 128 characters'
 };
 

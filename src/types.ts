@@ -178,6 +178,7 @@ export interface User {
   lastLoginAt?: number;
   mustChangePassword?: boolean;
   tokenVersion?: number;
+  isActive?: boolean;
 }
 
 export interface UserProfile {
@@ -189,6 +190,17 @@ export interface UserProfile {
   lastLoginAt?: number;
   mustChangePassword?: boolean;
   tokenVersion?: number;
+  isActive?: boolean;
+}
+
+export interface SessionRecord {
+  id: string;
+  userId: string;
+  tokenVersion: number;
+  createdAt: number;
+  lastActivityAt: number;
+  expiresAt: number;
+  revoked: boolean;
 }
 
 export interface AuditLogEntry {
@@ -717,9 +729,15 @@ export interface TracerNestLoggerConfig {
   trustProxy?: TrustProxyOption;
 
   /**
-   * Session validity in seconds. Default: 86400 (24 hours)
+   * Absolute session lifetime in seconds. Default: 86400 (24 hours)
    */
   sessionDurationSeconds?: number;
+
+  /**
+   * Maximum idle session inactivity duration in seconds before re-authentication is required.
+   * Default: 1800 (30 minutes)
+   */
+  sessionIdleTimeoutSeconds?: number;
 
   /**
    * Custom application title displayed on the dashboard

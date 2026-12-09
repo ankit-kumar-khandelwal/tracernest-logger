@@ -1563,6 +1563,7 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
       justify-content: space-between;
       gap: 1rem;
       flex-wrap: wrap;
+      flex-shrink: 0;
     }
     .modal-http-banner-left {
       display: flex;
@@ -1587,11 +1588,15 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
     }
     .modal-tab-nav {
       display: flex;
+      flex-wrap: wrap;
+      align-items: center;
       gap: 0.4rem;
+      flex-shrink: 0;
       border-bottom: 1px solid var(--border);
-      padding-bottom: 0.5rem;
-      margin-top: 0.15rem;
-      overflow-x: auto;
+      padding: 0.15rem 0 0.65rem 0;
+      margin: 0.15rem 0 0.25rem 0;
+      position: relative;
+      z-index: 1;
     }
     .modal-tab-btn {
       background: transparent;
@@ -1607,6 +1612,7 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
       gap: 0.4rem;
       transition: all 0.15s ease;
       white-space: nowrap;
+      flex-shrink: 0;
     }
     .modal-tab-btn:hover {
       color: var(--text-primary);
@@ -1619,6 +1625,9 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
     }
     .modal-tab-pane {
       display: block;
+      flex-shrink: 0;
+      min-width: 0;
+      margin-top: 0.15rem;
       animation: modalFadeIn 0.12s ease;
     }
     .modal-payload-grid {
@@ -1901,7 +1910,11 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
       flex-direction: column;
       gap: 1rem;
       background: var(--bg-secondary);
-      flex: 1;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .log-modal-body > * {
+      flex-shrink: 0;
     }
     .log-modal-footer {
       padding: 0.75rem 1.25rem;
@@ -2167,6 +2180,59 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
       }
       .log-drawer {
         padding: 0.75rem;
+      }
+    }
+
+    @media (max-height: 760px) {
+      .log-modal-overlay {
+        padding: 0.65rem;
+      }
+      .log-modal-container {
+        max-height: 94vh;
+        max-height: 94dvh;
+      }
+      .log-modal-header,
+      .log-modal-footer {
+        padding: 0.65rem 1rem;
+      }
+      .log-modal-body {
+        padding: 0.9rem 1.1rem;
+        gap: 0.75rem;
+      }
+      .modal-http-banner {
+        padding: 0.65rem 0.9rem;
+        gap: 0.65rem;
+      }
+      .modal-tab-nav {
+        padding: 0.1rem 0 0.55rem 0;
+        margin: 0.1rem 0 0.2rem 0;
+      }
+      .modal-code-viewer,
+      .empty-payload-view,
+      .modal-raw-viewer {
+        min-height: 150px;
+        max-height: 36dvh !important;
+      }
+    }
+
+    @media (max-height: 580px) {
+      .log-modal-overlay {
+        padding: 0.35rem;
+        align-items: flex-start;
+      }
+      .log-modal-container {
+        max-height: 97vh;
+        max-height: 97dvh;
+      }
+      .log-modal-body {
+        padding: 0.75rem 0.9rem;
+        gap: 0.65rem;
+      }
+      .modal-code-viewer,
+      .empty-payload-view,
+      .modal-raw-viewer {
+        min-height: 120px;
+        max-height: 32dvh !important;
       }
     }
   </style>
@@ -3635,9 +3701,10 @@ ${brandTitleHtml}
       if (defaultBp.endsWith('/') && defaultBp.length > 1) defaultBp = defaultBp.slice(0, -1);
       return defaultBp;
     })();
-    let token = sessionStorage.getItem('logvault_token') || '';
+    try { sessionStorage.removeItem('logvault_token'); } catch {}
     let currentUser = null;
     let eventSource = null;
+    let statsPollingTimer = null;
     let isPaused = false;
     let autoScroll = true;
     let currentLevel = 'all';
@@ -3824,11 +3891,41 @@ ${brandTitleHtml}
     initTheme();
 
     function getAuthHeaders(extraHeaders) {
-      const h = Object.assign({}, extraHeaders || {});
-      if (token) {
-        h['Authorization'] = 'Bearer ' + token;
+      return Object.assign({}, extraHeaders || {});
+    }
+
+    function stopBackgroundStreams() {
+      if (eventSource) {
+        try { eventSource.close(); } catch {}
+        eventSource = null;
       }
-      return h;
+      if (statsPollingTimer) {
+        clearInterval(statsPollingTimer);
+        statsPollingTimer = null;
+      }
+      if (runtimeTimer) {
+        clearInterval(runtimeTimer);
+        runtimeTimer = null;
+      }
+    }
+
+    function handleSessionExpired() {
+      const wasAuthenticated = Boolean(currentUser);
+      currentUser = null;
+      stopBackgroundStreams();
+      showAuthScreen('login');
+      if (wasAuthenticated) {
+        showToast('Your session expired or was revoked. Please sign in again.', true);
+      }
+    }
+
+    async function apiFetch(url, options) {
+      const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+      const res = await fetch(url, opts);
+      if (res.status === 401 && currentUser) {
+        handleSessionExpired();
+      }
+      return res;
     }
 
     function showAuthScreen(view) {
@@ -3869,7 +3966,7 @@ ${brandTitleHtml}
     async function init() {
       initTheme();
       try {
-        const statusRes = await fetch(\`\${BASE_PATH}/api/auth/status\`);
+        const statusRes = await fetch(\`\${BASE_PATH}/api/auth/status\`, { credentials: 'same-origin' });
         if (!statusRes.ok) {
           throw new Error('Status endpoint returned HTTP ' + statusRes.status);
         }
@@ -3882,11 +3979,6 @@ ${brandTitleHtml}
             return;
           }
           showAuthScreen('setup');
-          return;
-        }
-
-        if (!token) {
-          showAuthScreen('login');
           return;
         }
 
@@ -3921,7 +4013,7 @@ ${brandTitleHtml}
     async function fetchCurrentUser() {
       try {
         const res = await fetch(\`\${BASE_PATH}/api/auth/me\`, {
-          headers: { 'Authorization': \`Bearer \${token}\` }
+          credentials: 'same-origin'
         });
         if (!res.ok) return false;
         const data = await res.json();
@@ -4003,9 +4095,8 @@ ${brandTitleHtml}
 
       let streamUrl = \`\${BASE_PATH}/api/logs/stream\`;
       try {
-        const ticketRes = await fetch(\`\${BASE_PATH}/api/logs/stream/ticket\`, {
-          method: 'POST',
-          headers: getAuthHeaders()
+        const ticketRes = await apiFetch(\`\${BASE_PATH}/api/logs/stream/ticket\`, {
+          method: 'POST'
         });
         if (ticketRes.ok) {
           const ticketData = await ticketRes.json();
@@ -4016,7 +4107,7 @@ ${brandTitleHtml}
       } catch {}
 
       try {
-        eventSource = new EventSource(streamUrl);
+        eventSource = new EventSource(streamUrl, { withCredentials: true });
 
         eventSource.onopen = () => {
           if (syncBadge) syncBadge.className = 'sync-indicator synced';
@@ -4202,9 +4293,7 @@ ${brandTitleHtml}
     async function loadInitialLogs() {
       try {
         const query = buildQueryString();
-        const res = await fetch(BASE_PATH + '/api/logs' + query, {
-          headers: { 'Authorization': 'Bearer ' + token }
-        });
+        const res = await apiFetch(BASE_PATH + '/api/logs' + query);
         if (res.ok) {
           const data = await res.json();
           logsCache = (data.logs || []).map(rehydrateDecryptedEntry);
@@ -4734,9 +4823,7 @@ ${brandTitleHtml}
         let direct = findEntryById(strId);
         if (!direct) {
           try {
-            const res = await fetch(BASE_PATH + '/api/logs?id=' + encodeURIComponent(strId) + '&limit=500', {
-              headers: getAuthHeaders()
-            });
+            const res = await apiFetch(BASE_PATH + '/api/logs?id=' + encodeURIComponent(strId) + '&limit=500');
             if (renderSeq !== modalRenderSeq) return;
             if (res.ok) {
               const data = await res.json();
@@ -5259,9 +5346,9 @@ ${brandTitleHtml}
       }
 
       try {
-        const res = await fetch(BASE_PATH + '/api/logs/decrypt', {
+        const res = await apiFetch(BASE_PATH + '/api/logs/decrypt', {
           method: 'POST',
-          headers: getAuthHeaders(),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ payload: targetPayload })
         });
         const data = await res.json();
@@ -5303,9 +5390,9 @@ ${brandTitleHtml}
       }
 
       try {
-        const res = await fetch(BASE_PATH + '/api/logs/decrypt', {
+        const res = await apiFetch(BASE_PATH + '/api/logs/decrypt', {
           method: 'POST',
-          headers: getAuthHeaders(),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ payload: targetPayload })
         });
         const data = await res.json();
@@ -5992,9 +6079,8 @@ ${brandTitleHtml}
         isDanger: true
       });
       if (!confirmed) return;
-      const res = await fetch(\`\${BASE_PATH}/api/logs\`, {
-        method: 'DELETE',
-        headers: { 'Authorization': \`Bearer \${token}\` }
+      const res = await apiFetch(\`\${BASE_PATH}/api/logs\`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         logsCache = [];
@@ -6095,9 +6181,7 @@ ${brandTitleHtml}
 
       showToast('Generating ' + selectedExportFormat.toUpperCase() + ' telemetry export...');
       try {
-        const res = await fetch(targetUrl, {
-          headers: getAuthHeaders()
-        });
+        const res = await apiFetch(targetUrl);
         if (!res.ok) {
           throw new Error('Export request returned HTTP ' + res.status);
         }
@@ -6130,9 +6214,7 @@ ${brandTitleHtml}
     // TTL System Management
     async function loadTTLConfig() {
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/ttl\`, {
-          headers: { 'Authorization': \`Bearer \${token}\` }
-        });
+        const res = await apiFetch(\`\${BASE_PATH}/api/ttl\`);
         if (res.ok) {
           const data = await res.json();
           document.getElementById('ttlPurgedBadge').textContent = \`Total Purged: \${data.totalPurged} logs\`;
@@ -6177,12 +6259,9 @@ ${brandTitleHtml}
       const unit = parseInt(document.getElementById('ttlDurationUnit').value, 10);
       const ttlSeconds = val * unit;
 
-      const res = await fetch(\`\${BASE_PATH}/api/ttl/rules\`, {
+      const res = await apiFetch(\`\${BASE_PATH}/api/ttl/rules\`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': \`Bearer \${token}\`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, level, source, pattern, ttlSeconds })
       });
 
@@ -6205,9 +6284,8 @@ ${brandTitleHtml}
         isDanger: true
       });
       if (!confirmed) return;
-      const res = await fetch(\`\${BASE_PATH}/api/ttl/rules/\${id}\`, {
-        method: 'DELETE',
-        headers: { 'Authorization': \`Bearer \${token}\` }
+      const res = await apiFetch(\`\${BASE_PATH}/api/ttl/rules/\${id}\`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         showToast('TTL rule deleted');
@@ -6217,9 +6295,8 @@ ${brandTitleHtml}
 
     async function triggerManualSweep() {
       showToast('Purging expired logs...');
-      const res = await fetch(\`\${BASE_PATH}/api/ttl/purge\`, {
-        method: 'POST',
-        headers: { 'Authorization': \`Bearer \${token}\` }
+      const res = await apiFetch(\`\${BASE_PATH}/api/ttl/purge\`, {
+        method: 'POST'
       });
       if (res.ok) {
         const data = await res.json();
@@ -6239,9 +6316,7 @@ ${brandTitleHtml}
     // Excluded Sensitive Routes Management
     async function loadExcludedRoutes() {
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/excluded-routes\`, {
-          headers: getAuthHeaders()
-        });
+        const res = await apiFetch(\`\${BASE_PATH}/api/excluded-routes\`);
         if (res.ok) {
           const data = await res.json();
           const rules = data.rules || [];
@@ -6359,9 +6434,9 @@ ${brandTitleHtml}
       if (btn) btn.disabled = true;
 
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/excluded-routes\`, {
+        const res = await apiFetch(\`\${BASE_PATH}/api/excluded-routes\`, {
           method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ path: rawPath, method, description })
         });
 
@@ -6383,9 +6458,8 @@ ${brandTitleHtml}
 
     async function toggleExcludedRoute(id) {
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/excluded-routes/\${id}/toggle\`, {
-          method: 'PATCH',
-          headers: getAuthHeaders()
+        const res = await apiFetch(\`\${BASE_PATH}/api/excluded-routes/\${id}/toggle\`, {
+          method: 'PATCH'
         });
         if (res.ok) {
           const data = await res.json();
@@ -6411,9 +6485,8 @@ ${brandTitleHtml}
       if (!confirmed) return;
 
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/excluded-routes/\${id}\`, {
-          method: 'DELETE',
-          headers: getAuthHeaders()
+        const res = await apiFetch(\`\${BASE_PATH}/api/excluded-routes/\${id}\`, {
+          method: 'DELETE'
         });
         if (res.ok) {
           showToast(\`Exclusion rule for "\${pathName}" removed\`);
@@ -6439,9 +6512,9 @@ ${brandTitleHtml}
       if (!confirmed) return;
 
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/excluded-routes\`, {
+        const res = await apiFetch(\`\${BASE_PATH}/api/excluded-routes\`, {
           method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             path: cleanUrl,
             method: method || 'ALL',
@@ -6463,9 +6536,7 @@ ${brandTitleHtml}
 
     // Users Management
     async function loadUsers() {
-      const res = await fetch(\`\${BASE_PATH}/api/users\`, {
-        headers: { 'Authorization': \`Bearer \${token}\` }
-      });
+      const res = await apiFetch(\`\${BASE_PATH}/api/users\`);
       if (res.ok) {
         const data = await res.json();
         const tbody = document.getElementById('usersTableBody');
@@ -6477,20 +6548,51 @@ ${brandTitleHtml}
           const safeId = escapeHtml(u.id);
           const safeCreated = escapeHtml(new Date(u.createdAt).toLocaleDateString());
           const safeLogin = escapeHtml(u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleTimeString() : 'Never');
+          const isActive = u.isActive !== false;
           const isCurrentUser = currentUser && u.username === currentUser.username;
+          const statusBadge = isActive
+            ? ''
+            : ' <span style="color:var(--accent-error); font-size:0.7rem;">(Deactivated)</span>';
+          const toggleBtn = !isCurrentUser
+            ? \`<button class="btn \${isActive ? 'btn-secondary' : 'btn-primary'}" style="padding:2px 7px; font-size:0.7rem; margin-right:4px;" onclick="toggleUserActive(this.dataset.id, \${!isActive})" data-id="\${safeId}">\${isActive ? 'Deactivate' : 'Activate'}</button>\`
+            : '';
           tr.innerHTML = \`
-            <td style="font-weight:600;">\${safeUsername}</td>
+            <td style="font-weight:600;">\${safeUsername}\${statusBadge}</td>
             <td><span class="role-tag \${safeRole}">\${safeRole}</span></td>
             <td>\${safeCreated}</td>
             <td>\${safeLogin}</td>
             <td>
               \${!isCurrentUser
-                ? \`<button class="btn btn-danger" style="padding:2px 7px; font-size:0.7rem;" onclick="deleteUser(this.dataset.id)" data-id="\${safeId}">Delete</button>\`
+                ? \`\${toggleBtn}<button class="btn btn-danger" style="padding:2px 7px; font-size:0.7rem;" onclick="deleteUser(this.dataset.id)" data-id="\${safeId}">Delete</button>\`
                 : '<span style="color:var(--text-muted); font-size:0.75rem;">(Current)</span>'}
             </td>
           \`;
           tbody.appendChild(tr);
         }
+      }
+    }
+
+    async function toggleUserActive(id, nextActive) {
+      const actionLabel = nextActive ? 'Activate' : 'Deactivate';
+      const confirmed = await showConfirmDialog({
+        title: \`\${actionLabel} User Account\`,
+        message: nextActive
+          ? 'Re-enable sign-in access for this user account?'
+          : 'Deactivate this user account and revoke all active sessions immediately?',
+        confirmText: actionLabel + ' User',
+        isDanger: !nextActive
+      });
+      if (!confirmed) return;
+      const endpoint = nextActive ? 'activate' : 'deactivate';
+      const res = await apiFetch(\`\${BASE_PATH}/api/users/\${id}/\${endpoint}\`, {
+        method: 'POST'
+      });
+      if (res.ok) {
+        showToast(nextActive ? 'User account activated' : 'User deactivated and sessions revoked');
+        loadUsers();
+      } else {
+        const err = await res.json();
+        showToast(err.error || \`Failed to \${actionLabel.toLowerCase()} user\`, true);
       }
     }
 
@@ -6500,12 +6602,9 @@ ${brandTitleHtml}
       const password = document.getElementById('newPassword').value;
       const role = document.getElementById('newRole').value;
 
-      const res = await fetch(\`\${BASE_PATH}/api/users\`, {
+      const res = await apiFetch(\`\${BASE_PATH}/api/users\`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': \`Bearer \${token}\`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, role })
       });
 
@@ -6528,9 +6627,8 @@ ${brandTitleHtml}
         isDanger: true
       });
       if (!confirmed) return;
-      const res = await fetch(\`\${BASE_PATH}/api/users/\${id}\`, {
-        method: 'DELETE',
-        headers: { 'Authorization': \`Bearer \${token}\` }
+      const res = await apiFetch(\`\${BASE_PATH}/api/users/\${id}\`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         showToast('User deleted from SQL store');
@@ -6544,9 +6642,7 @@ ${brandTitleHtml}
     // Alerts Configuration (Teams & Email)
     async function loadAlertConfigs() {
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/alerts\`, {
-          headers: { 'Authorization': \`Bearer \${token}\` }
-        });
+        const res = await apiFetch(\`\${BASE_PATH}/api/alerts\`);
         if (res.ok) {
           const data = await res.json();
           const teams = data.configs.find(c => c.channel === 'teams');
@@ -6586,12 +6682,9 @@ ${brandTitleHtml}
         settings: { title, webhookUrl }
       };
 
-      const res = await fetch(\`\${BASE_PATH}/api/alerts\`, {
+      const res = await apiFetch(\`\${BASE_PATH}/api/alerts\`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': \`Bearer \${token}\`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
 
@@ -6623,12 +6716,9 @@ ${brandTitleHtml}
         settings: { host, port, secure, user, password, from, to }
       };
 
-      const res = await fetch(\`\${BASE_PATH}/api/alerts\`, {
+      const res = await apiFetch(\`\${BASE_PATH}/api/alerts\`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': \`Bearer \${token}\`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
 
@@ -6644,12 +6734,9 @@ ${brandTitleHtml}
     async function triggerTestAlert(channel) {
       showToast(\`Dispatching test alert to \${channel.toUpperCase()}...\`);
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/alerts/test\`, {
+        const res = await apiFetch(\`\${BASE_PATH}/api/alerts/test\`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': \`Bearer \${token}\`
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ channel })
         });
         const data = await res.json();
@@ -6665,9 +6752,7 @@ ${brandTitleHtml}
 
     // Security Audit Trail
     async function loadAuditLogs() {
-      const res = await fetch(\`\${BASE_PATH}/api/audit\`, {
-        headers: { 'Authorization': \`Bearer \${token}\` }
-      });
+      const res = await apiFetch(\`\${BASE_PATH}/api/audit\`);
       if (res.ok) {
         const data = await res.json();
         const tbody = document.getElementById('auditTableBody');
@@ -6689,12 +6774,13 @@ ${brandTitleHtml}
 
     // Stats & Health polling
     function startStatsPolling() {
-      setInterval(async () => {
-        if (!token) return;
+      if (statsPollingTimer) {
+        clearInterval(statsPollingTimer);
+      }
+      statsPollingTimer = setInterval(async () => {
+        if (!currentUser) return;
         try {
-          const res = await fetch(\`\${BASE_PATH}/api/metrics\`, {
-            headers: { 'Authorization': \`Bearer \${token}\` }
-          });
+          const res = await apiFetch(\`\${BASE_PATH}/api/metrics\`);
           if (res.ok) {
             const data = await res.json();
             const s = data.stats;
@@ -6708,7 +6794,7 @@ ${brandTitleHtml}
         } catch {}
 
         try {
-          const healthRes = await fetch(\`\${BASE_PATH}/api/health\`, { headers: getAuthHeaders() });
+          const healthRes = await apiFetch(\`\${BASE_PATH}/api/health\`);
           if (healthRes.ok) {
             const h = await healthRes.json();
             const txt = document.getElementById('healthText');
@@ -6756,7 +6842,7 @@ ${brandTitleHtml}
       showToast('Running live server health diagnostic...');
       const t0 = performance.now();
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/health\`, { headers: getAuthHeaders() });
+        const res = await apiFetch(\`\${BASE_PATH}/api/health\`);
         const t1 = performance.now();
         const latencyMs = Math.round(t1 - t0);
         if (!res.ok && res.status !== 503) {
@@ -6801,9 +6887,9 @@ ${brandTitleHtml}
     let runtimeTimer = null;
     async function refreshRuntimeMetrics() {
       const widget = document.getElementById('runtimeMonitorWidget');
-      if (!widget || !token) return;
+      if (!widget || !currentUser) return;
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/runtime/metrics\`, { headers: getAuthHeaders() });
+        const res = await apiFetch(\`\${BASE_PATH}/api/runtime/metrics\`);
         if (!res.ok) return;
         const data = await res.json();
         if (!data || data.enabled === false || !data.current) {
@@ -6888,6 +6974,7 @@ ${brandTitleHtml}
       try {
         const res = await fetch(\`\${BASE_PATH}/api/auth/setup\`, {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password })
         });
@@ -6899,9 +6986,7 @@ ${brandTitleHtml}
           data = { error: 'Server returned status ' + res.status };
         }
 
-        if (res.ok && data.token) {
-          token = data.token;
-          sessionStorage.setItem('logvault_token', token);
+        if (res.ok && data.user) {
           currentUser = data.user;
           showDashboard();
           showToast('Root administrator created in encrypted SQL database!');
@@ -6960,6 +7045,7 @@ ${brandTitleHtml}
       try {
         const res = await fetch(\`\${BASE_PATH}/api/auth/login\`, {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password })
         });
@@ -6971,9 +7057,7 @@ ${brandTitleHtml}
           data = { error: 'Server returned HTTP ' + res.status };
         }
 
-        if (res.ok && data.token) {
-          token = data.token;
-          sessionStorage.setItem('logvault_token', token);
+        if (res.ok && data.user) {
           currentUser = data.user;
           if (data.mustChangePassword || (currentUser && currentUser.mustChangePassword)) {
             showAuthScreen('change_password');
@@ -7042,12 +7126,9 @@ ${brandTitleHtml}
       }
 
       try {
-        const res = await fetch(\`\${BASE_PATH}/api/auth/change-password\`, {
+        const res = await apiFetch(\`\${BASE_PATH}/api/auth/change-password\`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': \`Bearer \${token}\`
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ newPassword })
         });
 
@@ -7059,10 +7140,6 @@ ${brandTitleHtml}
         }
 
         if (res.ok) {
-          if (data && data.token) {
-            token = data.token;
-            sessionStorage.setItem('logvault_token', token);
-          }
           if (currentUser) currentUser.mustChangePassword = false;
           showDashboard();
           updateUserHeader();
@@ -7095,13 +7172,15 @@ ${brandTitleHtml}
       }
     }
 
-    function handleLogout() {
-      fetch(\`\${BASE_PATH}/api/auth/logout\`, { method: 'POST', headers: { 'Authorization': \`Bearer \${token}\` } }).catch(() => {});
-      token = '';
+    async function handleLogout() {
+      try {
+        await fetch(\`\${BASE_PATH}/api/auth/logout\`, {
+          method: 'POST',
+          credentials: 'same-origin'
+        });
+      } catch {}
       currentUser = null;
-      sessionStorage.removeItem('logvault_token');
-      document.cookie = 'tracernest_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; SameSite=Lax;';
-      if (eventSource) eventSource.close();
+      stopBackgroundStreams();
       showAuthScreen('login');
     }
 

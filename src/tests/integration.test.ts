@@ -461,7 +461,9 @@ test('Integration: MySQL Dialect, Table Prefix, and Custom Logo', async () => {
     assert.ok(mockDash.getResponse().body.includes('id="appDashboard" style="display:none;'));
     assert.ok(mockDash.getResponse().body.includes('id="logDetailModal"'));
     assert.ok(mockDash.getResponse().body.includes('id="changePasswordModal"'));
-    assert.ok(mockDash.getResponse().body.includes("sessionStorage.getItem('logvault_token')"));
+    assert.ok(!mockDash.getResponse().body.includes("sessionStorage.getItem('logvault_token')"));
+    assert.ok(!mockDash.getResponse().body.includes("sessionStorage.setItem('logvault_token')"));
+    assert.ok(mockDash.getResponse().body.includes("credentials: 'same-origin'"));
     assert.ok(!mockDash.getResponse().body.includes('handleResetAdmin'));
     assert.ok(!mockDash.getResponse().body.includes('localStorage.getItem'));
 

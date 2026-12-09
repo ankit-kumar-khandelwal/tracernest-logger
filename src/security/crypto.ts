@@ -91,10 +91,13 @@ export class CryptoSecurity {
    * Signs a payload and returns a tamper-proof session token (HMAC-SHA256)
    */
   public static createToken(payload: Record<string, unknown>, secret: string, expiresInSeconds: number): string {
-    const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = nowSec + expiresInSeconds;
+    const jti = typeof payload.jti === 'string' && payload.jti ? payload.jti : randomBytes(16).toString('hex');
     const body = {
       ...payload,
-      iat: Math.floor(Date.now() / 1000),
+      jti,
+      iat: nowSec,
       exp
     };
 
@@ -146,7 +149,7 @@ export class CryptoSecurity {
         return null;
       }
       const now = Math.floor(Date.now() / 1000);
-      if (typeof decodedPayload.exp !== 'number' || decodedPayload.exp < now) {
+      if (typeof decodedPayload.exp !== 'number' || decodedPayload.exp <= now) {
         return null; // Required valid expiration claim
       }
       return decodedPayload as T;

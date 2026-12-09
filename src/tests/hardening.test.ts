@@ -13,7 +13,8 @@ import {
   RateLimiter,
   LogSanitizer,
   TTLManager,
-  validateAndNormalizeConfig
+  validateAndNormalizeConfig,
+  getDashboardHtml
 } from '../index';
 
 function createMockReqRes(options: {
@@ -620,4 +621,365 @@ test('P2 & P3: Idempotent lifecycle shutdown and fresh TypeScript compilation on
   assert.ok(existsSync(cfgDocPath));
   const cfgDoc = readFileSync(cfgDocPath, 'utf8');
   assert.ok(!cfgDoc.includes('statusCode: 200'), 'Outdated TTL statusCode example must be removed from docs/configuration.md');
+});
+
+test('Session Security: explicit logout revokes server-side session and dashboard migrates from sessionStorage to HttpOnly cookies', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tn-session-logout-'));
+  const logger = new TracerNestLogger({
+    dataDir: dir,
+    path: '/tracernest',
+    telemetry: false,
+    interceptStdout: false,
+    interceptStderr: false,
+    gracefulShutdown: false,
+    initialAdmin: { username: 'admin', password: 'StrongPassword123!' }
+  });
+
+  try {
+    // 1. Verify dashboard HTML stores zero auth tokens in sessionStorage and relies on HttpOnly cookies
+    const dashboardHtml = getDashboardHtml('/tracernest');
+    assert.strictEqual(dashboardHtml.includes("sessionStorage.setItem('logvault_token'"), false, 'Dashboard must not write tokens into sessionStorage');
+    assert.strictEqual(dashboardHtml.includes("sessionStorage.getItem('logvault_token'"), false, 'Dashboard must not read tokens from sessionStorage');
+    assert.strictEqual(dashboardHtml.includes("'Authorization': 'Bearer ' + token"), false, 'Dashboard must not send Bearer header from JS storage');
+    assert.ok(dashboardHtml.includes("credentials: 'same-origin'"), 'Dashboard fetch calls must send same-origin HttpOnly cookies');
+    assert.ok(dashboardHtml.includes("new EventSource(streamUrl, { withCredentials: true })"), 'Dashboard EventSource must pass credentials');
+
+    // 2. Authenticate and capture HttpOnly Set-Cookie header
+    const loginReq = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
+      body: { username: 'admin', password: 'StrongPassword123!' }
+    });
+    await logger.handleRequest(loginReq.req, loginReq.res);
+    const loginRes = loginReq.getResponse();
+    assert.strictEqual(loginRes.statusCode, 200);
+    const setCookieHeader = loginRes.headers['set-cookie'] || '';
+    assert.ok(setCookieHeader.includes('HttpOnly'), 'Session cookie must set HttpOnly flag');
+    assert.ok(setCookieHeader.includes('SameSite=Lax'), 'Session cookie must set SameSite=Lax');
+    assert.ok(setCookieHeader.includes('Secure'), 'HTTPS login must set Secure cookie attribute');
+
+    const cookieMatch = setCookieHeader.match(/tracernest_token=([^;]+)/);
+    assert.ok(cookieMatch, 'tracernest_token cookie must be issued');
+    const cookiePair = `tracernest_token=${cookieMatch[1]}`;
+    const rawToken = loginRes.json().token;
+
+    // 3. Authenticated request via HttpOnly cookie succeeds without Authorization header
+    const okCookieReq = createMockReqRes({
+      method: 'GET',
+      url: '/tracernest/api/auth/me',
+      headers: { cookie: cookiePair }
+    });
+    await logger.handleRequest(okCookieReq.req, okCookieReq.res);
+    assert.strictEqual(okCookieReq.getResponse().statusCode, 200);
+
+    // 4. Explicit logout revokes server-side session immediately and clears cookie
+    const logoutReq = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/logout',
+      headers: { cookie: cookiePair }
+    });
+    await logger.handleRequest(logoutReq.req, logoutReq.res);
+    const logoutRes = logoutReq.getResponse();
+    assert.strictEqual(logoutRes.statusCode, 200);
+    assert.ok((logoutRes.headers['set-cookie'] || '').includes('Max-Age=0'), 'Logout must expire tracernest_token cookie');
+    assert.ok((logoutRes.headers['set-cookie'] || '').includes('HttpOnly'), 'Logout cleared cookie must preserve HttpOnly flag');
+
+    // 5. Replaying revoked cookie OR Bearer token returns 401 Unauthorized
+    const replayCookieReq = createMockReqRes({
+      method: 'GET',
+      url: '/tracernest/api/logs',
+      headers: { cookie: cookiePair }
+    });
+    await logger.handleRequest(replayCookieReq.req, replayCookieReq.res);
+    assert.strictEqual(replayCookieReq.getResponse().statusCode, 401, 'Logged-out session cookie must be rejected with 401');
+
+    const replayBearerReq = createMockReqRes({
+      method: 'GET',
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${rawToken}` }
+    });
+    await logger.handleRequest(replayBearerReq.req, replayBearerReq.res);
+    assert.strictEqual(replayBearerReq.getResponse().statusCode, 401, 'Logged-out bearer token must be rejected with 401');
+  } finally {
+    logger.stop();
+    logger.sqlStore.close();
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+  }
+});
+
+test('UI Responsive Layout: Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
+  const html = getDashboardHtml('/tracernest');
+  assert.ok(html.includes('.log-modal-body > *'), 'Modal body children must explicitly prevent flex shrinking');
+  assert.ok(html.includes('min-height: 0;'), 'Modal body flex container must enforce min-height: 0 for clean vertical scrolling');
+  assert.ok(html.includes('@media (max-height: 760px)'), 'Dashboard CSS must include responsive short-viewport height rules (760px)');
+  assert.ok(html.includes('@media (max-height: 580px)'), 'Dashboard CSS must include compact short-viewport height rules (580px)');
+  const tabNavMatch = html.match(/\.modal-tab-nav\s*\{[\s\S]*?\}/);
+  assert.ok(tabNavMatch && tabNavMatch[0].includes('flex-shrink: 0') && tabNavMatch[0].includes('flex-wrap: wrap'), 'Tab nav must enforce flex-shrink: 0 and flex-wrap: wrap');
+});
+
+test('Session Security: idle timeout and absolute timeout return 401 Unauthorized', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tn-session-timeouts-'));
+  const origNow = Date.now;
+  let fakeNow = 1_800_000_000_000;
+  Date.now = () => fakeNow;
+
+  const logger = new TracerNestLogger({
+    dataDir: dir,
+    path: '/tracernest',
+    telemetry: false,
+    interceptStdout: false,
+    interceptStderr: false,
+    gracefulShutdown: false,
+    sessionIdleTimeoutSeconds: 5,
+    sessionDurationSeconds: 12,
+    initialAdmin: { username: 'admin', password: 'StrongPassword123!' }
+  });
+
+  try {
+    // 1. Login at t=0s (idle=5s, absolute=12s)
+    const login1 = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'admin', password: 'StrongPassword123!' }
+    });
+    await logger.handleRequest(login1.req, login1.res);
+    const token1 = login1.getResponse().json().token;
+
+    // Active requests at +3s and +6s extend idle window (would exceed 5s from t=0 without sliding refresh)
+    fakeNow += 3000;
+    const active1 = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${token1}` }
+    });
+    await logger.handleRequest(active1.req, active1.res);
+    assert.strictEqual(active1.getResponse().statusCode, 200, 'Request within idle window must succeed and slide activity');
+
+    fakeNow += 3000;
+    const active2 = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${token1}` }
+    });
+    await logger.handleRequest(active2.req, active2.res);
+    assert.strictEqual(active2.getResponse().statusCode, 200, 'Second active request within idle window must succeed');
+
+    // Now stay idle for 5.1s (exceeding 5s idle timeout even though absolute 12s hasn't elapsed)
+    fakeNow += 5100;
+    const idleExpired = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${token1}` }
+    });
+    await logger.handleRequest(idleExpired.req, idleExpired.res);
+    assert.strictEqual(idleExpired.getResponse().statusCode, 401, 'Session exceeding idle timeout must return 401 Unauthorized');
+
+    // 2. Verify absolute timeout cannot be bypassed even with continuous activity every 3s
+    const login2 = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'admin', password: 'StrongPassword123!' }
+    });
+    await logger.handleRequest(login2.req, login2.res);
+    const token2 = login2.getResponse().json().token;
+
+    for (let step = 0; step < 3; step++) {
+      fakeNow += 3000;
+      const keepAlive = createMockReqRes({
+        url: '/tracernest/api/logs',
+        headers: { authorization: `Bearer ${token2}` }
+      });
+      await logger.handleRequest(keepAlive.req, keepAlive.res);
+      assert.strictEqual(keepAlive.getResponse().statusCode, 200);
+    }
+
+    // Advance past 12s total lifetime (3 * 3s + 3.1s = 12.1s) while still within 5s idle window
+    fakeNow += 3100;
+    const absExpired = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${token2}` }
+    });
+    await logger.handleRequest(absExpired.req, absExpired.res);
+    assert.strictEqual(absExpired.getResponse().statusCode, 401, 'Session exceeding absolute lifetime must return 401 Unauthorized');
+  } finally {
+    Date.now = origNow;
+    logger.stop();
+    logger.sqlStore.close();
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+  }
+});
+
+test('UI Responsive Layout: Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
+  const html = getDashboardHtml('/tracernest');
+  assert.ok(html.includes('.log-modal-body > *'), 'Modal body children must explicitly prevent flex shrinking');
+  assert.ok(html.includes('min-height: 0;'), 'Modal body flex container must enforce min-height: 0 for clean vertical scrolling');
+  assert.ok(html.includes('@media (max-height: 760px)'), 'Dashboard CSS must include responsive short-viewport height rules (760px)');
+  assert.ok(html.includes('@media (max-height: 580px)'), 'Dashboard CSS must include compact short-viewport height rules (580px)');
+  const tabNavMatch = html.match(/\.modal-tab-nav\s*\{[\s\S]*?\}/);
+  assert.ok(tabNavMatch && tabNavMatch[0].includes('flex-shrink: 0') && tabNavMatch[0].includes('flex-wrap: wrap'), 'Tab nav must enforce flex-shrink: 0 and flex-wrap: wrap');
+});
+
+test('Session Security: password change and account deactivation immediately invalidate active sessions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tn-session-revoke-'));
+  const logger = new TracerNestLogger({
+    dataDir: dir,
+    path: '/tracernest',
+    telemetry: false,
+    interceptStdout: false,
+    interceptStderr: false,
+    gracefulShutdown: false,
+    initialAdmin: { username: 'admin', password: 'StrongPassword123!' }
+  });
+
+  try {
+    const adminLogin = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'admin', password: 'StrongPassword123!' }
+    });
+    await logger.handleRequest(adminLogin.req, adminLogin.res);
+    const adminToken = adminLogin.getResponse().json().token;
+
+    // Create secondary operator account
+    const createUserReq = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/users',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+      body: { username: 'alice_ops', password: 'AlicePassword123!', role: 'operator' }
+    });
+    await logger.handleRequest(createUserReq.req, createUserReq.res);
+    assert.strictEqual(createUserReq.getResponse().statusCode, 201);
+    const aliceId = createUserReq.getResponse().json().user.id;
+
+    // Alice logs in from two separate sessions
+    const aliceLogin1 = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'alice_ops', password: 'AlicePassword123!' }
+    });
+    await logger.handleRequest(aliceLogin1.req, aliceLogin1.res);
+    const aliceToken1 = aliceLogin1.getResponse().json().token;
+
+    const aliceLogin2 = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'alice_ops', password: 'AlicePassword123!' }
+    });
+    await logger.handleRequest(aliceLogin2.req, aliceLogin2.res);
+    const aliceToken2 = aliceLogin2.getResponse().json().token;
+
+    // Alice changes password via session 1 -> session 1 & session 2 become invalid (401), fresh session works
+    const changePassReq = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/change-password',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${aliceToken1}` },
+      body: { newPassword: 'AliceNewPassword999!' }
+    });
+    await logger.handleRequest(changePassReq.req, changePassReq.res);
+    assert.strictEqual(changePassReq.getResponse().statusCode, 200);
+    const aliceFreshToken = changePassReq.getResponse().json().token;
+
+    for (const staleToken of [aliceToken1, aliceToken2]) {
+      const staleRes = createMockReqRes({
+        url: '/tracernest/api/logs',
+        headers: { authorization: `Bearer ${staleToken}` }
+      });
+      await logger.handleRequest(staleRes.req, staleRes.res);
+      assert.strictEqual(staleRes.getResponse().statusCode, 401, 'All pre-password-change tokens must return 401');
+    }
+
+    // Fresh token works before deactivation
+    const activeCheck = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${aliceFreshToken}` }
+    });
+    await logger.handleRequest(activeCheck.req, activeCheck.res);
+    assert.strictEqual(activeCheck.getResponse().statusCode, 200);
+
+    // Issue SSE stream ticket before deactivation
+    const ticketReq = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/logs/stream/ticket',
+      headers: { authorization: `Bearer ${aliceFreshToken}` }
+    });
+    await logger.handleRequest(ticketReq.req, ticketReq.res);
+    const preDeactivateTicket = ticketReq.getResponse().json().ticket;
+    assert.ok(preDeactivateTicket);
+
+    // Admin deactivates Alice's account
+    const deactivateReq = createMockReqRes({
+      method: 'POST',
+      url: `/tracernest/api/users/${aliceId}/deactivate`,
+      headers: { authorization: `Bearer ${adminToken}` }
+    });
+    await logger.handleRequest(deactivateReq.req, deactivateReq.res);
+    assert.strictEqual(deactivateReq.getResponse().statusCode, 200);
+    assert.strictEqual(deactivateReq.getResponse().json().isActive, false);
+
+    // Deactivated account's fresh token and stream ticket are immediately rejected (401)
+    const postDeactivateTokenCheck = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${aliceFreshToken}` }
+    });
+    await logger.handleRequest(postDeactivateTokenCheck.req, postDeactivateTokenCheck.res);
+    assert.strictEqual(postDeactivateTokenCheck.getResponse().statusCode, 401, 'Deactivated user token must return 401');
+
+    const postDeactivateStreamCheck = createMockReqRes({
+      url: `/tracernest/api/logs/stream?ticket=${encodeURIComponent(preDeactivateTicket)}`
+    });
+    await logger.handleRequest(postDeactivateStreamCheck.req, postDeactivateStreamCheck.res);
+    assert.strictEqual(postDeactivateStreamCheck.getResponse().statusCode, 401, 'Deactivated user stream ticket must be revoked');
+
+    // Deactivated account cannot log in again
+    const blockedLogin = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'alice_ops', password: 'AliceNewPassword999!' }
+    });
+    await logger.handleRequest(blockedLogin.req, blockedLogin.res);
+    assert.strictEqual(blockedLogin.getResponse().statusCode, 401, 'Deactivated user must not be allowed to log in');
+
+    // Reactivate Alice: pre-deactivation tokens remain 401, fresh login succeeds
+    const activateReq = createMockReqRes({
+      method: 'POST',
+      url: `/tracernest/api/users/${aliceId}/activate`,
+      headers: { authorization: `Bearer ${adminToken}` }
+    });
+    await logger.handleRequest(activateReq.req, activateReq.res);
+    assert.strictEqual(activateReq.getResponse().statusCode, 200);
+
+    const oldTokenStillRevoked = createMockReqRes({
+      url: '/tracernest/api/logs',
+      headers: { authorization: `Bearer ${aliceFreshToken}` }
+    });
+    await logger.handleRequest(oldTokenStillRevoked.req, oldTokenStillRevoked.res);
+    assert.strictEqual(oldTokenStillRevoked.getResponse().statusCode, 401, 'Pre-deactivation token must remain 401 after reactivation');
+
+    const newLoginAfterReactivate = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: { username: 'alice_ops', password: 'AliceNewPassword999!' }
+    });
+    await logger.handleRequest(newLoginAfterReactivate.req, newLoginAfterReactivate.res);
+    assert.strictEqual(newLoginAfterReactivate.getResponse().statusCode, 200);
+  } finally {
+    logger.stop();
+    logger.sqlStore.close();
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+  }
+});
+
+test('UI Responsive Layout: Full Inspect Log modal tabs never collapse or overlap on limited-height viewports', () => {
+  const html = getDashboardHtml('/tracernest');
+  assert.ok(html.includes('.log-modal-body > *'), 'Modal body children must explicitly prevent flex shrinking');
+  assert.ok(html.includes('min-height: 0;'), 'Modal body flex container must enforce min-height: 0 for clean vertical scrolling');
+  assert.ok(html.includes('@media (max-height: 760px)'), 'Dashboard CSS must include responsive short-viewport height rules (760px)');
+  assert.ok(html.includes('@media (max-height: 580px)'), 'Dashboard CSS must include compact short-viewport height rules (580px)');
+  const tabNavMatch = html.match(/\.modal-tab-nav\s*\{[\s\S]*?\}/);
+  assert.ok(tabNavMatch && tabNavMatch[0].includes('flex-shrink: 0') && tabNavMatch[0].includes('flex-wrap: wrap'), 'Tab nav must enforce flex-shrink: 0 and flex-wrap: wrap');
 });
