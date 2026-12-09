@@ -13,6 +13,7 @@ import { AlertDispatcher } from '../alerts/alert-dispatcher';
 import { TTLManager } from '../core/ttl-manager';
 import { HttpLogger } from './http-logger';
 import { RuntimeMonitor } from '../core/runtime-monitor';
+import { normalizeLogLevel } from '../core/level-normalizer';
 import { extractClientIp, extractRealIp } from '../security/client-ip';
 import { FastCrypto } from '../security/fast-crypto';
 import { LogSanitizer } from '../security/log-sanitizer';
@@ -475,12 +476,20 @@ export class HttpHandler {
       for (const item of rawEntries) {
         if (!item || typeof item !== 'object') continue;
         const entryId = item.id || `log_ing_${Date.now()}_${randomBytes(4).toString('hex')}`;
-        const level: LogLevel = (['error', 'warn', 'info', 'debug'].includes(item.level) ? item.level : 'info') as LogLevel;
-        const source = item.source || 'laravel';
+        const level: LogLevel = normalizeLogLevel(item.level, 'info');
+        const source = item.source || (item.framework ? String(item.framework) : 'external');
         const message = String(item.message || item.msg || item.raw || 'Telemetry event');
-        const timestamp = typeof item.timestamp === 'number' ? item.timestamp : Date.now();
+        let timestamp = Date.now();
+        if (typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)) {
+          timestamp = item.timestamp;
+        } else if (typeof item.timestamp === 'string') {
+          const parsedTs = Date.parse(item.timestamp);
+          if (Number.isFinite(parsedTs)) timestamp = parsedTs;
+        }
         const metadata = item.metadata && typeof item.metadata === 'object' ? item.metadata : (item.context || undefined);
-        const tags = Array.isArray(item.tags) ? item.tags : (item.framework ? [String(item.framework)] : ['laravel', 'external']);
+        const tags = Array.isArray(item.tags)
+          ? item.tags
+          : (item.framework ? [String(item.framework), 'external'] : [source, 'external']);
 
         // Encrypt request/response payloads if payload encryption is enabled
         let processedMeta = metadata;

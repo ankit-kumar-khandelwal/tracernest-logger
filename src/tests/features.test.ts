@@ -457,3 +457,104 @@ test('Supply Chain Security: Zero Debug Access (node:v8, node:perf_hooks, node:a
   };
   checkFiles(distDir);
 });
+
+test('Compatibility: logStream (morgan/pino), winstonTransport, and ESM entry point', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tn-compat-'));
+  const { pathToFileURL } = require('node:url');
+  const esmUrl = pathToFileURL(join(process.cwd(), 'dist', 'index.mjs')).href;
+  const dynamicImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+  const { TracerNestLogger } = await dynamicImport(esmUrl);
+  const logger = new TracerNestLogger({
+    folder: dir,
+    interceptStdout: false,
+    interceptStderr: false,
+    interceptHttp: false,
+    telemetry: false
+  });
+
+  try {
+    const stream = logger.logStream('info');
+    await new Promise<void>((resolve) => {
+      stream.write('GET /api/health 200 4ms\n' + JSON.stringify({ level: 50, msg: 'pino failure', reqId: 'r-1' }) + '\n', () => resolve());
+    });
+
+    const transport = logger.winstonTransport();
+    await new Promise<void>((resolve) => {
+      transport.log({ level: '\x1b[33mwarn\x1b[39m', message: 'winston warning', service: 'bom' }, resolve);
+    });
+
+    const entries = logger.ringBuffer.toArray();
+    ok(entries.some((e: any) => e.level === 'info' && e.message === 'GET /api/health 200 4ms'));
+    ok(entries.some((e: any) => e.level === 'error' && e.message === 'pino failure' && e.metadata?.reqId === 'r-1'));
+    ok(entries.some((e: any) => e.level === 'warn' && e.message === 'winston warning' && e.metadata?.service === 'bom'));
+  } finally {
+    logger.stop();
+    logger.sqlStore.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Multi-Stack Ingestion: /api/logs/ingest normalizes levels, ISO timestamps, generic sources, and ships Python/Go adapters', async () => {
+  const pkgRoot = process.cwd();
+  ok(existsSync(join(pkgRoot, 'integrations', 'python', 'tracernest_handler.py')));
+  ok(existsSync(join(pkgRoot, 'integrations', 'go', 'tracernest.go')));
+
+  const dir = mkdtempSync(join(tmpdir(), 'tn-multistack-'));
+  const masterKey = '0123456789abcdef0123456789abcdef';
+  const logger = new TracerNestLogger({
+    folder: dir,
+    masterKey,
+    interceptStdout: false,
+    interceptStderr: false,
+    interceptHttp: false,
+    telemetry: false
+  });
+
+  try {
+    const { Readable } = require('node:stream');
+    const payload = JSON.stringify({
+      logs: [
+        { level: 'WARNING', message: 'python warning', timestamp: '2026-12-09T10:00:00.000Z' },
+        { level: 'CRITICAL', source: 'go', message: 'go fatal error' },
+        { level: 50, source: 'rust-worker', msg: 'numeric error level' }
+      ]
+    });
+    const req: any = Readable.from([payload]);
+    req.method = 'POST';
+    req.url = '/tracernest-logger/api/logs/ingest';
+    req.headers = { 'x-tracernest-key': masterKey, 'content-type': 'application/json' };
+    req.socket = { remoteAddress: '127.0.0.1' };
+
+    const res: any = {
+      statusCode: 0,
+      headersSent: false,
+      setHeader() {},
+      writeHead(code: number) { this.statusCode = code; this.headersSent = true; },
+      end() {}
+    };
+
+    await logger.handleRequest(req, res);
+    strictEqual(res.statusCode, 200);
+
+    const entries = logger.ringBuffer.toArray();
+    const pyEntry = entries.find((e) => e.message === 'python warning');
+    ok(pyEntry);
+    strictEqual(pyEntry.level, 'warn');
+    strictEqual(pyEntry.source, 'external');
+    strictEqual(pyEntry.timestamp, Date.parse('2026-12-09T10:00:00.000Z'));
+
+    const goEntry = entries.find((e) => e.message === 'go fatal error');
+    ok(goEntry);
+    strictEqual(goEntry.level, 'error');
+    strictEqual(goEntry.source, 'go');
+
+    const rustEntry = entries.find((e) => e.message === 'numeric error level');
+    ok(rustEntry);
+    strictEqual(rustEntry.level, 'error');
+    strictEqual(rustEntry.source, 'rust-worker');
+  } finally {
+    logger.stop();
+    logger.sqlStore.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

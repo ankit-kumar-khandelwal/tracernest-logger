@@ -1,5 +1,6 @@
 import { createServer, IncomingMessage, ServerResponse, Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { Writable } from 'node:stream';
 import { TracerNestLoggerConfig, LogLevel, ExcludedRouteRule, LogEntry } from '../types';
 import { CryptoSecurity } from '../security/crypto';
 import { RBACManager } from '../security/rbac';
@@ -21,6 +22,7 @@ import { TraceContextManager } from './trace-context';
 import { LogArchiver } from './archiver';
 import { RuntimeMonitor } from './runtime-monitor';
 import { NormalizedTracerNestConfig, validateAndNormalizeConfig } from './config-validator';
+import { normalizeLogLevel } from './level-normalizer';
 
 export class TracerNestLogger {
   public readonly config: NormalizedTracerNestConfig;
@@ -367,6 +369,60 @@ export class TracerNestLogger {
 
   public error(message: string, metadata?: Record<string, unknown>): void {
     this.log('error', message, metadata);
+  }
+
+  /**
+   * Returns a zero-dependency Node.js Writable stream for piping existing
+   * loggers (morgan, pino, winston Stream transport, etc.) into TracerNest.
+   */
+  public logStream(defaultLevel: LogLevel = 'info'): Writable {
+    return new Writable({
+      write: (chunk, _encoding, callback) => {
+        try {
+          const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+          for (const rawLine of text.split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            if (line.startsWith('{') && line.endsWith('}')) {
+              try {
+                const parsed = JSON.parse(line) as Record<string, unknown>;
+                const { level, msg, message, ...rest } = parsed;
+                const resolvedMsg = typeof msg === 'string' ? msg : (typeof message === 'string' ? message : line);
+                const resolvedLevel = normalizeLogLevel(level, defaultLevel);
+                this.log(resolvedLevel, resolvedMsg, Object.keys(rest).length > 0 ? rest : undefined);
+                continue;
+              } catch {
+                // Fall through to plain-text logging if line is not valid JSON.
+              }
+            }
+            this.log(defaultLevel, line);
+          }
+        } catch {
+          // Never crash host stream pipelines on logging errors.
+        }
+        callback();
+      }
+    });
+  }
+
+  /**
+   * Returns a zero-dependency Winston-compatible transport object ({ log(info, cb) })
+   * so existing Winston setups can forward logs into TracerNest without extra packages.
+   */
+  public winstonTransport(): { log: (info: Record<string, unknown>, callback?: () => void) => void } {
+    return {
+      log: (info: Record<string, unknown>, callback?: () => void) => {
+        try {
+          const { level, message, ...rest } = info || {};
+          const resolvedLevel = normalizeLogLevel(level, 'info');
+          const resolvedMsg = typeof message === 'string' ? message : String(message ?? '');
+          this.log(resolvedLevel, resolvedMsg, Object.keys(rest).length > 0 ? rest : undefined);
+        } catch {
+          // Fail-safe: never disrupt host logger pipeline.
+        }
+        if (typeof callback === 'function') callback();
+      }
+    };
   }
 
   public getExcludedRoutes(): ExcludedRouteRule[] {

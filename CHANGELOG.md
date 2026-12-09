@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.4] - 2026-12-09
+
+### Added
+- **Universal Logger & Multi-Stack Compatibility:**
+  - Added `tracer.logStream()` (zero-dependency Node `Writable` stream for `morgan`, `pino`, and stream transports) and `tracer.winstonTransport()` in `src/core/logvault.ts`.
+  - Added dual ESM + CommonJS support (`dist/index.mjs` generated during `npm run build` and `"import"` export in `package.json`).
+  - Added zero-dependency Python (`integrations/python/tracernest_handler.py`) and Go (`integrations/go/tracernest.go`) log-shipping handlers.
+- **Stack-Agnostic HTTP Ingestion:**
+  - Updated `POST /api/logs/ingest` (`src/middleware/handler.ts` + `src/core/level-normalizer.ts`) to normalize Python/Go/Winston/Pino log levels, parse ISO-8601 timestamps, and default omitted `source` to `'external'`.
+
+### Fixed & Changed
+- **Docker & CLI Alignment:** Updated `deploy/docker/Dockerfile` to pass `TRACERNEST_PORT`, `TRACERNEST_BASE_PATH`, `TRACERNEST_DATA_DIR`, and `TRACERNEST_MASTER_KEY` via CLI flags while preserving zero `process.env` access in runtime `dist/`. Removed `env_file: - .env` from `deploy/docker/docker-compose.yml`.
+- **Server CLI Hardening:** Added port range validation and keep-alive connection teardown in `src/bin/server.ts`.
+- **Packaging & CI:** Excluded redundant `src/` from npm tarball `"files"` and expanded `.github/workflows/pr-integeration.yml` to test on Node `22` and `24`.
+
+---
+
 ## [2.1.3] - 2026-12-04
 
 ### Security & UI
