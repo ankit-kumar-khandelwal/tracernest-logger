@@ -61,7 +61,12 @@ Examples:
     process.exit(0);
   }
 
-  const port = parseInt(getArg('--port', '-p') || '8001', 10);
+  const rawPort = getArg('--port', '-p') || '8001';
+  const port = parseInt(rawPort, 10);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    console.error(`[TracerNest] Invalid port "${rawPort}". Expected an integer between 0 and 65535.`);
+    process.exit(1);
+  }
   const host = getArg('--host') || '0.0.0.0';
   const mountPath = getArg('--path') || '/tracernest';
   const folder = getArg('--folder') || getArg('--dir', '-d') || './.tracernest';
@@ -138,14 +143,25 @@ Examples:
     console.log('Ready to receive telemetry. Press Ctrl+C to terminate.');
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log('\n[TracerNest] Shutting down gracefully...');
+    const forceTimer = setTimeout(() => {
+      tracer.stop();
+      tracer.sqlStore.close();
+      process.exit(0);
+    }, 5000);
+    forceTimer.unref();
     server.close(() => {
+      clearTimeout(forceTimer);
       tracer.stop();
       tracer.sqlStore.close();
       console.log('[TracerNest] Server stopped cleanly.');
       process.exit(0);
     });
+    server.closeAllConnections?.();
   };
 
   process.on('SIGINT', shutdown);
