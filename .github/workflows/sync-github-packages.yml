@@ -12,7 +12,7 @@ on:
       - main
 
   schedule:
-    - cron: '0 0 * * *'
+    - cron: "0 0 * * *"
 
 permissions: read-all
 
@@ -36,7 +36,7 @@ jobs:
 
     env:
       SOURCE_PACKAGE: tracernest-logger
-      TARGET_PACKAGE: '@ankit-kumar-khandelwal/tracernest-logger'
+      TARGET_PACKAGE: "@ankit-kumar-khandelwal/tracernest-logger"
 
       SOURCE_REGISTRY: https://registry.npmjs.org
       TARGET_REGISTRY: https://npm.pkg.github.com
@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: 24
           registry-url: https://npm.pkg.github.com
-          scope: '@ankit-kumar-khandelwal'
+          scope: "@ankit-kumar-khandelwal"
 
       # ==================================================
       # Remove Deprecated NPM Configuration

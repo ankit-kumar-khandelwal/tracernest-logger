@@ -113,6 +113,35 @@ npx tracernest-install-laravel
 
 _Start your server (`php artisan serve`) and open `http://localhost:8000/tracernest` in your browser._
 
+### Option E: Drop-In with Existing Loggers (Winston, Pino, Morgan)
+
+Keep your existing logger calls and stream them directly into TracerNest with zero extra dependencies:
+
+```typescript
+import winston from "winston";
+import morgan from "morgan";
+import { TracerNestLogger } from "tracernest-logger";
+
+const tracer = new TracerNestLogger({ path: "/tracernest" });
+
+// 1. Forward Winston logs (preserves levels + metadata)
+const logger = winston.createLogger({
+  transports: [new winston.transports.Stream({ stream: tracer.logStream() })],
+});
+// Or use tracer.winstonTransport() directly in custom Winston setups.
+
+// 2. Forward Morgan / Pino HTTP & JSON logs
+app.use(morgan("combined", { stream: tracer.logStream("info") }));
+```
+
+### Option F: Any Language / Stack (Python, Go, Microservices Sidecar)
+
+Run TracerNest as a standalone collector (`npx tracernest-server` or `deploy/docker/`) and ship logs over `POST /api/logs/ingest` from any stack:
+
+- **Python (`logging.Handler`):** Copy [`integrations/python/tracernest_handler.py`](integrations/python/tracernest_handler.py) (stdlib-only, bounded background queue).
+- **Go (`log/slog.Handler`):** Copy [`integrations/go/tracernest.go`](integrations/go/tracernest.go) (stdlib-only, buffered batch worker).
+- **Any HTTP client:** `POST /api/logs/ingest` with `x-tracernest-key: <masterKey>` accepts `{ level, source, message, timestamp, metadata, tags }` or `{ logs: [...] }` (auto-normalizing `WARNING`/`CRITICAL`/Pino numeric levels and ISO-8601 timestamps).
+
 ---
 
 ## Table of Contents
