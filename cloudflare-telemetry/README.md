@@ -2,6 +2,8 @@
 
 Privacy-first usage telemetry collector powered by **Cloudflare Workers** and **Backblaze B2** object storage via its S3-compatible API — designed to run within Cloudflare Workers and Backblaze B2 free-tier limits with zero Cloudflare D1/SQL databases and zero third-party runtime dependencies.
 
+> **Embedded Dashboard Security:** For the self-hosted TracerNest Logger web dashboard (completely protected by Role-Based Access Control across `admin`, `operator`, `auditor`, and `viewer` roles plus hardened User Login Security), see the main [`README.md`](../README.md#dashboard--telemetry-console).
+
 Live custom endpoint: **`https://telemetry.tracernest.online`** (`workers.dev` and preview URLs are disabled).
 
 ---

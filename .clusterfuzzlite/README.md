@@ -1,6 +1,6 @@
 # ClusterFuzzLite Continuous Fuzzing (Zero Dependencies)
 
-TracerNest Logger uses **ClusterFuzzLite** ([`.clusterfuzzlite/`](./)) with a dependency-free native Node.js coverage-guided fuzzer ([`fuzz/run-cflite.js`](../fuzz/run-cflite.js) & [`fuzz/_cflite-worker.js`](../fuzz/_cflite-worker.js)) built strictly on Node.js standard library modules (`node:worker_threads`, `node:inspector`, `node:crypto`)—zero third-party packages (`dependencies: {}`, zero `@jazzer.js/core`).
+TracerNest Logger uses **ClusterFuzzLite** ([`.clusterfuzzlite/`](./)) with a dependency-free native Node.js coverage-guided fuzzer ([`fuzz/run-cflite.js`](../fuzz/run-cflite.js) & [`fuzz/_cflite-worker.js`](../fuzz/_cflite-worker.js)) built strictly on Node.js standard library modules (`node:worker_threads`, `node:inspector`, `node:crypto`)—zero third-party packages (`dependencies: {}`, zero `@jazzer.js/core`). The self-hosted TracerNest dashboard itself is fully protected by Role-Based Access Control (RBAC) and User Login Security (see the root [`README.md`](../README.md#dashboard--telemetry-console)).
 
 ## Capabilities
 

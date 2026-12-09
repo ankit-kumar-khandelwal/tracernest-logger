@@ -3,6 +3,7 @@ import { LogEntry, TTLConfig, TTLRule } from '../types';
 import { RingBuffer } from './ring-buffer';
 import { SqlStore } from '../security/sql-store';
 import { SafeRegex } from '../security/safe-regex';
+import { ClientValidationError } from '../security/validation-error';
 
 export class TTLManager {
   private rules: Map<string, TTLRule> = new Map();
@@ -127,7 +128,7 @@ export class TTLManager {
     if (rule.pattern && rule.pattern.trim().length > 0) {
       const trimmedPattern = rule.pattern.trim();
       if (!SafeRegex.isSafe(trimmedPattern)) {
-        throw new Error('Unsafe TTL pattern: potentially catastrophic backtracking construct or pattern exceeds 128 characters');
+        throw new ClientValidationError('UNSAFE_TTL_PATTERN');
       }
       compiledRegex = SafeRegex.safeCompile(trimmedPattern, 'i') || undefined;
     }

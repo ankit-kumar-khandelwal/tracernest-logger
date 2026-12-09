@@ -3521,6 +3521,57 @@ test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap
     assert.strictEqual(resolved.publicPath, '/api/tracernest');
     assert.ok(Date.now() - t0 < 500, 'Slash normalization must run in linear time');
 
+    // 10. Stack trace & internal error detail suppression on HTTP responses
+    const origCreateUser = (tracer as any).httpHandler.userStore.createUser;
+    (tracer as any).httpHandler.userStore.createUser = () => {
+      const sqlErr = new Error('SQLITE_ERROR: near "/var/data/prod.sqlite": syntax error');
+      sqlErr.stack = 'Error: SQLITE_ERROR\n    at SqlStore.createUser (/srv/app/dist/security/sql-store.js:123:45)';
+      throw sqlErr;
+    };
+    const origConsoleError = console.error;
+    console.error = () => { };
+    try {
+      const errUserReq = createMockReqRes({
+        method: 'POST',
+        url: '/tracernest/api/users',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: { username: 'alice', password: 'StrongPassword123!', role: 'viewer' }
+      });
+      await tracer.handleRequest(errUserReq.req, errUserReq.res);
+      const errUserRes = errUserReq.getResponse();
+      assert.strictEqual(errUserRes.statusCode, 500);
+      assert.strictEqual(errUserRes.body.includes('SQLITE_ERROR'), false, 'Internal SQL errors must not leak in HTTP JSON');
+      assert.strictEqual(errUserRes.body.includes('/srv/app/'), false, 'Stack trace paths must not leak in HTTP JSON');
+      assert.strictEqual(errUserRes.json().error, 'Failed to create user');
+    } finally {
+      console.error = origConsoleError;
+      (tracer as any).httpHandler.userStore.createUser = origCreateUser;
+    }
+
+    const origAlertDispatcher = (tracer as any).httpHandler.alertDispatcher;
+    const origSendEmail = origAlertDispatcher.sendEmailAlert;
+    origAlertDispatcher.sendEmailAlert = async () => {
+      throw new Error('connect ECONNREFUSED 10.20.30.40:587 at TLSSocket.onConnect');
+    };
+    console.error = () => { };
+    try {
+      tracer.sqlStore.saveAlertConfig('email', true, 'error', { host: '10.20.30.40', port: 587 });
+      const alertTestReq = createMockReqRes({
+        method: 'POST',
+        url: '/tracernest/api/alerts/test',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: { channel: 'email' }
+      });
+      await tracer.handleRequest(alertTestReq.req, alertTestReq.res);
+      const alertRes = alertTestReq.getResponse();
+      assert.strictEqual(alertRes.json().success, false);
+      assert.strictEqual(alertRes.json().message, 'Failed to dispatch test alert');
+      assert.strictEqual(alertRes.body.includes('10.20.30.40'), false, 'Internal SMTP error details must not leak to HTTP');
+    } finally {
+      console.error = origConsoleError;
+      origAlertDispatcher.sendEmailAlert = origSendEmail;
+    }
+
     tracer.stop();
     tracer.sqlStore.close();
   } finally {

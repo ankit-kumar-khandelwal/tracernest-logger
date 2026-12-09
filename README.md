@@ -4,9 +4,9 @@
 
 ### Stop guessing what's happening inside your backend. See it with TracerNest.
 
-**Self-hosted observability and operations dashboard for Node.js & Laravel 13 applications.**
+**Self-hosted observability and operations dashboard for Node.js & Laravel 13 applications — secured out of the box with complete Role-Based Access Control (RBAC) and hardened User Login Security.**
 
-_Centralized visibility into application logs, HTTP requests and responses, application health, operational diagnostics, and critical events through a configurable dashboard integrated directly into your existing backend._
+_Centralized visibility into application logs, HTTP requests and responses, application health, operational diagnostics, and critical events through an authenticated, RBAC-enforced dashboard integrated directly into your existing backend._
 
 <br />
 
@@ -151,6 +151,7 @@ Run TracerNest as a standalone collector (`npx tracernest-server` or `deploy/doc
 - [Why TracerNest?](#why-tracernest)
 - [Architecture & Topology](#architecture--topology)
 - [Dashboard & Telemetry Console](#dashboard--telemetry-console)
+  - [Dashboard Authentication & Role-Based Access Control (RBAC)](#dashboard-authentication--role-based-access-control-rbac)
 - [Core Features](#core-features)
   - [1. Application Logging](#1-application-logging)
   - [2. API Request and Response Observability](#2-api-request-and-response-observability)
@@ -301,7 +302,7 @@ Incoming Request
 
 ## Dashboard & Telemetry Console
 
-TracerNest features a dark-mode operations console engineered for clarity under incident pressure:
+TracerNest features a dark- and light-mode operations console engineered for clarity under incident pressure — **protected end-to-end by full Role-Based Access Control (RBAC) and hardened User Login Security** across every UI view, REST endpoint, and live SSE stream:
 
 ```text
 +----------------------------------------------------------------------------------------------------+
@@ -315,6 +316,18 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 |  10:13:58.120  HTTP  GET  /api/products?cat=tools  200  (12ms)   203.0.113.195                     |
 +----------------------------------------------------------------------------------------------------+
 ```
+
+### Dashboard Authentication & Role-Based Access Control (RBAC)
+
+- **Mandatory User Login Security:** Unauthenticated requests are blocked from logs, HTTP traces, exports, runtime metrics, user management, TTL rules, and alerts. Login (`POST /api/auth/login`) enforces salted `crypto.scrypt` password hashing, `crypto.timingSafeEqual` verification, signed HMAC-SHA256 tokens stored in `HttpOnly; SameSite=Lax` cookies (`; Secure` over HTTPS), dual-keyed IP + account brute-force throttling, single-use 15-second SSE stream tickets (`POST /api/auth/stream-ticket`), CLI-only root password recovery (`POST /api/auth/reset` disabled on web), forced password changes on temporary resets, and immediate `tokenVersion` session invalidation on role changes.
+- **Complete Granular RBAC (4 Built-in Tiers + Custom Roles):** Every dashboard view and API endpoint checks permissions via [`RBACManager`](src/security/rbac.ts) (and mirrored in [`TracerNestController.php`](integrations/laravel/TracerNestController.php)):
+
+| Role | Default Permissions | Intended Users |
+| :--- | :--- | :--- |
+| **`admin`** | `logs:read`, `logs:stream`, `logs:clear`, `logs:export`, `users:manage`, `alerts:manage`, `ttl:manage`, `audit:read`, `system:manage` | Principal Engineers, Platform Admins, DevOps Leads |
+| **`operator`** | `logs:read`, `logs:stream`, `logs:export`, `ttl:manage` | Backend Developers, SREs, Incident Responders |
+| **`auditor`** | `logs:read`, `logs:export`, `audit:read` | Security & Compliance Auditors |
+| **`viewer`** | `logs:read`, `logs:stream` | Read-Only Observers, QA Engineers |
 
 ---
 
@@ -349,8 +362,8 @@ TracerNest features a dark-mode operations console engineered for clarity under 
 - **Zero Runtime Dependencies:** Exactly `dependencies: {}`. Zero supply-chain attack surface and pristine `npm audit` reports.
 - **Encrypted SQL Storage:** Encrypted local SQLite storage (`node:sqlite`) with auto-synchronized encrypted SQL file mirroring, MySQL, or PostgreSQL / TimescaleDB.
 - **Dashboard Light & Dark Themes:** Includes a newly introduced **Light Theme** in the web dashboard for comfortable viewing in bright environments, alongside the classic dark theme.
-- **Data Protection:** Built-in AES-256-GCM symmetric encryption for database files and Scrypt password hashing with unique salts.
-- **Hardened RBAC:** Three role tiers (`Admin`, `Developer`, `Viewer`) with granular permission controls.
+- **Data Protection:** Built-in AES-256-GCM symmetric encryption for stored payloads and `crypto.scrypt` password hashing with unique 16-byte salts.
+- **Complete Dashboard RBAC & User Login Security:** All dashboard routes and APIs are gated by user login authentication (`HttpOnly` signed sessions, dual IP + account brute-force rate limiting, audit logging, instant `tokenVersion` revocation) and 4 built-in RBAC role tiers (`admin`, `operator`, `auditor`, `viewer`) plus custom role permission mappings.
 - **Reverse Proxy Hardening (SEC-10):** Direct TCP socket extraction by default, trusted right-to-left X-Forwarded-For traversal, and dual-keyed login throttling (IP + account).
 - **Request Body Bounding (SEC-09):** Hard memory bounding on request streams with immediate listener detachment and HTTP 413 responses.
 - **CLI Password Recovery:** Emergency root password recovery tool (`npx tracernest-reset-admin`).
