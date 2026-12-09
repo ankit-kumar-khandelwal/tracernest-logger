@@ -1389,14 +1389,14 @@ export class HttpHandler {
     if (http.requestBody && (http.requestBody.encrypted || http.requestBody.__encrypted)) {
       try {
         decryptedReq = FastCrypto.decryptPayload(http.requestBody, key);
-      } catch {}
+      } catch { }
     }
 
     let decryptedRes = http.responseBody;
     if (http.responseBody && (http.responseBody.encrypted || http.responseBody.__encrypted)) {
       try {
         decryptedRes = FastCrypto.decryptPayload(http.responseBody, key);
-      } catch {}
+      } catch { }
     }
 
     return {
@@ -1481,7 +1481,7 @@ export class HttpHandler {
             }
             return null;
           }
-        } catch {}
+        } catch { }
         return (req as any).body;
       }
       if (typeof (req as any).body === 'string') {

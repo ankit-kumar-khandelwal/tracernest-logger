@@ -3529,7 +3529,7 @@ test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap
       throw sqlErr;
     };
     const origConsoleError = console.error;
-    console.error = () => {};
+    console.error = () => { };
     try {
       const errUserReq = createMockReqRes({
         method: 'POST',
@@ -3553,7 +3553,7 @@ test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap
     origAlertDispatcher.sendEmailAlert = async () => {
       throw new Error('connect ECONNREFUSED 10.20.30.40:587 at TLSSocket.onConnect');
     };
-    console.error = () => {};
+    console.error = () => { };
     try {
       tracer.sqlStore.saveAlertConfig('email', true, 'error', { host: '10.20.30.40', port: 587 });
       const alertTestReq = createMockReqRes({
