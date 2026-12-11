@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import sys
 import threading
 import unittest
@@ -60,6 +61,12 @@ class TestTracerNestHandler(unittest.TestCase):
         self.assertEqual(received[0]["source"], "orders-py")
         self.assertEqual(received[0]["level"], "info")
         self.assertEqual(received[1]["level"], "warning")
+
+    def test_version_matches_pyproject(self) -> None:
+        pyproject_text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, flags=re.MULTILINE)
+        self.assertIsNotNone(match, "pyproject.toml must declare version")
+        self.assertEqual(__version__, match.group(1))
 
     def test_queue_saturation_drops_without_blocking(self) -> None:
         with patch("urllib.request.urlopen", side_effect=OSError("offline")):

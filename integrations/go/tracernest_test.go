@@ -13,6 +13,9 @@ import (
 )
 
 func TestHandlerShipsLogsAndFlushesOnClose(t *testing.T) {
+	if Version == "" {
+		t.Fatal("expected non-empty Version constant")
+	}
 	var mu sync.Mutex
 	var received []ingestEntry
 	var gotKey string

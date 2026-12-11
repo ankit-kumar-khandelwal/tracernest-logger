@@ -14,6 +14,7 @@ on:
     paths:
       - "integrations/go/**"
       - ".github/workflows/go-integration.yml"
+      - "package.json"
 
   workflow_run:
     workflows:
@@ -29,6 +30,11 @@ on:
         description: "Optional semver release version (defaults to package.json version)"
         required: false
         type: string
+      force_retag:
+        description: "Update existing Go integration tag ref if commit differs"
+        required: false
+        default: false
+        type: boolean
 
 permissions: read-all
 
@@ -78,17 +84,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
 
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/main') ||
       github.event_name == 'workflow_dispatch'
 
     env:
       GH_REPO: ${{ github.repository }}
-      GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+      GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
       SOURCE_PACKAGE: tracernest-logger
       SOURCE_REGISTRY: https://registry.npmjs.org
 
@@ -111,7 +119,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Resolve Release Version & Wait for NPM Propagation
+      - name: Resolve Release Version & Target Commit
         id: meta
         shell: bash
         env:
@@ -132,26 +140,13 @@ jobs:
           echo "go_tag=$GO_TAG" >> "$GITHUB_OUTPUT"
 
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            FOUND=false
             for attempt in $(seq 1 12); do
               if npm view "${SOURCE_PACKAGE}@${VERSION}" version --registry="$SOURCE_REGISTRY" >/dev/null 2>&1; then
-                FOUND=true
                 break
               fi
               echo "Waiting for ${SOURCE_PACKAGE}@${VERSION} on npm (attempt ${attempt}/12)..."
               sleep 10
             done
-            if [[ "$FOUND" != "true" ]]; then
-              echo "::warning::${SOURCE_PACKAGE}@${VERSION} not yet visible on npm; skipping Go tag publish."
-              echo "npm_ready=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-
-          if ! npm view "${SOURCE_PACKAGE}@${VERSION}" version --registry="$SOURCE_REGISTRY" >/dev/null 2>&1; then
-            echo "::warning::${SOURCE_PACKAGE}@${VERSION} is not published on npm yet; skipping Go tag publish."
-            echo "npm_ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
 
           GIT_HEAD=$(npm view "${SOURCE_PACKAGE}@${VERSION}" gitHead --registry="$SOURCE_REGISTRY" 2>/dev/null || true)
@@ -159,22 +154,23 @@ jobs:
             GIT_HEAD="$WORKFLOW_SHA"
           fi
 
-          echo "npm_ready=true" >> "$GITHUB_OUTPUT"
+          echo "release_ready=true" >> "$GITHUB_OUTPUT"
           echo "git_head=$GIT_HEAD" >> "$GITHUB_OUTPUT"
 
       - name: Create Go Module Integration Tag & GitHub Release
-        if: steps.meta.outputs.npm_ready == 'true'
+        if: steps.meta.outputs.release_ready == 'true'
         shell: bash
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           GO_TAG: ${{ steps.meta.outputs.go_tag }}
           MODULE_PATH: ${{ steps.meta.outputs.module_path }}
           GIT_HEAD: ${{ steps.meta.outputs.git_head }}
+          FORCE_RETAG: ${{ inputs.force_retag || 'false' }}
         run: |
           set -euo pipefail
 
           if [[ -z "${GH_TOKEN:-}" ]]; then
-            echo "::error::RELEASE_SYNC_TOKEN secret is required to push Go integration tags and releases."
+            echo "::error::RELEASE_SYNC_TOKEN or GITHUB_TOKEN is required to push Go integration tags and releases."
             exit 1
           fi
 
@@ -187,9 +183,27 @@ jobs:
           fi
 
           TAG_CREATED=false
+          TAG_UPDATED=false
           ERROR_FILE=$(mktemp)
-          if gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" >/dev/null 2>"$ERROR_FILE"; then
-            echo "Go integration tag already exists: $GO_TAG"
+          if REF_JSON=$(gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" 2>"$ERROR_FILE"); then
+            OBJ_TYPE=$(echo "$REF_JSON" | jq -r '.object.type // "commit"')
+            OBJ_SHA=$(echo "$REF_JSON" | jq -r '.object.sha // ""')
+            if [[ "$OBJ_TYPE" == "tag" ]] && [[ -n "$OBJ_SHA" ]]; then
+              EXISTING_COMMIT=$(gh api "repos/$GH_REPO/git/tags/$OBJ_SHA" --jq '.object.sha' 2>/dev/null || echo "$OBJ_SHA")
+            else
+              EXISTING_COMMIT="$OBJ_SHA"
+            fi
+
+            if [[ "$EXISTING_COMMIT" == "$GIT_HEAD" ]]; then
+              echo "Go integration tag $GO_TAG already points to $GIT_HEAD"
+            elif [[ "$FORCE_RETAG" == "true" ]] || ! gh release view "$GO_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$GO_TAG" \
+                -f sha="$GIT_HEAD" >/dev/null
+              echo "Updated Go integration tag $GO_TAG ($EXISTING_COMMIT -> $GIT_HEAD)"
+              TAG_UPDATED=true
+            else
+              echo "::warning::Go integration tag $GO_TAG already points to $EXISTING_COMMIT with an existing GitHub Release (use force_retag=true to move)."
+            fi
           elif grep -q "HTTP 404" "$ERROR_FILE"; then
             CREATE_ERR=$(mktemp)
             if gh api --method POST "repos/$GH_REPO/git/refs" \
