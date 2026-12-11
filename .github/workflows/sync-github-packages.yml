@@ -45,6 +45,16 @@ jobs:
 
     steps:
       # ==================================================
+      # Checkout Target Ref (Wait for NPM Publish Propagation)
+      # ==================================================
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      # ==================================================
       # Setup Node.js
       # ==================================================
 
@@ -54,6 +64,27 @@ jobs:
           node-version: 24
           registry-url: https://npm.pkg.github.com
           scope: "@ankit-kumar-khandelwal"
+
+      - name: Wait for NPM Registry Propagation
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXPECTED_VERSION=$(node -p "require('./package.json').version")
+          echo "Waiting for ${SOURCE_PACKAGE}@${EXPECTED_VERSION} after build & publish completion..."
+
+          for attempt in $(seq 1 12); do
+            if npm view "${SOURCE_PACKAGE}@${EXPECTED_VERSION}" version \
+              --registry="$SOURCE_REGISTRY" > /dev/null 2>&1; then
+              echo "Detected ${SOURCE_PACKAGE}@${EXPECTED_VERSION} on public npm registry."
+              exit 0
+            fi
+            echo "Registry cache still propagating (attempt ${attempt}/12)..."
+            sleep 10
+          done
+
+          echo "::warning::${SOURCE_PACKAGE}@${EXPECTED_VERSION} was not yet listed on ${SOURCE_REGISTRY}; proceeding with published versions."
 
       # ==================================================
       # Remove Deprecated NPM Configuration
@@ -588,6 +619,21 @@ jobs:
             fi
 
             # ----------------------------------------------
+            # Ensure Go Submodule Integration Tag Exists
+            # ----------------------------------------------
+
+            if [[ "$VERSION" =~ ^2\. ]] && [[ -n "${GIT_HEAD:-}" ]]; then
+              GO_TAG="integrations/go/v${VERSION}"
+              if gh api "repos/$GH_REPO/contents/integrations/go/go.mod?ref=$GIT_HEAD" > /dev/null 2>&1; then
+                if ! gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" > /dev/null 2>&1; then
+                  gh api --method POST "repos/$GH_REPO/git/refs" \
+                    -f ref="refs/tags/$GO_TAG" \
+                    -f sha="$GIT_HEAD" > /dev/null 2>&1 || true
+                fi
+              fi
+            fi
+
+            # ----------------------------------------------
             # Create GitHub Release
             # ----------------------------------------------
 
@@ -653,6 +699,49 @@ jobs:
 
           echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
           echo "unresolved=$UNRESOLVED" >> "$GITHUB_OUTPUT"
+
+      # ==================================================
+      # Synchronize Go Integration Tags
+      # ==================================================
+
+      - name: Synchronize Go Integration Tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+
+        run: |
+          set -euo pipefail
+
+          GO_TAGS_CREATED=0
+
+          while IFS= read -r VERSION; do
+            if [[ ! "$VERSION" =~ ^2\. ]]; then
+              continue
+            fi
+
+            GO_TAG="integrations/go/v${VERSION}"
+            if gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" > /dev/null 2>&1; then
+              continue
+            fi
+
+            GIT_HEAD=$(npm view \
+              "$SOURCE_PACKAGE@$VERSION" gitHead \
+              --registry="$SOURCE_REGISTRY" 2>/dev/null || true)
+            if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
+              continue
+            fi
+
+            if gh api "repos/$GH_REPO/contents/integrations/go/go.mod?ref=$GIT_HEAD" > /dev/null 2>&1; then
+              if gh api --method POST "repos/$GH_REPO/git/refs" \
+                -f ref="refs/tags/$GO_TAG" \
+                -f sha="$GIT_HEAD" > /dev/null 2>&1; then
+                echo "Created Go integration tag: $GO_TAG"
+                GO_TAGS_CREATED=$((GO_TAGS_CREATED + 1))
+              fi
+            fi
+          done < versions.txt
+
+          echo "Go integration tags synchronized (newly created: $GO_TAGS_CREATED)."
 
       # ==================================================
       # Synchronize Latest Release

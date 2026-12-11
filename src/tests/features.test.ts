@@ -632,4 +632,24 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   const changelogMd = readFileSync(join(__dirname, '../../CHANGELOG.md'), 'utf8');
   strictEqual(sbomJson.packages?.[0]?.versionInfo, pkgJson.version, 'SBOM versionInfo must match package.json');
   ok(changelogMd.includes(`## [${pkgJson.version}]`), 'CHANGELOG.md must include current package.json version');
+
+  // 6. Go & Python integration packaging, unit tests, and automated release sync workflows
+  const workflowsDir = join(__dirname, '../../.github/workflows');
+  const goWorkflow = readFileSync(join(workflowsDir, 'go-integration.yml'), 'utf8');
+  const pyWorkflow = readFileSync(join(workflowsDir, 'python-integration.yml'), 'utf8');
+  const syncWorkflow = readFileSync(join(workflowsDir, 'sync-github-packages.yml'), 'utf8');
+  const goMod = readFileSync(join(__dirname, '../../integrations/go/go.mod'), 'utf8');
+  const pyproject = readFileSync(join(__dirname, '../../integrations/python/pyproject.toml'), 'utf8');
+
+  ok(goMod.includes('/integrations/go/v2'), 'Go module must retain /v2 major suffix');
+  ok(existsSync(join(__dirname, '../../integrations/go/tracernest_test.go')), 'Go integration tests must exist');
+  ok(existsSync(join(__dirname, '../../integrations/python/tests/test_handler.py')), 'Python integration tests must exist');
+  ok(pyproject.includes(`version = "${pkgJson.version}"`), 'Python pyproject.toml version must match package.json');
+  ok(pyproject.includes('dependencies = []'), 'Python integration must keep zero external dependencies');
+  ok(goWorkflow.includes('"Publish Package with Provenance"'), 'Go workflow must trigger after npm build & publish workflow');
+  ok(goWorkflow.includes('integrations/go/v${VERSION}'), 'Go workflow must create submodule integration tags');
+  ok(pyWorkflow.includes('"Publish Package with Provenance"'), 'Python workflow must trigger after npm build & publish workflow');
+  ok(pyWorkflow.includes('integrations/python/v${VERSION}'), 'Python workflow must create integration release tags');
+  ok(syncWorkflow.includes('Wait for NPM Registry Propagation'), 'Sync workflow must wait for npm CDN propagation after build & publish completes');
+  ok(syncWorkflow.includes('Synchronize Go Integration Tags'), 'Sync workflow must backfill Go integration tags');
 });

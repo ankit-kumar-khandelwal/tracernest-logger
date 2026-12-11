@@ -27,6 +27,9 @@ import time
 import urllib.request
 from typing import Any, Dict, List, Optional
 
+__version__ = "2.1.6"
+__all__ = ["TracerNestHandler", "__version__"]
+
 
 class TracerNestHandler(logging.Handler):
     """Non-blocking Python logging handler backed by a bounded background queue."""

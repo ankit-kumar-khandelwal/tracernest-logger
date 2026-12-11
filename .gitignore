@@ -24,4 +24,9 @@ Thumbs.db
 .tracernest
 artifacts
 fuzz/artifacts/
+__pycache__/
+*.pyc
+build/
+*.egg-info/
+*.whl
 
