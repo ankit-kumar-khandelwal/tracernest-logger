@@ -87,6 +87,27 @@ jobs:
 
           echo "::warning::${SOURCE_PACKAGE}@${EXPECTED_VERSION} was not yet listed on ${SOURCE_REGISTRY}; proceeding with published versions."
 
+      - name: Wait for NPM Registry Propagation
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXPECTED_VERSION=$(node -p "require('./package.json').version")
+          echo "Waiting for ${SOURCE_PACKAGE}@${EXPECTED_VERSION} after build & publish completion..."
+
+          for attempt in $(seq 1 12); do
+            if npm view "${SOURCE_PACKAGE}@${EXPECTED_VERSION}" version \
+              --registry="$SOURCE_REGISTRY" > /dev/null 2>&1; then
+              echo "Detected ${SOURCE_PACKAGE}@${EXPECTED_VERSION} on public npm registry."
+              exit 0
+            fi
+            echo "Registry cache still propagating (attempt ${attempt}/12)..."
+            sleep 10
+          done
+
+          echo "::warning::${SOURCE_PACKAGE}@${EXPECTED_VERSION} was not yet listed on ${SOURCE_REGISTRY}; proceeding with published versions."
+
       # ==================================================
       # Remove Deprecated NPM Configuration
       # ==================================================

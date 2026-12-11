@@ -592,6 +592,12 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(controllerPhp.includes("PHP_SAPI === 'cli-server'"), 'streamLogs() must avoid blocking single-worker php artisan serve');
   ok(controllerPhp.includes("event: reconnect"), 'streamLogs() must emit cursor-based reconnect rollover events');
   ok(controllerPhp.includes("->select('message')"), 'runtimeMetrics() must select only lightweight message column instead of full metadata blobs');
+  ok(routesPhp.includes('StartSession::class'), 'Laravel routes must strip StartSession to eliminate concurrent PHP session file lock contention');
+  ok(controllerPhp.includes('getCachedAnalytics'), 'Controller must micro-cache health/metrics/runtimeMetrics analytics');
+  ok(controllerPhp.includes('session_write_close()'), 'streamLogs() must release PHP session lock immediately');
+  ok(controllerPhp.includes("PHP_SAPI === 'cli-server'"), 'streamLogs() must avoid blocking single-worker php artisan serve');
+  ok(controllerPhp.includes("event: reconnect"), 'streamLogs() must emit cursor-based reconnect rollover events');
+  ok(controllerPhp.includes("->select('message')"), 'runtimeMetrics() must select only lightweight message column instead of full metadata blobs');
 
   // Optional PHP CLI syntax lint on all Laravel PHP files when php is installed
   for (const phpFile of ['TracerNestMiddleware.php', 'TracerNestController.php', 'TracerNestInstaller.php', 'TracerNestTelemetry.php', 'routes.php']) {
