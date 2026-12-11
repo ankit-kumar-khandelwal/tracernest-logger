@@ -107,7 +107,9 @@ export class SqlStore {
 
     const rawDialect = options?.dialect || 'sqlite';
     this.dialect = rawDialect === 'postgresql' ? 'postgres' : rawDialect;
-    this.maxPersistedLogs = options?.maxPersistedLogs;
+    this.maxPersistedLogs = options && 'maxPersistedLogs' in options
+      ? options.maxPersistedLogs
+      : 5000;
     this.mysqlConfig = options?.mysql;
     const rawPg = options?.postgres ?? options?.postgresql;
     this.postgresConfig = typeof rawPg === 'string' ? { connectionString: rawPg } : rawPg;

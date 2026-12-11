@@ -29,7 +29,7 @@ Only these minimal technical fields are transmitted:
 | :--- | :--- | :--- |
 | `installationId` | `f47ac10b-58cc-4372-a567-0e02b2c3d479` | Random CSPRNG UUID v4 to deduplicate DAU/WAU/MAU & retention without tracking identities |
 | `event` | `"activation"` or `"heartbeat"` | Distinguish initial setup from 24-hour active check-ins |
-| `packageVersion` | `"2.0.3"` | Track version adoption and upgrade health |
+| `packageVersion` | `"2.1.6"` | Track version adoption and upgrade health |
 | `runtimeVersion` | `"v22.11.0"` or `"php/8.3.6"` | Inform Node.js / PHP version support |
 | `framework` | `"express"`, `"fastify"`, `"laravel/13.x"` | Guide framework adapter testing |
 | `storageAdapter` | `"sqlite"`, `"mysql"`, `"postgres"`, `"timescaledb"` | Prioritize SQL adapter maintenance |

@@ -29,6 +29,7 @@ export class HttpLogger {
   private redactSensitive: boolean;
   private traceContextConfig?: TraceContextConfig;
   private traceContextEnabled: boolean;
+  private readonly internalCandidatePaths: string[];
 
   constructor(options: {
     ringBuffer: RingBuffer;
@@ -114,6 +115,13 @@ export class HttpLogger {
       ...defaultSensitiveKeys,
       ...(options.sensitiveFieldKeys || []).map(k => k.toLowerCase().trim())
     ];
+
+    this.internalCandidatePaths = Array.from(new Set([
+      this.basePath,
+      this.basePath.startsWith('/api') ? this.basePath.replace(/^\/api(\/|$)/, '/') : `/api${this.basePath}`,
+      this.basePath.replace(/tracernest/g, 'tracenest'),
+      this.basePath.replace(/tracenest/g, 'tracernest')
+    ].filter(Boolean)));
   }
 
   public setDynamicExcludedRoutes(rules: ExcludedRouteRule[]): void {
@@ -163,15 +171,8 @@ export class HttpLogger {
       const rawUrl = req.url || '/';
       const url = originalUrl;
 
-      // Skip internal TraceNest dashboard and API requests (matching base path, /api prefix, and alternate spellings)
-      const candidatePaths = [
-        this.basePath,
-        this.basePath.startsWith('/api') ? this.basePath.replace(/^\/api(\/|$)/, '/') : `/api${this.basePath}`,
-        this.basePath.replace(/tracernest/g, 'tracenest'),
-        this.basePath.replace(/tracenest/g, 'tracernest')
-      ].filter(Boolean);
-
-      const isInternalTraceNest = candidatePaths.some(bp =>
+      // Skip internal TraceNest dashboard and API requests (precomputed prefixes, zero allocation)
+      const isInternalTraceNest = this.internalCandidatePaths.some(bp =>
         expressBaseUrl === bp ||
         expressBaseUrl.endsWith(bp) ||
         rawUrl === bp ||

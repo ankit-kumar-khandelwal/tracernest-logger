@@ -3,7 +3,7 @@ replicaCount: 1
 image:
   repository: tracernest-logger
   pullPolicy: IfNotPresent
-  tag: "2.1.5"
+  tag: "2.1.6"
 
 service:
   type: ClusterIP
@@ -14,6 +14,7 @@ config:
   dataDir: "/data"
   dialect: "sqlite"
   bufferSize: "5000"
+  maxPersistedLogs: "5000"
 
 secrets:
   masterKey: ""

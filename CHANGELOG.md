@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.6] - 2026-12-11
+
+### Performance & Middleware Optimization
+- **Rapid Non-Blocking Laravel Middleware Interception (`integrations/laravel/TracerNestMiddleware.php`, `TracerNestInstaller.php`, `TracerNestTelemetry.php`):**
+  - Moved request telemetry capture, payload redaction, and database inserts from `handle()` into Laravel terminable `terminate()` so normal API responses flush to clients first with near-zero hot-path overhead.
+  - Added per-request deduplication (`_tracernest_intercepted` / `_tracernest_recorded`), zero-DB `shouldFastSkip()` prefix/route screening, 15-second cached dynamic `excluded_routes` lookups (invalidated immediately on rule edits), `Content-Length` bounds, and `StreamedResponse`/`BinaryFileResponse` skips.
+  - Eliminated the blocking 1-second HTTP fallback on database errors in `'database'` mode, prevented duplicate `'web'` middleware registration in `TracerNestInstaller::registerRuntimeMiddleware()`, and deferred `TracerNestTelemetry::register()` checks into `$app->terminating(...)` with fast local file markers.
+- **Zero-Allocation Node.js Route Matching (`src/middleware/handler.ts`, `src/middleware/http-logger.ts`):**
+  - Precomputed candidate base path arrays in constructors (`candidateBasePaths`, `internalCandidatePaths`) instead of reallocating and sorting per HTTP request, and removed duplicate `/api/runtime/metrics` route branches in `src/middleware/handler.ts`.
+
+### Fixed & Changed
+- **Production-Safe Default Log Capacity (`5,000` Logs Strictly Enforced):**
+  - Standardized default log capacity to **`5000`** entries whenever unspecified across `src/constants.ts` (`DEFAULT_BUFFER_SIZE`, `DEFAULT_MAX_PERSISTED_LOGS`), `src/core/config-validator.ts` (`maxPersistedLogs` reduced from `50000` to `5000`), `src/security/sql-store.ts`, `integrations/laravel/tracernest.php` (`buffer_size` & `max_persisted_logs`), and `integrations/laravel/TracerNestController.php` (`10000` -> `5000`), with throttled 60s SQL cap enforcement in `TracerNestMiddleware::maybeEnforceLogCap()`.
+- **Metrics, Health Diagnostics & Real-Time Monitor Fixes (`integrations/laravel/TracerNestController.php`, `integrations/laravel/routes.php`, `src/ui/dashboard-html.ts`):**
+  - Fixed `TracerNestController::metrics()` to return a single aggregate SQL query with exact dashboard keys (`logsPerSecond`, `totalLogs`, `errorCount`, `memoryUsageMb`, `bufferUsagePercent`, `expiredLogsPurged`) gated by `logs:read`.
+  - Hardened `TracerNestController::health()` and `parseBytes()` against `memory_limit = -1`, `'0'`, or DB connection failures (`503` unhealthy), and computed real `throughputPerSec` and `totalPurged`.
+  - Added `TracerNestController::runtimeMetrics()` (`GET /api/runtime/metrics`, `/runtime/metrics`, and root fallback) providing live PHP heap utilization, request-latency percentiles, and sparkline history.
+  - Eliminated redundant `/api/metrics`, `/api/health`, and `/api/runtime/metrics` dashboard polling outside the active Metrics tab (`isMetricsViewActive()`), added in-flight request guards, removed the unconditional startup `800ms` runtime timer, and cached `ensureSchema()` across controller calls.
+
+---
+
 ## [2.1.5] - 2026-12-09
 
 ### Security

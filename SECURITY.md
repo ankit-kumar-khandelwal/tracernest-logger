@@ -115,7 +115,7 @@ TracerNest Logger includes dependency-free ClusterFuzzLite fuzz harnesses under 
 
 ## Supply Chain Verification, SBOM, VEX & Threat Model
 
-- **Software Bill of Materials (SBOM):** [`sbom.spdx.json`](sbom.spdx.json) (`SPDX-2.3`, describing zero-dependency `pkg:npm/tracernest-logger@2.1.5`).
+- **Software Bill of Materials (SBOM):** [`sbom.spdx.json`](sbom.spdx.json) (`SPDX-2.3`, describing zero-dependency `pkg:npm/tracernest-logger@2.1.6`).
 - **Vulnerability Exploitability eXchange (VEX):** [`vex.json`](vex.json) (`OpenVEX v0.2.0` statement ledger for active releases).
 - **Threat Model & Detailed Security Architecture:** [`THREAT_MODEL.md`](THREAT_MODEL.md) (STRIDE analysis mapped to source modules) and [`docs/security.md`](docs/security.md) (OSPS credential, release integrity, EOL, SBOM, and SCA policies).
 - **CI/CD Security Gates:** OpenSSF Scorecard ([`.github/workflows/scorecard.yml`](.github/workflows/scorecard.yml)), DCO v1.1 enforcement ([`.github/workflows/dco.yml`](.github/workflows/dco.yml)), and PR integration/supply-chain checks ([`.github/workflows/pr-integeration.yml`](.github/workflows/pr-integeration.yml)).

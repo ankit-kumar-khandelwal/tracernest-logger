@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Log;
  */
 class TracerNestTelemetry
 {
-    public const PACKAGE_VERSION = '2.0.3';
+    public const PACKAGE_VERSION = '2.1.6';
     public const HEARTBEAT_SECONDS = 86400;
     public const DEFAULT_ENDPOINT = 'https://telemetry.tracernest.online/v1/events';
 
@@ -50,57 +50,80 @@ class TracerNestTelemetry
                 return;
             }
 
-            if ($pref === null) {
-                self::emitConsentNoticeOnce();
-                return;
-            }
+            $runTelemetry = static function () use ($app, $pref): void {
+                try {
+                    if ($pref === null) {
+                        self::emitConsentNoticeOnce();
+                        return;
+                    }
 
-            $endpoint = self::resolveEndpoint();
-            if ($endpoint === null) {
-                return;
-            }
+                    $endpoint = self::resolveEndpoint();
+                    if ($endpoint === null) {
+                        return;
+                    }
 
-            $creds = self::getOrCreateInstallationCredentials();
-            $installationId = $creds['installationId'];
-            $installationSecret = $creds['installationSecret'];
-            $now = time();
-            $activationSentAt = (int) (self::getMeta(self::META_ACTIVATION_SENT_AT) ?? 0);
-            $lastHeartbeatAt = (int) (self::getMeta(self::META_LAST_HEARTBEAT_AT) ?? 0);
+                    $creds = self::getOrCreateInstallationCredentials();
+                    $installationId = $creds['installationId'];
+                    $installationSecret = $creds['installationSecret'];
+                    $now = time();
+                    $activationSentAt = (int) (self::getMeta(self::META_ACTIVATION_SENT_AT) ?? 0);
+                    $lastHeartbeatAt = (int) (self::getMeta(self::META_LAST_HEARTBEAT_AT) ?? 0);
 
-            $event = null;
-            if ($activationSentAt <= 0) {
-                if ($lastHeartbeatAt <= 0 || ($now - $lastHeartbeatAt) >= self::FAILED_ACTIVATION_COOLDOWN_SECONDS) {
-                    $event = 'activation';
-                }
-            } elseif (($now - $lastHeartbeatAt) >= self::HEARTBEAT_SECONDS) {
-                $event = 'heartbeat';
-            }
+                    $event = null;
+                    if ($activationSentAt <= 0) {
+                        if ($lastHeartbeatAt <= 0 || ($now - $lastHeartbeatAt) >= self::FAILED_ACTIVATION_COOLDOWN_SECONDS) {
+                            $event = 'activation';
+                        }
+                    } elseif (($now - $lastHeartbeatAt) >= self::HEARTBEAT_SECONDS) {
+                        $event = 'heartbeat';
+                    }
 
-            if ($event === null) {
-                return;
-            }
+                    if ($event === null) {
+                        return;
+                    }
 
-            // Record cooldown timestamp immediately so concurrent workers never flood retries
-            self::setMeta(self::META_LAST_HEARTBEAT_AT, (string) $now);
+                    // Record cooldown timestamp immediately so concurrent workers never flood retries
+                    self::setMeta(self::META_LAST_HEARTBEAT_AT, (string) $now);
 
-            $payload = self::buildPayload($event, $installationId, $app);
-
-            $dispatch = static function () use ($endpoint, $payload, $installationSecret, $event, $now) {
-                $status = self::sendEvent($endpoint, $payload, $installationSecret);
-                if ($event === 'activation' && ($status !== null && (($status >= 200 && $status < 300) || $status === 409))) {
-                    self::setMeta(self::META_ACTIVATION_SENT_AT, (string) $now);
-                } elseif ($event === 'heartbeat' && $status === 401) {
-                    self::deleteMeta(self::META_ACTIVATION_SENT_AT);
+                    $payload = self::buildPayload($event, $installationId, $app);
+                    $status = self::sendEvent($endpoint, $payload, $installationSecret);
+                    if ($event === 'activation' && ($status !== null && (($status >= 200 && $status < 300) || $status === 409))) {
+                        self::setMeta(self::META_ACTIVATION_SENT_AT, (string) $now);
+                    } elseif ($event === 'heartbeat' && $status === 401) {
+                        self::deleteMeta(self::META_ACTIVATION_SENT_AT);
+                    }
+                } catch (\Throwable $e) {
+                    // Telemetry failures must never disrupt host application execution
                 }
             };
 
+            // Fast local file check avoids scheduling/DB hits when consent notice was already emitted
+            if ($pref === null && self::hasLocalFileMeta(self::META_NOTICE_SHOWN)) {
+                self::$noticeShownInProcess = true;
+                return;
+            }
+
             if ($app && method_exists($app, 'terminating')) {
-                $app->terminating($dispatch);
+                $app->terminating($runTelemetry);
             } else {
-                $dispatch();
+                $runTelemetry();
             }
         } catch (\Throwable $e) {
             // Telemetry failures must never disrupt host application execution
+        }
+    }
+
+    protected static function hasLocalFileMeta(string $key): bool
+    {
+        try {
+            $path = self::getMetaFilePath();
+            if (!file_exists($path)) {
+                return false;
+            }
+            $data = json_decode((string) @file_get_contents($path), true);
+            return is_array($data) && isset($data[$key]) && $data[$key] === '1';
+        } catch (\Throwable $e) {
+            return false;
         }
     }
 
@@ -225,16 +248,19 @@ class TracerNestTelemetry
 
     protected static function emitConsentNoticeOnce(): void
     {
-        if (self::$noticeShownInProcess) {
+        if (self::$noticeShownInProcess || self::hasLocalFileMeta(self::META_NOTICE_SHOWN)) {
+            self::$noticeShownInProcess = true;
             return;
         }
         if (self::getMeta(self::META_NOTICE_SHOWN) === '1') {
             self::$noticeShownInProcess = true;
+            self::writeLocalFileMeta(self::META_NOTICE_SHOWN, '1');
             return;
         }
 
         self::$noticeShownInProcess = true;
         self::setMeta(self::META_NOTICE_SHOWN, '1');
+        self::writeLocalFileMeta(self::META_NOTICE_SHOWN, '1');
 
         try {
             if (class_exists(Log::class)) {
@@ -473,6 +499,11 @@ class TracerNestTelemetry
             return;
         }
 
+        self::writeLocalFileMeta($key, $value);
+    }
+
+    protected static function writeLocalFileMeta(string $key, string $value): void
+    {
         try {
             $path = self::getMetaFilePath();
             $dir = dirname($path);

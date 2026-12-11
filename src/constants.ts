@@ -4,6 +4,8 @@
 
 export const DEFAULT_APP_TITLE = 'TracerNest-Logger Console';
 export const DEFAULT_BASE_PATH = '/tracernest-logger';
+export const DEFAULT_BUFFER_SIZE = 5000;
+export const DEFAULT_MAX_PERSISTED_LOGS = 5000;
 export const DEFAULT_DATA_DIR = './.tracernest';
 export const DEFAULT_SQL_PATH = './.tracernest/tracernest-logger.sql';
 export const DEFAULT_SQLITE_PATH = './.tracernest/tracernest-logger.sqlite';
