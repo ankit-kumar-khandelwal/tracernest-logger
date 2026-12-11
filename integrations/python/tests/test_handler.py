@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from build_dist import build_distributions, verify_distributions  # noqa: E402
 from tracernest_handler import TracerNestHandler, __version__  # noqa: E402
 
 
@@ -67,6 +69,15 @@ class TestTracerNestHandler(unittest.TestCase):
         match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, flags=re.MULTILINE)
         self.assertIsNotNone(match, "pyproject.toml must declare version")
         self.assertEqual(__version__, match.group(1))
+
+    def test_zero_dependency_wheel_and_sdist_build(self) -> None:
+        py_dir = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            whl, sdist = build_distributions(py_dir, Path(tmp_dir))
+            self.assertTrue(whl.exists())
+            self.assertTrue(sdist.exists())
+            verified_ver = verify_distributions(Path(tmp_dir))
+            self.assertEqual(verified_ver, __version__)
 
     def test_queue_saturation_drops_without_blocking(self) -> None:
         with patch("urllib.request.urlopen", side_effect=OSError("offline")):

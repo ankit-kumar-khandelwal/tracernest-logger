@@ -9,14 +9,20 @@ Profile is optional; when present, use a full HTTPS URL.
 **Role:** Senior SEO Executive • Webanix Solutions
 **Focus:** SEO Advisor & Reach Analyst
 **Quote:** Conducted a comprehensive SEO analysis of TracerNest.info, identifying keyword opportunities, technical SEO improvements, content optimization strategies, and recommendations to improve organic visibility and search engine reach.
-<!-- 
-## Priya Patel
-**Role:** Staff Platform & DevOps Engineer • Kubernetes Specialist
-**Focus:** Database Migration & Stress Testing
-**Quote:** Advised on the SQLite-to-MySQL auto-migration pipeline. We tested heavy schema DDL operations and concurrent log writes; TracerNest migrated historical entries without dropping a single log frame.
-**Profile:** https://www.linkedin.com/in/ankit-khandelwal-3068a9194/
 
-## Rohan Mehta
+## Mohd Danish
+**Role:** Software Developer
+**Focus:** Node JS Package Integration, Production Deployment, and Performance Testing
+**Quote:** Contributed to the integration and testing of TracerNest within node js applications, focusing on production compatibility, logging reliability, performance optimization, and real-world application stability.
+**Profile:** [LinkedIn](https://www.linkedin.com/in/mohd-danish-2a2484207/)
+
+## Mohsin Khan
+**Role:** Senior PHP & Laravel Developer
+**Focus:** Laravel Package Integration, Production Deployment, and Performance Testing
+**Quote:** Contributed to the integration and testing of TracerNest within Laravel applications, focusing on production compatibility, logging reliability, performance optimization, and real-world application stability.
+**Profile:** [LinkedIn](https://www.linkedin.com/in/mohsin-khan-b826231b8/)
+
+<!-- ## Rohan Mehta
 **Role:** Lead Full-Stack Architect • Open-Source Contributor
 **Focus:** Dashboard UX & Errsole Ergonomics
 **Quote:** Collaborated on the embedded dashboard filtering shortcuts, keyboard navigations, and dark-mode contrast. Having Errsole-level log discovery with zero third-party dependencies is a massive win for Node.js teams.
@@ -26,4 +32,4 @@ Profile is optional; when present, use a full HTTPS URL.
 **Role:** Principal Application Security Engineer • Cloud Sec
 **Focus:** AES-256-GCM Vault & Zero-Port Audit
 **Quote:** Reviewed the cryptographic envelope architecture and zero-port pipeline. The decision to use local authenticated AES-256-GCM encryption with strict file permissions on .master.key adheres to enterprise zero-trust principles.
-**Profile:** https://www.linkedin.com/in/ankit-khandelwal-3068a9194/ -->
+**Profile:** https://www.linkedin.com/in/ankit-khandelwal-3068a9194/ --> 

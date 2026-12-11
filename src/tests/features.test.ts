@@ -677,4 +677,7 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(syncWorkflow.includes('Wait for NPM Registry Propagation'), 'Sync workflow must wait for npm CDN propagation after build & publish completes');
   ok(syncWorkflow.includes('Synchronize Go and Python Integration Tags'), 'Sync workflow must backfill both Go and Python integration tags');
   ok(syncWorkflow.includes('PY_TAG="integrations/python/v${VERSION}"'), 'Sync workflow must synchronize Python integration tags');
+  ok(existsSync(join(__dirname, '../../integrations/python/build_dist.py')), 'Python integration must include zero-dependency stdlib distribution builder');
+  ok(!goWorkflow.includes('workflow_run.head_sha') && !pyWorkflow.includes('workflow_run.head_sha') && !syncWorkflow.includes('workflow_run.head_sha'), 'Workflows must never check out untrusted workflow_run.head_sha refs (Scorecard Dangerous-Workflow)');
+  ok(!/\bpip\b/.test(pyWorkflow) && pyWorkflow.includes('build_dist.py'), 'Python workflow must build, verify, and publish with zero external pip dependencies (Scorecard Pinned-Dependencies)');
 });
