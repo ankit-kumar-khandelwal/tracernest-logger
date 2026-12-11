@@ -2,22 +2,22 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "tracernest-logger@2.1.6",
-  "documentNamespace": "http://spdx.org/spdxdocs/tracernest-logger-2.1.6-5828ab2e-8148-4305-a22d-c7badc53538b",
+  "name": "tracernest-logger@2.1.7",
+  "documentNamespace": "http://spdx.org/spdxdocs/tracernest-logger-2.1.7-5828ab2e-8148-4305-a22d-c7badc53538b",
   "creationInfo": {
-    "created": "2026-12-11T07:05:00.000Z",
+    "created": "2026-12-11T09:12:00.000Z",
     "creators": [
       "Tool: npm/cli-11.8.0"
     ]
   },
   "documentDescribes": [
-    "SPDXRef-Package-tracernest-logger-2.1.6"
+    "SPDXRef-Package-tracernest-logger-2.1.7"
   ],
   "packages": [
     {
       "name": "tracernest-logger",
-      "SPDXID": "SPDXRef-Package-tracernest-logger-2.1.6",
-      "versionInfo": "2.1.6",
+      "SPDXID": "SPDXRef-Package-tracernest-logger-2.1.7",
+      "versionInfo": "2.1.7",
       "packageFileName": "",
       "description": "Zero-dependency, high-security Node.js application telemetry logger, live trace monitor & ops dashboard with encrypted SQL storage, RBAC, HTTP interception, real client IP extraction, and graceful shutdown",
       "primaryPackagePurpose": "LIBRARY",
@@ -29,7 +29,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/tracernest-logger@2.1.6"
+          "referenceLocator": "pkg:npm/tracernest-logger@2.1.7"
         }
       ]
     }
@@ -37,7 +37,7 @@
   "relationships": [
     {
       "spdxElementId": "SPDXRef-DOCUMENT",
-      "relatedSpdxElement": "SPDXRef-Package-tracernest-logger-2.1.6",
+      "relatedSpdxElement": "SPDXRef-Package-tracernest-logger-2.1.7",
       "relationshipType": "DESCRIBES"
     }
   ]

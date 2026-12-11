@@ -135,20 +135,22 @@ $registerRoutes = function () {
     Route::delete('/api/excluded-routes/{id}', [TracerNestController::class, 'deleteExcludedRoute']);
 };
 
-// Mount routes under resolved prefix (or root if empty), skipping CSRF token middleware
-// since TracerNest endpoints authenticate via signed HttpOnly cookies / Bearer tokens.
-$csrfMiddlewares = [
+// Mount routes under resolved prefix (or root if empty), skipping CSRF and PHP session
+// middleware so exclusive session file locks never block concurrent API or metrics calls.
+$excludedMiddlewares = [
     \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
     \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
 ];
 
 if ($pathPrefix !== '') {
-    Route::prefix($pathPrefix)->withoutMiddleware($csrfMiddlewares)->group($registerRoutes);
+    Route::prefix($pathPrefix)->withoutMiddleware($excludedMiddlewares)->group($registerRoutes);
 
     // Optional Direct Root Fallbacks for Microservice Ingestion
     // Prevents 404 when callers post directly to /api/logs/ingest without prefix
     if (config('tracernest.expose_root_api', true)) {
-        Route::withoutMiddleware($csrfMiddlewares)->group(function () {
+        Route::withoutMiddleware($excludedMiddlewares)->group(function () {
             Route::post('/api/logs/ingest', [TracerNestController::class, 'ingest']);
             Route::post('/api/ingest', [TracerNestController::class, 'ingest']);
             Route::match(['get', 'post'], '/api/orders', [TracerNestController::class, 'simulateOrderApi']);
@@ -158,5 +160,5 @@ if ($pathPrefix !== '') {
         });
     }
 } else {
-    Route::withoutMiddleware($csrfMiddlewares)->group($registerRoutes);
+    Route::withoutMiddleware($excludedMiddlewares)->group($registerRoutes);
 }

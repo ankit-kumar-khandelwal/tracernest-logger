@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.7] - 2026-12-11
+
+### Performance & Reliability
+- **Instant Laravel Analytics & Non-Blocking SSE Streaming (`integrations/laravel/TracerNestController.php`, `integrations/laravel/routes.php`, `src/ui/dashboard-html.ts`):**
+  - Eliminated >50s Laravel analytics stalls on `/api/metrics`, `/api/health`, and `/api/runtime/metrics` caused by `streamLogs()` holding exclusive PHP session locks and spinning in a 60-second loop across single-worker servers (`php artisan serve`).
+  - Stripped `StartSession`, `ShareErrorsFromSession`, and CSRF middlewares from TracerNest Laravel routes via `withoutMiddleware(...)`, closed active PHP sessions immediately inside `streamLogs()`, switched to instant burst/4s rollover streaming with `event: reconnect` + `since` cursor continuation in `src/ui/dashboard-html.ts`, and memoized `resolveSigningSecret()`.
+  - Added 2-second micro-caching (`getCachedAnalytics`) for Laravel `health()`, `metrics()`, and `runtimeMetrics()`, and updated `runtimeMetrics()` to parse durations from compact log `message` strings (`limit(30)`) rather than loading and JSON-decoding full `metadata` blobs.
+- **Multi-Stack Release Automation & Workflows (`.github/workflows/go-integration.yml`, `python-integration.yml`, `sync-github-packages.yml`):**
+  - Added SHA-pinned CI and automated npm-synchronized release workflows for Go (`integrations/go/v<VERSION>` submodule tags + proxy warming + unit tests) and Python (`integrations/python/v<VERSION>` tags, wheel/sdist builds, unit tests, and optional PyPI upload).
+  - Updated `sync-github-packages.yml` to wait for npm registry propagation after `Publish Package with Provenance` completes and synchronize Go submodule tags.
+
+---
+
 ## [2.1.6] - 2026-12-11
 
 ### Performance & Middleware Optimization

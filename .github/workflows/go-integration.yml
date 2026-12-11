@@ -1,0 +1,280 @@
+name: Go Integration CI & Release
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "integrations/go/**"
+      - ".github/workflows/go-integration.yml"
+
+  push:
+    branches:
+      - main
+    paths:
+      - "integrations/go/**"
+      - ".github/workflows/go-integration.yml"
+      - "package.json"
+
+  workflow_run:
+    workflows:
+      - "Publish Package with Provenance"
+    types:
+      - completed
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional semver release version (defaults to package.json version)"
+        required: false
+        type: string
+      force_retag:
+        description: "Update existing Go integration tag ref if commit differs"
+        required: false
+        default: false
+        type: boolean
+
+permissions: read-all
+
+concurrency:
+  group: go-integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Vet & Test Go Module
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: integrations/go/go.mod
+          cache-dependency-path: integrations/go/go.mod
+
+      - name: Verify Go Environment & Module
+        working-directory: integrations/go
+        run: |
+          go version
+          go mod verify
+          go vet ./...
+
+      - name: Run Go Unit Tests
+        working-directory: integrations/go
+        run: go test -v -race ./...
+
+  release:
+    name: Tag & Publish Go Module Release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
+      SOURCE_PACKAGE: tracernest-logger
+      SOURCE_REGISTRY: https://registry.npmjs.org
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: integrations/go/go.mod
+          cache-dependency-path: integrations/go/go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Resolve Release Version & Target Commit
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+
+          RAW_VERSION="${INPUT_VERSION:-$(node -p "require('./package.json').version")}"
+          VERSION="${RAW_VERSION#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          MODULE_PATH=$(awk '/^module / { print $2; exit }' integrations/go/go.mod)
+          echo "module_path=$MODULE_PATH" >> "$GITHUB_OUTPUT"
+
+          GO_TAG="integrations/go/v${VERSION}"
+          echo "go_tag=$GO_TAG" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            for attempt in $(seq 1 12); do
+              if npm view "${SOURCE_PACKAGE}@${VERSION}" version --registry="$SOURCE_REGISTRY" >/dev/null 2>&1; then
+                break
+              fi
+              echo "Waiting for ${SOURCE_PACKAGE}@${VERSION} on npm (attempt ${attempt}/12)..."
+              sleep 10
+            done
+          fi
+
+          GIT_HEAD=$(npm view "${SOURCE_PACKAGE}@${VERSION}" gitHead --registry="$SOURCE_REGISTRY" 2>/dev/null || true)
+          if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            GIT_HEAD="$WORKFLOW_SHA"
+          fi
+
+          echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          echo "git_head=$GIT_HEAD" >> "$GITHUB_OUTPUT"
+
+      - name: Create Go Module Integration Tag & GitHub Release
+        if: steps.meta.outputs.release_ready == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          GO_TAG: ${{ steps.meta.outputs.go_tag }}
+          MODULE_PATH: ${{ steps.meta.outputs.module_path }}
+          GIT_HEAD: ${{ steps.meta.outputs.git_head }}
+          FORCE_RETAG: ${{ inputs.force_retag || 'false' }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::RELEASE_SYNC_TOKEN or GITHUB_TOKEN is required to push Go integration tags and releases."
+            exit 1
+          fi
+
+          # Verify Go module major version suffix matches release major version
+          MOD_MAJOR="${MODULE_PATH##*/v}"
+          VER_MAJOR="${VERSION%%.*}"
+          if [[ "$MOD_MAJOR" =~ ^[0-9]+$ ]] && [[ "$MOD_MAJOR" != "$VER_MAJOR" ]]; then
+            echo "::warning::Go module suffix /v${MOD_MAJOR} does not match npm major version ${VER_MAJOR}; skipping tag ${GO_TAG}."
+            exit 0
+          fi
+
+          TAG_CREATED=false
+          TAG_UPDATED=false
+          ERROR_FILE=$(mktemp)
+          if REF_JSON=$(gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" 2>"$ERROR_FILE"); then
+            OBJ_TYPE=$(echo "$REF_JSON" | jq -r '.object.type // "commit"')
+            OBJ_SHA=$(echo "$REF_JSON" | jq -r '.object.sha // ""')
+            if [[ "$OBJ_TYPE" == "tag" ]] && [[ -n "$OBJ_SHA" ]]; then
+              EXISTING_COMMIT=$(gh api "repos/$GH_REPO/git/tags/$OBJ_SHA" --jq '.object.sha' 2>/dev/null || echo "$OBJ_SHA")
+            else
+              EXISTING_COMMIT="$OBJ_SHA"
+            fi
+
+            if [[ "$EXISTING_COMMIT" == "$GIT_HEAD" ]]; then
+              echo "Go integration tag $GO_TAG already points to $GIT_HEAD"
+            elif [[ "$FORCE_RETAG" == "true" ]] || ! gh release view "$GO_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$GO_TAG" \
+                -f sha="$GIT_HEAD" >/dev/null
+              echo "Updated Go integration tag $GO_TAG ($EXISTING_COMMIT -> $GIT_HEAD)"
+              TAG_UPDATED=true
+            else
+              echo "::warning::Go integration tag $GO_TAG already points to $EXISTING_COMMIT with an existing GitHub Release (use force_retag=true to move)."
+            fi
+          elif grep -q "HTTP 404" "$ERROR_FILE"; then
+            CREATE_ERR=$(mktemp)
+            if gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$GO_TAG" \
+              -f sha="$GIT_HEAD" >/dev/null 2>"$CREATE_ERR"; then
+              echo "Created Go integration tag $GO_TAG at $GIT_HEAD"
+              TAG_CREATED=true
+            elif grep -qi "Reference already exists" "$CREATE_ERR"; then
+              echo "Go integration tag $GO_TAG was already created concurrently."
+            else
+              cat "$CREATE_ERR"
+              rm -f "$CREATE_ERR" "$ERROR_FILE"
+              exit 1
+            fi
+            rm -f "$CREATE_ERR"
+          else
+            cat "$ERROR_FILE"
+            rm -f "$ERROR_FILE"
+            exit 1
+          fi
+          rm -f "$ERROR_FILE"
+
+          # Create Go integration GitHub Release if not already present
+          REL_ERR=$(mktemp)
+          if gh release view "$GO_TAG" --repo "$GH_REPO" >/dev/null 2>"$REL_ERR"; then
+            echo "Go GitHub release already exists: $GO_TAG"
+          elif grep -qiE "release not found|HTTP 404" "$REL_ERR"; then
+            NOTES_FILE=$(mktemp)
+            cat > "$NOTES_FILE" <<EOF
+          ## TracerNest Go Integration ${GO_TAG}
+
+          Zero-dependency Go \`log/slog.Handler\` release synchronized with \`tracernest-logger@${VERSION}\`.
+
+          ### Installation
+
+          \`\`\`bash
+          go get ${MODULE_PATH}@v${VERSION}
+          \`\`\`
+
+          ### Module Verification
+
+          - **Module:** \`${MODULE_PATH}\`
+          - **Tag:** \`${GO_TAG}\`
+          - **Commit:** \`${GIT_HEAD}\`
+          EOF
+
+            gh release create "$GO_TAG" \
+              --repo "$GH_REPO" \
+              --title "TracerNest Go Integration v${VERSION}" \
+              --notes-file "$NOTES_FILE" \
+              --verify-tag \
+              --latest=false
+            rm -f "$NOTES_FILE"
+          else
+            cat "$REL_ERR"
+            rm -f "$REL_ERR"
+            exit 1
+          fi
+          rm -f "$REL_ERR"
+
+          # Warm Go module proxy so proxy.golang.org indexes the new tag immediately
+          PROXY_URL="https://proxy.golang.org/${MODULE_PATH}/@v/v${VERSION}.info"
+          echo "Warming Go proxy: $PROXY_URL"
+          curl -fsSL --max-time 15 "$PROXY_URL" || echo "::notice::Go proxy indexing queued for $GO_TAG"
+
+          {
+            echo "## Go Integration Release"
+            echo ""
+            echo "- Module: \`${MODULE_PATH}\`"
+            echo "- Integration Tag: \`${GO_TAG}\`"
+            echo "- Tag Newly Created: ${TAG_CREATED}"
+            echo "- Commit: \`${GIT_HEAD}\`"
+            echo "- Install: \`go get ${MODULE_PATH}@v${VERSION}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

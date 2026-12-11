@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tracernest-logger"
+version = "2.1.7"
+description = "Zero-dependency Python logging.Handler that forwards structured logs to TracerNest Logger"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+authors = [
+  { name = "TracerNest-Logger Contributors", email = "ankit@tracernest.online" }
+]
+keywords = ["tracernest", "tracernest-logger", "logging", "telemetry", "observability"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://tracernest.info/"
+Repository = "https://github.com/ankit-kumar-khandelwal/tracernest-logger"
+Issues = "https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues"
+
+[tool.setuptools]
+py-modules = ["tracernest_handler"]

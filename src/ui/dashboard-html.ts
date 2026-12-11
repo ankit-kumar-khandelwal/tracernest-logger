@@ -3704,6 +3704,8 @@ ${brandTitleHtml}
     try { sessionStorage.removeItem('logvault_token'); } catch {}
     let currentUser = null;
     let eventSource = null;
+    let sseReconnectTimer = null;
+    let lastSseTimestamp = 0;
     let statsPollingTimer = null;
     let runtimeTimer = null;
     let statsPollInFlight = false;
@@ -3899,6 +3901,10 @@ ${brandTitleHtml}
     }
 
     function stopBackgroundStreams() {
+      if (sseReconnectTimer) {
+        clearTimeout(sseReconnectTimer);
+        sseReconnectTimer = null;
+      }
       if (eventSource) {
         try { eventSource.close(); } catch {}
         eventSource = null;
@@ -4095,16 +4101,26 @@ ${brandTitleHtml}
 
     // SSE Log Streaming (SEC-01: Uses short-lived single-use ticket or HttpOnly cookie, never long-lived bearer tokens in URL)
     async function startSSEStream() {
+      if (sseReconnectTimer) {
+        clearTimeout(sseReconnectTimer);
+        sseReconnectTimer = null;
+      }
       if (eventSource) {
         try { eventSource.close(); } catch {}
+        eventSource = null;
       }
 
       const syncBadge = document.getElementById('syncBadge');
       const syncText = document.getElementById('syncText');
-      if (syncBadge) syncBadge.className = 'sync-indicator connecting';
-      if (syncText) syncText.textContent = 'Connecting...';
+      if (syncBadge && !syncBadge.classList.contains('synced')) {
+        syncBadge.className = 'sync-indicator connecting';
+        if (syncText) syncText.textContent = 'Connecting...';
+      }
 
-      let streamUrl = \`\${BASE_PATH}/api/logs/stream\`;
+      const params = new URLSearchParams();
+      if (lastSseTimestamp > 0) {
+        params.set('since', String(lastSseTimestamp));
+      }
       try {
         const ticketRes = await apiFetch(\`\${BASE_PATH}/api/logs/stream/ticket\`, {
           method: 'POST'
@@ -4112,10 +4128,13 @@ ${brandTitleHtml}
         if (ticketRes.ok) {
           const ticketData = await ticketRes.json();
           if (ticketData?.ticket) {
-            streamUrl += \`?ticket=\${encodeURIComponent(ticketData.ticket)}\`;
+            params.set('ticket', ticketData.ticket);
           }
         }
       } catch {}
+
+      const qs = params.toString();
+      const streamUrl = \`\${BASE_PATH}/api/logs/stream\${qs ? '?' + qs : ''}\`;
 
       try {
         eventSource = new EventSource(streamUrl, { withCredentials: true });
@@ -4134,6 +4153,9 @@ ${brandTitleHtml}
           if (isPaused) return;
           try {
             const entry = JSON.parse(e.data);
+            if (entry && typeof entry.timestamp === 'number' && entry.timestamp > lastSseTimestamp) {
+              lastSseTimestamp = entry.timestamp;
+            }
             appendLog(entry);
           } catch {}
         });
@@ -4145,12 +4167,30 @@ ${brandTitleHtml}
           }
         });
 
+        eventSource.addEventListener('reconnect', (e) => {
+          try {
+            const data = JSON.parse(e.data || '{}');
+            if (typeof data?.since === 'number' && data.since > lastSseTimestamp) {
+              lastSseTimestamp = data.since;
+            }
+          } catch {}
+          if (eventSource) {
+            try { eventSource.close(); } catch {}
+            eventSource = null;
+          }
+          if (currentUser && !isPaused) {
+            sseReconnectTimer = setTimeout(() => {
+              if (currentUser && !isPaused) startSSEStream();
+            }, 2500);
+          }
+        });
+
         eventSource.onerror = () => {
           if (syncBadge) syncBadge.className = 'sync-indicator disconnected';
           if (syncText) syncText.textContent = 'Disconnected';
-          if (!isPaused && eventSource && eventSource.readyState === EventSource.CLOSED) {
-            setTimeout(() => {
-              if (!isPaused) startSSEStream();
+          if (currentUser && !isPaused && eventSource && eventSource.readyState === EventSource.CLOSED) {
+            sseReconnectTimer = setTimeout(() => {
+              if (currentUser && !isPaused) startSSEStream();
             }, 3000);
           }
         };

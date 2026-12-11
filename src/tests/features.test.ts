@@ -586,6 +586,12 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(controllerPhp.includes('str_starts_with($val, \'-\')'), 'parseBytes() must safely handle unlimited memory_limit (-1) without division/negative errors');
   ok(controllerPhp.includes('verifiedSchemas'), 'Controller must cache schema verification across requests');
   ok(controllerPhp.includes('clearExcludedRoutesCache'), 'Excluded route mutations must invalidate middleware cache');
+  ok(routesPhp.includes('StartSession::class'), 'Laravel routes must strip StartSession to eliminate concurrent PHP session file lock contention');
+  ok(controllerPhp.includes('getCachedAnalytics'), 'Controller must micro-cache health/metrics/runtimeMetrics analytics');
+  ok(controllerPhp.includes('session_write_close()'), 'streamLogs() must release PHP session lock immediately');
+  ok(controllerPhp.includes("PHP_SAPI === 'cli-server'"), 'streamLogs() must avoid blocking single-worker php artisan serve');
+  ok(controllerPhp.includes("event: reconnect"), 'streamLogs() must emit cursor-based reconnect rollover events');
+  ok(controllerPhp.includes("->select('message')"), 'runtimeMetrics() must select only lightweight message column instead of full metadata blobs');
 
   // Optional PHP CLI syntax lint on all Laravel PHP files when php is installed
   for (const phpFile of ['TracerNestMiddleware.php', 'TracerNestController.php', 'TracerNestInstaller.php', 'TracerNestTelemetry.php', 'routes.php']) {
@@ -604,6 +610,8 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(html.includes('let statsPollInFlight = false;'), 'Dashboard must guard against overlapping stats/health polls');
   ok(html.includes('let runtimeMetricsInFlight = false;'), 'Dashboard must guard against overlapping runtime metrics polls');
   ok(!html.includes('setTimeout(refreshRuntimeMetrics, 800);'), 'Dashboard must not fire redundant unconditional startup runtime metrics timer');
+  ok(html.includes('let sseReconnectTimer = null;'), 'Dashboard must manage bounded SSE reconnect timer');
+  ok(html.includes("addEventListener('reconnect'"), 'Dashboard must handle seamless SSE cursor reconnect rollover');
 
   const scriptStartTag = '<script>';
   const scriptEndTag = '</script>';
@@ -632,4 +640,41 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   const changelogMd = readFileSync(join(__dirname, '../../CHANGELOG.md'), 'utf8');
   strictEqual(sbomJson.packages?.[0]?.versionInfo, pkgJson.version, 'SBOM versionInfo must match package.json');
   ok(changelogMd.includes(`## [${pkgJson.version}]`), 'CHANGELOG.md must include current package.json version');
+
+  // 6. Go & Python integration packaging, version sync, unit tests, and automated release tag workflows
+  const workflowsDir = join(__dirname, '../../.github/workflows');
+  const goWorkflow = readFileSync(join(workflowsDir, 'go-integration.yml'), 'utf8');
+  const pyWorkflow = readFileSync(join(workflowsDir, 'python-integration.yml'), 'utf8');
+  const syncWorkflow = readFileSync(join(workflowsDir, 'sync-github-packages.yml'), 'utf8');
+  const goMod = readFileSync(join(__dirname, '../../integrations/go/go.mod'), 'utf8');
+  const goSrc = readFileSync(join(__dirname, '../../integrations/go/tracernest.go'), 'utf8');
+  const goReadme = readFileSync(join(__dirname, '../../integrations/go/README.md'), 'utf8');
+  const pyproject = readFileSync(join(__dirname, '../../integrations/python/pyproject.toml'), 'utf8');
+  const pySrc = readFileSync(join(__dirname, '../../integrations/python/tracernest_handler.py'), 'utf8');
+  const pyReadme = readFileSync(join(__dirname, '../../integrations/python/README.md'), 'utf8');
+
+  ok(goMod.includes('/integrations/go/v2'), 'Go module must retain /v2 major suffix');
+  ok(goSrc.includes(`const Version = "${pkgJson.version}"`), 'Go tracernest.go Version constant must match package.json');
+  ok(goReadme.includes(`@v${pkgJson.version}`), 'Go README.md install command must match package.json version');
+  ok(existsSync(join(__dirname, '../../integrations/go/tracernest_test.go')), 'Go integration tests must exist');
+  ok(existsSync(join(__dirname, '../../integrations/python/tests/test_handler.py')), 'Python integration tests must exist');
+  ok(pyproject.includes(`version = "${pkgJson.version}"`), 'Python pyproject.toml version must match package.json');
+  ok(pySrc.includes(`__version__ = "${pkgJson.version}"`), 'Python tracernest_handler.py __version__ must match package.json');
+  ok(pyReadme.includes(`v${pkgJson.version}/tracernest_logger-${pkgJson.version}`), 'Python README.md wheel URL must match package.json version');
+  ok(pyproject.includes('dependencies = []'), 'Python integration must keep zero external dependencies');
+  ok(goWorkflow.includes('"Publish Package with Provenance"'), 'Go workflow must trigger after npm build & publish workflow');
+  ok(goWorkflow.includes('- "package.json"'), 'Go workflow push trigger must watch package.json version upgrades');
+  ok(goWorkflow.includes("github.event_name == 'push'"), 'Go workflow release job must tag upgrades pushed directly to main');
+  ok(goWorkflow.includes('secrets.RELEASE_SYNC_TOKEN || github.token'), 'Go workflow must fall back to github.token when RELEASE_SYNC_TOKEN is unset');
+  ok(goWorkflow.includes('git/refs/tags/$GO_TAG'), 'Go workflow must support updating stale un-released Go tags');
+  ok(goWorkflow.includes('integrations/go/v${VERSION}'), 'Go workflow must create submodule integration tags');
+  ok(pyWorkflow.includes('"Publish Package with Provenance"'), 'Python workflow must trigger after npm build & publish workflow');
+  ok(pyWorkflow.includes('- "package.json"'), 'Python workflow push trigger must watch package.json version upgrades');
+  ok(pyWorkflow.includes("github.event_name == 'push'"), 'Python workflow release job must tag upgrades pushed directly to main');
+  ok(pyWorkflow.includes('secrets.RELEASE_SYNC_TOKEN || github.token'), 'Python workflow must fall back to github.token when RELEASE_SYNC_TOKEN is unset');
+  ok(pyWorkflow.includes('git/refs/tags/$PY_TAG'), 'Python workflow must support updating stale un-released Python tags');
+  ok(pyWorkflow.includes('integrations/python/v${VERSION}'), 'Python workflow must create integration release tags');
+  ok(syncWorkflow.includes('Wait for NPM Registry Propagation'), 'Sync workflow must wait for npm CDN propagation after build & publish completes');
+  ok(syncWorkflow.includes('Synchronize Go and Python Integration Tags'), 'Sync workflow must backfill both Go and Python integration tags');
+  ok(syncWorkflow.includes('PY_TAG="integrations/python/v${VERSION}"'), 'Sync workflow must synchronize Python integration tags');
 });

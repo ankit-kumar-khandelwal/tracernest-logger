@@ -1,6 +1,6 @@
 # TracerNest Logger Architecture
 
-> **Package:** `tracernest-logger` (`v2.1.6`) · **License:** Apache-2.0 · **Runtime:** Node.js `>=22.5.0` (Zero Third-Party Runtime Dependencies)  
+> **Package:** `tracernest-logger` (`v2.1.7`) · **License:** Apache-2.0 · **Runtime:** Node.js `>=22.5.0` (Zero Third-Party Runtime Dependencies)  
 > **Quick Navigation:** [Overview & Design Invariants](#1-overview--design-invariants) · [System Topology](#2-system-topology) · [Initialization Lifecycle](#3-initialization-lifecycle) · [Core Ingestion & Tracing Pipeline](#4-core-ingestion--tracing-pipeline) · [Storage & Encryption Engine](#5-storage--encryption-engine) · [Security, RBAC & Anti-Abuse](#6-security-rbac--anti-abuse) · [Embedded Dashboard & Server](#7-embedded-dashboard--server) · [Alerting & Lifecycle Management](#8-alerting--lifecycle-management) · [Framework Adapters & Laravel Bridge](#9-framework-adapters--laravel-bridge) · [Opt-In Telemetry Collector](#10-opt-in-telemetry-collector) · [Deployment & Supply-Chain Security](#11-deployment--supply-chain-security)
 
 ---
@@ -232,7 +232,7 @@ flowchart LR
 
 - **Fastify ([`src/middleware/fastify.ts`](src/middleware/fastify.ts)):** Hooks request/reply lifecycles using private `Symbol` metadata keys (`tracernest.startTime`, `tracernest.traceCtx`, `tracernest.resBody`) and optionally mounts the dashboard routes on the same Fastify instance.
 - **NestJS ([`src/middleware/nestjs.ts`](src/middleware/nestjs.ts)):** Duck-types `ExecutionContext` and `CallHandler` cleanly with zero `@nestjs/common` or `rxjs` imports.
-- **Laravel Bridge ([`integrations/laravel/`](integrations/laravel/)):** Auto-discovered via Composer (`TracerNest\TracerNestServiceProvider`), scaffolding `TracerNestController.php`, `TracerNestMiddleware.php`, `TracerNestMonologHandler.php`, `TracerNestTelemetry.php`, `routes.php`, and the `php artisan tracernest:install` command.
+- **Laravel Bridge ([`integrations/laravel/`](integrations/laravel/)):** Auto-discovered via Composer (`TracerNest\TracerNestServiceProvider`), scaffolding `TracerNestController.php` (with session-lock-free routes, instant `cli-server` SSE rollover, and 2s micro-cached analytics), `TracerNestMiddleware.php` (non-blocking `terminate()` persistence), `TracerNestMonologHandler.php`, `TracerNestTelemetry.php`, `routes.php`, and the `php artisan tracernest:install` command.
 
 ---
 

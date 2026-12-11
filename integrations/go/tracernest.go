@@ -24,6 +24,9 @@ import (
 	"time"
 )
 
+// Version is the synchronized TracerNest Go integration release version.
+const Version = "2.1.7"
+
 type Config struct {
 	Endpoint      string
 	APIKey        string

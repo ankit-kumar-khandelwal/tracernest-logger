@@ -1,0 +1,333 @@
+name: Python Integration CI & Release
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "integrations/python/**"
+      - ".github/workflows/python-integration.yml"
+
+  push:
+    branches:
+      - main
+    paths:
+      - "integrations/python/**"
+      - ".github/workflows/python-integration.yml"
+      - "package.json"
+
+  workflow_run:
+    workflows:
+      - "Publish Package with Provenance"
+    types:
+      - completed
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional semver release version (defaults to package.json version)"
+        required: false
+        type: string
+      force_retag:
+        description: "Update existing Python integration tag ref if commit differs"
+        required: false
+        default: false
+        type: boolean
+
+permissions: read-all
+
+concurrency:
+  group: python-integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Test & Build Python Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Run Python Unit Tests
+        working-directory: integrations/python
+        shell: bash
+        run: python -m unittest discover -s tests -v
+
+      - name: Sync Version & Build Wheel / Sdist
+        working-directory: integrations/python
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          RAW_VERSION="${INPUT_VERSION:-$(node -p "require('../../package.json').version")}"
+          export TARGET_VERSION="${RAW_VERSION#v}"
+
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          ver = os.environ["TARGET_VERSION"]
+          pyproject = Path("pyproject.toml")
+          content = pyproject.read_text(encoding="utf-8")
+          updated = re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{ver}"', content, count=1, flags=re.M)
+          pyproject.write_text(updated, encoding="utf-8")
+
+          mod = Path("tracernest_handler.py")
+          mod_text = mod.read_text(encoding="utf-8")
+          mod_updated = re.sub(r'^__version__\s*=\s*"[^"]+"', f'__version__ = "{ver}"', mod_text, count=1, flags=re.M)
+          mod.write_text(mod_updated, encoding="utf-8")
+          PY
+
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Smoke Test Built Wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --no-deps integrations/python/dist/*.whl
+          cd "$RUNNER_TEMP"
+          python -c "import tracernest_handler; print('Loaded tracernest_handler', tracernest_handler.__version__)"
+
+      - name: Upload Python Distribution Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-integration-dist
+          path: integrations/python/dist/
+          retention-days: 7
+
+  release:
+    name: Tag & Publish Python Integration Release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
+      SOURCE_PACKAGE: tracernest-logger
+      SOURCE_REGISTRY: https://registry.npmjs.org
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Download Python Distribution Artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: python-integration-dist
+          path: python-dist
+
+      - name: Resolve Release Version & Target Commit
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+
+          RAW_VERSION="${INPUT_VERSION:-$(node -p "require('./package.json').version")}"
+          VERSION="${RAW_VERSION#v}"
+          PY_TAG="integrations/python/v${VERSION}"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "py_tag=$PY_TAG" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            for attempt in $(seq 1 12); do
+              if npm view "${SOURCE_PACKAGE}@${VERSION}" version --registry="$SOURCE_REGISTRY" >/dev/null 2>&1; then
+                break
+              fi
+              echo "Waiting for ${SOURCE_PACKAGE}@${VERSION} on npm (attempt ${attempt}/12)..."
+              sleep 10
+            done
+          fi
+
+          GIT_HEAD=$(npm view "${SOURCE_PACKAGE}@${VERSION}" gitHead --registry="$SOURCE_REGISTRY" 2>/dev/null || true)
+          if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            GIT_HEAD="$WORKFLOW_SHA"
+          fi
+
+          echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          echo "git_head=$GIT_HEAD" >> "$GITHUB_OUTPUT"
+
+      - name: Create Python Integration Tag & GitHub Release
+        if: steps.meta.outputs.release_ready == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          PY_TAG: ${{ steps.meta.outputs.py_tag }}
+          GIT_HEAD: ${{ steps.meta.outputs.git_head }}
+          FORCE_RETAG: ${{ inputs.force_retag || 'false' }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::RELEASE_SYNC_TOKEN or GITHUB_TOKEN is required to push Python integration tags and releases."
+            exit 1
+          fi
+
+          TAG_CREATED=false
+          TAG_UPDATED=false
+          ERROR_FILE=$(mktemp)
+          if REF_JSON=$(gh api "repos/$GH_REPO/git/ref/tags/$PY_TAG" 2>"$ERROR_FILE"); then
+            OBJ_TYPE=$(echo "$REF_JSON" | jq -r '.object.type // "commit"')
+            OBJ_SHA=$(echo "$REF_JSON" | jq -r '.object.sha // ""')
+            if [[ "$OBJ_TYPE" == "tag" ]] && [[ -n "$OBJ_SHA" ]]; then
+              EXISTING_COMMIT=$(gh api "repos/$GH_REPO/git/tags/$OBJ_SHA" --jq '.object.sha' 2>/dev/null || echo "$OBJ_SHA")
+            else
+              EXISTING_COMMIT="$OBJ_SHA"
+            fi
+
+            if [[ "$EXISTING_COMMIT" == "$GIT_HEAD" ]]; then
+              echo "Python integration tag $PY_TAG already points to $GIT_HEAD"
+            elif [[ "$FORCE_RETAG" == "true" ]] || ! gh release view "$PY_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$PY_TAG" \
+                -f sha="$GIT_HEAD" >/dev/null
+              echo "Updated Python integration tag $PY_TAG ($EXISTING_COMMIT -> $GIT_HEAD)"
+              TAG_UPDATED=true
+            else
+              echo "::warning::Python integration tag $PY_TAG already points to $EXISTING_COMMIT with an existing GitHub Release (use force_retag=true to move)."
+            fi
+          elif grep -q "HTTP 404" "$ERROR_FILE"; then
+            CREATE_ERR=$(mktemp)
+            if gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$PY_TAG" \
+              -f sha="$GIT_HEAD" >/dev/null 2>"$CREATE_ERR"; then
+              echo "Created Python integration tag $PY_TAG at $GIT_HEAD"
+              TAG_CREATED=true
+            elif grep -qi "Reference already exists" "$CREATE_ERR"; then
+              echo "Python integration tag $PY_TAG was already created concurrently."
+            else
+              cat "$CREATE_ERR"
+              rm -f "$CREATE_ERR" "$ERROR_FILE"
+              exit 1
+            fi
+            rm -f "$CREATE_ERR"
+          else
+            cat "$ERROR_FILE"
+            rm -f "$ERROR_FILE"
+            exit 1
+          fi
+          rm -f "$ERROR_FILE"
+
+          REL_ERR=$(mktemp)
+          if gh release view "$PY_TAG" --repo "$GH_REPO" >/dev/null 2>"$REL_ERR"; then
+            echo "Python GitHub release already exists: $PY_TAG"
+          elif grep -qiE "release not found|HTTP 404" "$REL_ERR"; then
+            NOTES_FILE=$(mktemp)
+            cat > "$NOTES_FILE" <<EOF
+          ## TracerNest Python Integration ${PY_TAG}
+
+          Zero-dependency Python \`logging.Handler\` (\`tracernest_handler\`) package synchronized with \`tracernest-logger@${VERSION}\`.
+
+          ### Installation
+
+          Install directly from the release wheel:
+
+          \`\`\`bash
+          pip install https://github.com/${GH_REPO}/releases/download/integrations%2Fpython%2Fv${VERSION}/tracernest_logger-${VERSION}-py3-none-any.whl
+          \`\`\`
+
+          ### Release Details
+
+          - **Tag:** \`${PY_TAG}\`
+          - **Commit:** \`${GIT_HEAD}\`
+          - **Dependencies:** None (Python standard library only)
+          EOF
+
+            gh release create "$PY_TAG" \
+              python-dist/* \
+              --repo "$GH_REPO" \
+              --title "TracerNest Python Integration v${VERSION}" \
+              --notes-file "$NOTES_FILE" \
+              --verify-tag \
+              --latest=false
+            rm -f "$NOTES_FILE"
+          else
+            cat "$REL_ERR"
+            rm -f "$REL_ERR"
+            exit 1
+          fi
+          rm -f "$REL_ERR"
+
+      - name: Upload to PyPI (Optional when PYPI_API_TOKEN is configured)
+        if: steps.meta.outputs.release_ready == 'true'
+        shell: bash
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PY_TAG: ${{ steps.meta.outputs.py_tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "${TWINE_PASSWORD:-}" ]]; then
+            python -m pip install --upgrade twine
+            python -m twine upload --skip-existing python-dist/*
+            PYPI_STATUS="Uploaded to PyPI"
+          else
+            echo "::notice::PYPI_API_TOKEN not configured; Python wheel and sdist published via GitHub Release ${PY_TAG}."
+            PYPI_STATUS="GitHub Release only (PYPI_API_TOKEN not set)"
+          fi
+
+          {
+            echo "## Python Integration Release"
+            echo ""
+            echo "- Integration Tag: \`${PY_TAG}\`"
+            echo "- Version: \`${VERSION}\`"
+            echo "- PyPI Status: ${PYPI_STATUS}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -181,6 +181,10 @@ TRACERNEST_KEY=base64:your-laravel-app-key-here
 # Log retention TTL in days (logs older than this are automatically purged, 0 = unlimited)
 TRACERNEST_RETENTION_DAYS=30
 
+# Default production-safe log retention capacity cap (default: 5000 logs)
+TRACERNEST_BUFFER_SIZE=5000
+TRACERNEST_MAX_LOGS=5000
+
 # Maximum request & response body size captured in bytes (default: 65536 = 64KB)
 TRACERNEST_BODY_LIMIT=65536
 
@@ -206,7 +210,9 @@ TRACERNEST_ENDPOINT=http://127.0.0.1:8001/tracernest
 | `expose_root_api` | `bool` | `true` | Registers root `/api/logs/ingest` and `/api/ingest` aliases in addition to the prefixed routes, preventing 404s when microservices omit the route prefix. |
 | `exclude_routes` | `array` | `['/up', '/healthz', ...]` | Array of route paths or wildcard patterns (`'/livewire/*'`) excluded from telemetry capture. |
 | `sanitize_fields`| `array` | `['password', 'token', ...]` | Array of JSON and query parameter keys masked with `••••••••••••` before saving. |
-| `body_size_limit`| `int` | `65536` (64 KB) | Byte limit for request and response body storage to protect database and RAM overhead. |
+| `body_size_limit`   | `int` | `65536` (64 KB) | Byte limit for request and response body storage to protect database and RAM overhead. |
+| `buffer_size`       | `int` | `5000`           | Production-safe buffer capacity reference (matches `TRACERNEST_BUFFER_SIZE`). |
+| `max_persisted_logs`| `int` | `5000`           | Production-safe default cap on persisted logs when custom capacity is not set (`TRACERNEST_MAX_LOGS`). |
 | `retention_days` | `int` | `30` | Number of days to retain logs before automated expiration (`expires_at`). |
 
 ---
@@ -277,7 +283,8 @@ TracerNest registers the full operations and telemetry routing suite directly in
 | **`GET`** | `/tracernest/users` | Direct user management view | Admin |
 | **`GET`** | `/tracernest/health` | System health, database driver, memory & CPU load | Public / Operator |
 | **`GET`** | `/tracernest/api/health` | Diagnostic probe for orchestrators & monitoring | Public / Operator |
-| **`GET`** | `/tracernest/api/metrics` | Real-time throughput, error counts & peak memory stats | Operator / Admin |
+| **`GET`** | `/tracernest/api/metrics` | Real-time throughput, error counts & peak memory stats (2s micro-cached) | Operator / Admin |
+| **`GET`** | `/tracernest/api/runtime/metrics` | Real-time PHP/V8 memory & runtime latency telemetry (2s micro-cached) | Operator / Admin |
 | **`GET`** | `/tracernest/api/auth/status` | Detects first-time setup or active user state | Public |
 | **`POST`** | `/tracernest/api/auth/setup` | Provisions initial root administrator account | First-time Only |
 | **`POST`** | `/tracernest/api/auth/login` | Authenticates operator credentials & sets session cookie | Public |
@@ -405,8 +412,12 @@ A frequent requirement in production PHP environments (Docker, Laravel Forge, AW
    sudo -S service php8.2-fpm reload
    ```
 
-### Laravel Octane (FrankenPHP / RoadRunner / Swoole)
-TracerNest is fully compatible with **Laravel Octane**. Because `TracerNestMiddleware` measures durations per request using `microtime(true)` and commits directly to the active database connection, it runs non-blockingly without state leakage between Octane worker loops.
+### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.7`)
+TracerNest is engineered for sub-millisecond capture overhead and works seamlessly on `php artisan serve`, PHP-FPM, Nginx, and **Laravel Octane** (FrankenPHP / RoadRunner / Swoole):
+* **Post-Response Persistence (`terminate()`)**: `TracerNestMiddleware` computes request timings in memory (`microtime(true)`) and persists telemetry in Laravel's `terminate()` lifecycle hook **after** the HTTP response has been flushed to the client.
+* **Session-Lock-Free Dashboard APIs**: TracerNest routes strip `StartSession` and `ShareErrorsFromSession` so concurrent dashboard calls (`/api/metrics`, `/api/health`, `/api/runtime/metrics`, `/api/logs`) never serialize on PHP session file locks.
+* **Non-Blocking SSE Rollover**: `streamLogs()` closes any active PHP session (`session_write_close()`), honors single-worker `php artisan serve` (`cli-server`) with instant cursor-based `event: reconnect` handshakes instead of holding a 60-second loop, and uses 2-second micro-cached analytics (`getCachedAnalytics`) with lightweight `message`-only parsing in `runtimeMetrics()` to prevent multi-second or >50s API stalls.
+* **Upgrading Existing Scaffolded Apps**: Run `npx tracernest-install-laravel --force` after updating `tracernest-logger` to refresh published `TracerNestController.php`, `routes/tracernest.php`, and `dashboard.html` files.
 
 ### MySQL Database Tuning
 For high-traffic production workloads ($> 1,000$ requests/sec):

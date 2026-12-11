@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 60
 
     permissions:
-      contents: read
+      contents: write
       packages: write
 
     if: >-
@@ -45,6 +45,16 @@ jobs:
 
     steps:
       # ==================================================
+      # Checkout Target Ref (Wait for NPM Publish Propagation)
+      # ==================================================
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      # ==================================================
       # Setup Node.js
       # ==================================================
 
@@ -54,6 +64,27 @@ jobs:
           node-version: 24
           registry-url: https://npm.pkg.github.com
           scope: "@ankit-kumar-khandelwal"
+
+      - name: Wait for NPM Registry Propagation
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXPECTED_VERSION=$(node -p "require('./package.json').version")
+          echo "Waiting for ${SOURCE_PACKAGE}@${EXPECTED_VERSION} after build & publish completion..."
+
+          for attempt in $(seq 1 12); do
+            if npm view "${SOURCE_PACKAGE}@${EXPECTED_VERSION}" version \
+              --registry="$SOURCE_REGISTRY" > /dev/null 2>&1; then
+              echo "Detected ${SOURCE_PACKAGE}@${EXPECTED_VERSION} on public npm registry."
+              exit 0
+            fi
+            echo "Registry cache still propagating (attempt ${attempt}/12)..."
+            sleep 10
+          done
+
+          echo "::warning::${SOURCE_PACKAGE}@${EXPECTED_VERSION} was not yet listed on ${SOURCE_REGISTRY}; proceeding with published versions."
 
       # ==================================================
       # Remove Deprecated NPM Configuration
@@ -298,14 +329,14 @@ jobs:
       - name: Validate Release Authentication
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
 
         run: |
           set -euo pipefail
 
           if [[ -z "${GH_TOKEN:-}" ]]; then
 
-            echo "::error::RELEASE_SYNC_TOKEN is not configured."
+            echo "::error::RELEASE_SYNC_TOKEN or GITHUB_TOKEN is not configured."
 
             exit 1
 
@@ -324,7 +355,7 @@ jobs:
         id: releases
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
 
         run: |
           set -euo pipefail
@@ -588,6 +619,36 @@ jobs:
             fi
 
             # ----------------------------------------------
+            # Ensure Go & Python Integration Tags Exist
+            # ----------------------------------------------
+
+            if [[ -n "${GIT_HEAD:-}" ]]; then
+              GO_TAG="integrations/go/v${VERSION}"
+              if GO_MOD_B64=$(gh api "repos/$GH_REPO/contents/integrations/go/go.mod?ref=$GIT_HEAD" --jq '.content // empty' 2>/dev/null) && [[ -n "$GO_MOD_B64" ]]; then
+                MOD_PATH=$(printf '%s' "$GO_MOD_B64" | tr -d '\n' | base64 -d 2>/dev/null | awk '/^module / { print $2; exit }' || true)
+                MOD_MAJOR="${MOD_PATH##*/v}"
+                VER_MAJOR="${VERSION%%.*}"
+                if [[ ! "$MOD_MAJOR" =~ ^[0-9]+$ ]] || [[ "$MOD_MAJOR" == "$VER_MAJOR" ]]; then
+                  if ! gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" > /dev/null 2>&1; then
+                    gh api --method POST "repos/$GH_REPO/git/refs" \
+                      -f ref="refs/tags/$GO_TAG" \
+                      -f sha="$GIT_HEAD" > /dev/null 2>&1 || true
+                  fi
+                fi
+              fi
+
+              PY_TAG="integrations/python/v${VERSION}"
+              if gh api "repos/$GH_REPO/contents/integrations/python/tracernest_handler.py?ref=$GIT_HEAD" > /dev/null 2>&1 ||
+                 gh api "repos/$GH_REPO/contents/integrations/python/pyproject.toml?ref=$GIT_HEAD" > /dev/null 2>&1; then
+                if ! gh api "repos/$GH_REPO/git/ref/tags/$PY_TAG" > /dev/null 2>&1; then
+                  gh api --method POST "repos/$GH_REPO/git/refs" \
+                    -f ref="refs/tags/$PY_TAG" \
+                    -f sha="$GIT_HEAD" > /dev/null 2>&1 || true
+                fi
+              fi
+            fi
+
+            # ----------------------------------------------
             # Create GitHub Release
             # ----------------------------------------------
 
@@ -655,13 +716,101 @@ jobs:
           echo "unresolved=$UNRESOLVED" >> "$GITHUB_OUTPUT"
 
       # ==================================================
+      # Synchronize Go and Python Integration Tags
+      # ==================================================
+
+      - name: Synchronize Go and Python Integration Tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
+
+        run: |
+          set -euo pipefail
+
+          GO_TAGS_CREATED=0
+          PY_TAGS_CREATED=0
+
+          resolve_tag_commit() {
+            local tag_name="$1"
+            local ref_json obj_type obj_sha
+            if ! ref_json=$(gh api "repos/$GH_REPO/git/ref/tags/$tag_name" 2>/dev/null); then
+              return 1
+            fi
+            obj_type=$(echo "$ref_json" | jq -r '.object.type // "commit"')
+            obj_sha=$(echo "$ref_json" | jq -r '.object.sha // ""')
+            if [[ "$obj_type" == "tag" ]] && [[ -n "$obj_sha" ]]; then
+              gh api "repos/$GH_REPO/git/tags/$obj_sha" --jq '.object.sha' 2>/dev/null || echo "$obj_sha"
+            else
+              echo "$obj_sha"
+            fi
+          }
+
+          while IFS= read -r VERSION; do
+            VERSION="${VERSION#v}"
+            GIT_HEAD=$(npm view \
+              "$SOURCE_PACKAGE@$VERSION" gitHead \
+              --registry="$SOURCE_REGISTRY" 2>/dev/null || true)
+
+            if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
+              GIT_HEAD=$(resolve_tag_commit "v${VERSION}" || true)
+            fi
+
+            if [[ ! "$GIT_HEAD" =~ ^[a-fA-F0-9]{40}$ ]]; then
+              continue
+            fi
+
+            # 1. Go integration submodule tag (integrations/go/v<VERSION>)
+            GO_TAG="integrations/go/v${VERSION}"
+            if ! gh api "repos/$GH_REPO/git/ref/tags/$GO_TAG" > /dev/null 2>&1; then
+              if GO_MOD_B64=$(gh api "repos/$GH_REPO/contents/integrations/go/go.mod?ref=$GIT_HEAD" --jq '.content // empty' 2>/dev/null) && [[ -n "$GO_MOD_B64" ]]; then
+                MOD_PATH=$(printf '%s' "$GO_MOD_B64" | tr -d '\n' | base64 -d 2>/dev/null | awk '/^module / { print $2; exit }' || true)
+                MOD_MAJOR="${MOD_PATH##*/v}"
+                VER_MAJOR="${VERSION%%.*}"
+                if [[ ! "$MOD_MAJOR" =~ ^[0-9]+$ ]] || [[ "$MOD_MAJOR" == "$VER_MAJOR" ]]; then
+                  if gh api --method POST "repos/$GH_REPO/git/refs" \
+                    -f ref="refs/tags/$GO_TAG" \
+                    -f sha="$GIT_HEAD" > /dev/null 2>&1; then
+                    echo "Created Go integration tag: $GO_TAG"
+                    GO_TAGS_CREATED=$((GO_TAGS_CREATED + 1))
+                  fi
+                fi
+              fi
+            fi
+
+            # 2. Python integration release tag (integrations/python/v<VERSION>)
+            PY_TAG="integrations/python/v${VERSION}"
+            if ! gh api "repos/$GH_REPO/git/ref/tags/$PY_TAG" > /dev/null 2>&1; then
+              if gh api "repos/$GH_REPO/contents/integrations/python/tracernest_handler.py?ref=$GIT_HEAD" > /dev/null 2>&1 ||
+                 gh api "repos/$GH_REPO/contents/integrations/python/pyproject.toml?ref=$GIT_HEAD" > /dev/null 2>&1; then
+                if gh api --method POST "repos/$GH_REPO/git/refs" \
+                  -f ref="refs/tags/$PY_TAG" \
+                  -f sha="$GIT_HEAD" > /dev/null 2>&1; then
+                  echo "Created Python integration tag: $PY_TAG"
+                  PY_TAGS_CREATED=$((PY_TAGS_CREATED + 1))
+                fi
+              fi
+            fi
+          done < versions.txt
+
+          echo "Go & Python integration tags synchronized (Go newly created: $GO_TAGS_CREATED, Python newly created: $PY_TAGS_CREATED)."
+          {
+            echo ""
+            echo "## Language Integration Tags"
+            echo ""
+            echo "| Integration | Newly Created Tags |"
+            echo "|---|---:|"
+            echo "| Go (\`integrations/go/v*\`) | $GO_TAGS_CREATED |"
+            echo "| Python (\`integrations/python/v*\`) | $PY_TAGS_CREATED |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ==================================================
       # Synchronize Latest Release
       # ==================================================
 
       - name: Synchronize Latest Release
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_SYNC_TOKEN || github.token }}
 
         run: |
           set -euo pipefail

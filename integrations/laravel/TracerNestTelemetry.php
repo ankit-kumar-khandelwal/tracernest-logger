@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Log;
  */
 class TracerNestTelemetry
 {
-    public const PACKAGE_VERSION = '2.1.6';
+    public const PACKAGE_VERSION = '2.1.7';
     public const HEARTBEAT_SECONDS = 86400;
     public const DEFAULT_ENDPOINT = 'https://telemetry.tracernest.online/v1/events';
 
