@@ -1125,12 +1125,12 @@ By default, **all terminal logs (`process.stdout`, `process.stderr`, `console.lo
 
 - **Persistence Across Restarts**: When your Node.js server restarts (or restarts in PM2, Docker, or Kubernetes), TracerNest automatically reloads the most recent historical logs into memory on startup so your telemetry timeline remains continuous without losing any past logs.
 - **Dual-Tier Performance**: High-frequency logs are appended to an in-memory circular ring buffer for sub-millisecond SSE streaming and instant dashboard rendering, while asynchronously persisting indexed records to SQLite/MySQL.
-- **Configurable Retention**: Historical logs are automatically bounded in SQL storage by `maxPersistedLogs` (default: `50,000` rows, oldest pruned cleanly on overflow & periodic sweep) and `ttl` policies (`defaultTtlSeconds` and pattern/level/source `rules[]`; default built-in rules expire `debug` logs after `1h` and HTTP `info` logs after `24h` while retaining `warn`/`error` until `maxPersistedLogs` or explicit TTL rules apply). In memory, logs are bounded by both entry count (`bufferSize`) and byte budget (`maxMemoryBytes`).
+- **Configurable Retention**: Historical logs are automatically bounded in SQL storage by `maxPersistedLogs` (default: `5,000` rows, oldest pruned cleanly on overflow & periodic sweep) and `ttl` policies (`defaultTtlSeconds` and pattern/level/source `rules[]`; default built-in rules expire `debug` logs after `1h` and HTTP `info` logs after `24h` while retaining `warn`/`error` until `maxPersistedLogs` or explicit TTL rules apply). In memory, logs are bounded by both entry count (`bufferSize`, default: `5,000`) and byte budget (`maxMemoryBytes`).
 
 ```typescript
 const tracer = new TracerNestLogger({
   persistLogs: true, // Enabled by default (set false for memory-only mode)
-  maxPersistedLogs: 50000, // Max historical logs to retain in database (default: 50,000)
+  maxPersistedLogs: 5000, // Max historical logs to retain in database (default: 5,000)
   bufferSize: 5000, // In-memory hot buffer capacity (default: 5,000)
   dataDir: "./.tracernest", // SQLite database and encryption key directory
 });
@@ -1150,7 +1150,7 @@ const tracer = new TracerNestLogger({
   title: 'Production Telemetry',    // Dashboard browser tab title
   bufferSize: 5000,                 // Circular in-memory buffer capacity
   persistLogs: true,                // Persist terminal logs (stdout/stderr) & HTTP logs across server restarts
-  maxPersistedLogs: 50000,          // Maximum historical logs retained in SQLite/MySQL
+  maxPersistedLogs: 5000,           // Maximum historical logs retained in SQLite/MySQL (default: 5,000)
   folder: './.tracernest',          // Dedicated initialization folder (aliases: storageDir, initFolder, dataDir)
   initialAdmin: {                   // Optional pre-seeded admin (eliminates interactive web setup)
     username: 'admin',
@@ -1292,7 +1292,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`2.0.3`**
+Current Release: **`2.1.6`**
 
 ---
 

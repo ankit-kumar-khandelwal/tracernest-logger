@@ -1,6 +1,6 @@
 # TracerNest Logger Threat Model
 
-> **Package:** `tracernest-logger` (`v2.1.5`) · **License:** Apache-2.0 · **Scope:** Node.js Core, Storage & Crypto Engine, Embedded UI, Laravel Bridge, Opt-In Telemetry Collector, Container/CI Supply Chain  
+> **Package:** `tracernest-logger` (`v2.1.6`) · **License:** Apache-2.0 · **Scope:** Node.js Core, Storage & Crypto Engine, Embedded UI, Laravel Bridge, Opt-In Telemetry Collector, Container/CI Supply Chain  
 > **Related Security Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/security.md`](docs/security.md) · [`vex.json`](vex.json) · [`sbom.spdx.json`](sbom.spdx.json) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`.clusterfuzzlite/README.md`](.clusterfuzzlite/README.md)
 
 ---

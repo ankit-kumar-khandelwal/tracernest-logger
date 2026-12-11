@@ -25,6 +25,9 @@ class TracerNestController
     protected string $tableMeta;
     protected string $secret;
 
+    /** @var array<string, bool> */
+    protected static array $verifiedSchemas = [];
+
     public function __construct()
     {
         $rawPrefix = (string) config('tracernest.table_prefix', 'tracenest_');
@@ -76,8 +79,22 @@ class TracerNestController
     /**
      * Ensures all 5 TracerNest tables exist in the active database connection.
      */
-    protected function ensureSchema(): void
+    protected function ensureSchema(bool $force = false): void
     {
+        $schemaKey = (string) (config('tracernest.connection') ?? 'default') . ':' . $this->prefix;
+        $flagPath = (function_exists('storage_path') ? storage_path('framework/cache') : sys_get_temp_dir())
+            . '/tracernest_schema_' . md5($schemaKey) . '.flag';
+
+        if (!$force) {
+            if (!empty(self::$verifiedSchemas[$schemaKey])) {
+                return;
+            }
+            if (file_exists($flagPath)) {
+                self::$verifiedSchemas[$schemaKey] = true;
+                return;
+            }
+        }
+
         try {
             $db = $this->db();
             $driver = $db->getDriverName();
@@ -237,6 +254,13 @@ class TracerNestController
                     ");
                 }
             }
+
+            self::$verifiedSchemas[$schemaKey] = true;
+            $flagDir = dirname($flagPath);
+            if (!is_dir($flagDir)) {
+                @mkdir($flagDir, 0755, true);
+            }
+            @file_put_contents($flagPath, (string) time());
         } catch (\Throwable $e) {
             // Silently continue if permissions restrict DDL
         }
@@ -640,18 +664,25 @@ class TracerNestController
 
         $total = (clone $query)->count();
 
-        // Calculate counts
-        $countsQuery = $this->db()->table($this->tableLogs)->where(function ($q) use ($now) {
-            $q->whereNull('expires_at')->orWhere('expires_at', '>', $now);
-        });
-        $allCount = (clone $countsQuery)->count();
-        $errorCount = (clone $countsQuery)->where('level', 'error')->count();
-        $warnCount = (clone $countsQuery)->where('level', 'warn')->count();
-        $infoCount = (clone $countsQuery)->where('level', 'info')->count();
-        $debugCount = (clone $countsQuery)->where('level', 'debug')->count();
-        $httpCount = (clone $countsQuery)->where(function ($q) {
-            $q->where('source', 'http')->orWhere('metadata', 'like', '%"http"%');
-        })->count();
+        // Calculate filter pill counts in a single aggregate SQL query
+        $countsAgg = $this->db()->table($this->tableLogs)
+            ->where(function ($q) use ($now) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', $now);
+            })
+            ->selectRaw('COUNT(*) as all_count')
+            ->selectRaw("SUM(CASE WHEN level = 'error' THEN 1 ELSE 0 END) as error_count")
+            ->selectRaw("SUM(CASE WHEN level = 'warn' THEN 1 ELSE 0 END) as warn_count")
+            ->selectRaw("SUM(CASE WHEN level = 'info' THEN 1 ELSE 0 END) as info_count")
+            ->selectRaw("SUM(CASE WHEN level = 'debug' THEN 1 ELSE 0 END) as debug_count")
+            ->selectRaw("SUM(CASE WHEN source = 'http' OR metadata LIKE '%\"http\"%' THEN 1 ELSE 0 END) as http_count")
+            ->first();
+
+        $allCount = (int) ($countsAgg->all_count ?? 0);
+        $errorCount = (int) ($countsAgg->error_count ?? 0);
+        $warnCount = (int) ($countsAgg->warn_count ?? 0);
+        $infoCount = (int) ($countsAgg->info_count ?? 0);
+        $debugCount = (int) ($countsAgg->debug_count ?? 0);
+        $httpCount = (int) ($countsAgg->http_count ?? 0);
 
         $limit = min((int) $request->input('limit', 100), 500);
         $offset = (int) $request->input('offset', 0);
@@ -921,36 +952,78 @@ class TracerNestController
     public function health(Request $request): JsonResponse
     {
         $user = $this->authenticate($request);
-        if (!$user && config('tracernest.health_check', 'minimal') !== 'detailed') {
-            return response()->json([
-                'status' => 'healthy',
-                'timestamp' => (int) (microtime(true) * 1000),
-            ]);
+        $uptimeSec = max(0, (int) (microtime(true) - (defined('LARAVEL_START') ? LARAVEL_START : microtime(true))));
+
+        $dbConnected = false;
+        $driver = 'unknown';
+        $totalLogs = 0;
+        $recentMinute = 0;
+        $hasUsers = false;
+        $totalPurged = 0;
+
+        try {
+            $db = $this->db();
+            $driver = $db->getDriverName();
+            $nowMs = (int) (microtime(true) * 1000);
+            $oneMinuteAgo = $nowMs - 60000;
+
+            $agg = $db->table($this->tableLogs)
+                ->selectRaw('COUNT(*) as total_logs')
+                ->selectRaw('SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as recent_minute', [$oneMinuteAgo])
+                ->first();
+            $totalLogs = (int) ($agg->total_logs ?? 0);
+            $recentMinute = (int) ($agg->recent_minute ?? 0);
+            $hasUsers = $db->table($this->tableUsers)->limit(1)->count() > 0;
+
+            $purgedRow = $db->table($this->tableMeta)->where('key', 'ttl_purged_count')->first();
+            $totalPurged = $purgedRow ? (int) $purgedRow->value : 0;
+            $dbConnected = true;
+        } catch (\Throwable $e) {
+            $dbConnected = false;
         }
 
-        $load = function_exists('sys_getloadavg') ? sys_getloadavg() : [0, 0, 0];
-        $totalLogs = $this->db()->table($this->tableLogs)->count();
-        $hasUsers = $this->db()->table($this->tableUsers)->count() > 0;
-        $driver = $this->db()->getDriverName();
+        $status = $dbConnected ? 'healthy' : 'unhealthy';
+        $httpCode = $dbConnected ? 200 : 503;
+
+        if (!$user && config('tracernest.health_check', 'minimal') !== 'detailed') {
+            return response()->json([
+                'status' => $status,
+                'uptime' => $uptimeSec,
+                'uptimeFormatted' => $this->formatUptime($uptimeSec),
+                'timestamp' => (int) (microtime(true) * 1000),
+            ], $httpCode);
+        }
+
+        $load = function_exists('sys_getloadavg') ? (sys_getloadavg() ?: [0, 0, 0]) : [0, 0, 0];
         $memUsage = memory_get_usage(true);
         $memPeak = memory_get_peak_usage(true);
         $memLimitStr = ini_get('memory_limit') ?: '128M';
-        $memLimit = $this->parseBytes($memLimitStr) ?: 134217728;
-        $uptimeSec = (int) (microtime(true) - (defined('LARAVEL_START') ? LARAVEL_START : microtime(true)));
+        $parsedLimit = $this->parseBytes($memLimitStr);
+        // Handle unlimited memory (-1 in PHP CLI/serve) gracefully with a positive ceiling
+        $memLimit = $parsedLimit > 0 ? $parsedLimit : max(134217728, $memPeak * 2);
+        $capacity = max(1, (int) (config('tracernest.buffer_size') ?: 5000));
 
         return response()->json([
-            'status' => 'healthy',
+            'status' => $status,
             'timestamp' => (int) (microtime(true) * 1000),
             'uptime' => $uptimeSec,
             'uptimeFormatted' => $this->formatUptime($uptimeSec),
-            'framework' => 'Laravel 13',
+            'framework' => 'Laravel',
             'php' => PHP_VERSION,
             'database' => [
                 'dialect' => $driver,
-                'status' => 'connected',
-                'connected' => true,
+                'status' => $dbConnected ? 'connected' : 'error',
+                'connected' => $dbConnected,
                 'hasUsers' => $hasUsers,
                 'totalLogs' => $totalLogs,
+                'degraded' => !$dbConnected,
+                'errorCount' => $dbConnected ? 0 : 1,
+            ],
+            'storage' => [
+                'degraded' => !$dbConnected,
+                'status' => $dbConnected ? 'healthy' : 'unhealthy',
+                'dialect' => $driver,
+                'errorCount' => $dbConnected ? 0 : 1,
             ],
             'process' => [
                 'pid' => getmypid() ?: 1,
@@ -959,21 +1032,22 @@ class TracerNestController
                 'arch' => PHP_INT_SIZE === 8 ? 'x64' : 'x86',
             ],
             'memory' => [
-                'heapUsedMb' => round($memUsage / 1048576, 1),
-                'heapTotalMb' => round($memLimit / 1048576, 1),
-                'heapUsagePercent' => round(($memUsage / $memLimit) * 100, 1),
+                'heapUsedMb' => round($memUsage / 1048576, 2),
+                'heapTotalMb' => round($memLimit / 1048576, 2),
+                'rssMb' => round($memPeak / 1048576, 2),
+                'heapUsagePercent' => min(100, max(0, round(($memUsage / max(1, $memLimit)) * 100, 1))),
                 'usageBytes' => $memUsage,
                 'peakBytes' => $memPeak,
             ],
             'logs' => [
                 'bufferCount' => $totalLogs,
-                'capacity' => 10000,
-                'bufferUsagePercent' => min(100, round(($totalLogs / 10000) * 100, 1)),
-                'totalPurged' => 0,
-                'throughputPerSec' => 0,
+                'capacity' => $capacity,
+                'bufferUsagePercent' => min(100, round(($totalLogs / $capacity) * 100, 1)),
+                'totalPurged' => $totalPurged,
+                'throughputPerSec' => round($recentMinute / 60, 2),
             ],
             'loadAverage' => $load,
-        ]);
+        ], $httpCode);
     }
 
     public function simulateOrderApi(Request $request): JsonResponse
@@ -996,8 +1070,14 @@ class TracerNestController
     protected function parseBytes(string $val): int
     {
         $val = trim($val);
+        if ($val === '' || $val === '0' || str_starts_with($val, '-')) {
+            return 0;
+        }
         $last = strtolower($val[strlen($val) - 1]);
         $num = (int) $val;
+        if ($num <= 0) {
+            return 0;
+        }
         switch ($last) {
             case 'g': $num *= 1024 * 1024 * 1024; break;
             case 'm': $num *= 1024 * 1024; break;
@@ -1023,21 +1103,170 @@ class TracerNestController
         if (!$user) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+        if (!$this->hasPermission($user->role, 'logs:read')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
 
         $now = (int) (microtime(true) * 1000);
+        $oneMinuteAgo = $now - 60000;
         $oneHourAgo = $now - 3600000;
 
-        $totalLogs = $this->db()->table($this->tableLogs)->count();
-        $errorsLastHour = $this->db()->table($this->tableLogs)->where('level', 'error')->where('timestamp', '>=', $oneHourAgo)->count();
-        $warnsLastHour = $this->db()->table($this->tableLogs)->where('level', 'warn')->where('timestamp', '>=', $oneHourAgo)->count();
+        $agg = $this->db()->table($this->tableLogs)
+            ->selectRaw('COUNT(*) as total_logs')
+            ->selectRaw("SUM(CASE WHEN level = 'error' THEN 1 ELSE 0 END) as error_count")
+            ->selectRaw("SUM(CASE WHEN level = 'warn' THEN 1 ELSE 0 END) as warn_count")
+            ->selectRaw("SUM(CASE WHEN level = 'info' THEN 1 ELSE 0 END) as info_count")
+            ->selectRaw("SUM(CASE WHEN level = 'debug' THEN 1 ELSE 0 END) as debug_count")
+            ->selectRaw('SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as recent_minute', [$oneMinuteAgo])
+            ->selectRaw("SUM(CASE WHEN level = 'error' AND timestamp >= ? THEN 1 ELSE 0 END) as errors_last_hour", [$oneHourAgo])
+            ->selectRaw("SUM(CASE WHEN level = 'warn' AND timestamp >= ? THEN 1 ELSE 0 END) as warns_last_hour", [$oneHourAgo])
+            ->first();
+
+        $totalLogs = (int) ($agg->total_logs ?? 0);
+        $errorCount = (int) ($agg->error_count ?? 0);
+        $warnCount = (int) ($agg->warn_count ?? 0);
+        $infoCount = (int) ($agg->info_count ?? 0);
+        $debugCount = (int) ($agg->debug_count ?? 0);
+        $recentMinute = (int) ($agg->recent_minute ?? 0);
+        $errorsLastHour = (int) ($agg->errors_last_hour ?? 0);
+        $warnsLastHour = (int) ($agg->warns_last_hour ?? 0);
+
+        $purgedRow = $this->db()->table($this->tableMeta)->where('key', 'ttl_purged_count')->first();
+        $expiredLogsPurged = $purgedRow ? (int) $purgedRow->value : 0;
+
+        $capacity = max(1, (int) (config('tracernest.buffer_size') ?: 5000));
+        $memoryUsageMb = round(memory_get_usage(true) / 1048576, 2);
+        $memoryPeakMb = round(memory_get_peak_usage(true) / 1048576, 2);
 
         return response()->json([
             'stats' => [
                 'totalLogs' => $totalLogs,
+                'errorCount' => $errorCount,
+                'warnCount' => $warnCount,
+                'infoCount' => $infoCount,
+                'debugCount' => $debugCount,
+                'logsPerSecond' => round($recentMinute / 60, 2),
+                'bufferUsagePercent' => min(100, (int) round(($totalLogs / $capacity) * 100)),
+                'memoryUsageMb' => $memoryUsageMb,
+                'memoryPeakMb' => $memoryPeakMb,
+                'expiredLogsPurged' => $expiredLogsPurged,
+                'stream' => ['activeClients' => 0],
+                // Legacy aliases preserved for backward compatibility
                 'errorsLastHour' => $errorsLastHour,
                 'warnsLastHour' => $warnsLastHour,
-                'memoryUsageMB' => round(memory_get_usage(true) / 1048576, 2),
-                'memoryPeakMB' => round(memory_get_peak_usage(true) / 1048576, 2),
+                'memoryUsageMB' => $memoryUsageMb,
+                'memoryPeakMB' => $memoryPeakMb,
+            ],
+        ]);
+    }
+
+    public function runtimeMetrics(Request $request): JsonResponse
+    {
+        $user = $this->authenticate($request);
+        if (!$user) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        if (!$this->hasPermission($user->role, 'logs:read')) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        $nowMs = (int) (microtime(true) * 1000);
+        $heapUsedBytes = memory_get_usage(false);
+        $heapTotalBytes = memory_get_usage(true);
+        $rssBytes = memory_get_peak_usage(true);
+        $parsedLimit = $this->parseBytes(ini_get('memory_limit') ?: '128M');
+        $heapLimitBytes = $parsedLimit > 0 ? $parsedLimit : max(134217728, $rssBytes * 2);
+        $heapUsagePercent = min(100, max(0, round(($heapUsedBytes / max(1, $heapLimitBytes)) * 100, 2)));
+
+        // Sample recent HTTP request execution durations (no overhead on app routes)
+        $durations = [];
+        try {
+            $recentRows = $this->db()->table($this->tableLogs)
+                ->select('metadata')
+                ->where('source', 'laravel')
+                ->where('timestamp', '>=', $nowMs - 60000)
+                ->orderBy('timestamp', 'desc')
+                ->limit(100)
+                ->get();
+
+            foreach ($recentRows as $row) {
+                if (!empty($row->metadata)) {
+                    $meta = json_decode((string) $row->metadata, true);
+                    $dur = $meta['http']['durationMs'] ?? null;
+                    if (is_numeric($dur) && (float) $dur >= 0) {
+                        $durations[] = (float) $dur;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $durations = [];
+        }
+
+        sort($durations);
+        $count = count($durations);
+        $pickPercentile = static function (array $sorted, float $pct) use ($count): float {
+            if ($count === 0) {
+                return 0.0;
+            }
+            $idx = min($count - 1, (int) floor(($pct / 100) * $count));
+            return round((float) $sorted[$idx], 2);
+        };
+
+        $p50 = $pickPercentile($durations, 50);
+        $p95 = $pickPercentile($durations, 95);
+        $p99 = $pickPercentile($durations, 99);
+        $max = $count > 0 ? round((float) $durations[$count - 1], 2) : 0.0;
+        $mean = $count > 0 ? round(array_sum($durations) / $count, 2) : 0.0;
+
+        $sample = [
+            'timestamp' => $nowMs,
+            'heapUsedBytes' => $heapUsedBytes,
+            'heapTotalBytes' => $heapTotalBytes,
+            'heapLimitBytes' => $heapLimitBytes,
+            'rssBytes' => $rssBytes,
+            'externalBytes' => 0,
+            'heapUsagePercent' => $heapUsagePercent,
+            'eventLoopLagMs' => [
+                'p50' => $p50,
+                'p95' => $p95,
+                'p99' => $p99,
+                'max' => $max,
+                'mean' => $mean,
+            ],
+        ];
+
+        $history = [];
+        $histFile = (function_exists('storage_path') ? storage_path('framework/cache') : sys_get_temp_dir())
+            . '/tracernest_rt_' . md5($this->prefix) . '.json';
+        try {
+            if (file_exists($histFile)) {
+                $decoded = json_decode((string) @file_get_contents($histFile), true);
+                if (is_array($decoded)) {
+                    $history = $decoded;
+                }
+            }
+            $history[] = $sample;
+            if (count($history) > 30) {
+                $history = array_slice($history, -30);
+            }
+            $dir = dirname($histFile);
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0755, true);
+            }
+            @file_put_contents($histFile, json_encode($history));
+        } catch (\Throwable $e) {
+            $history = [$sample];
+        }
+
+        return response()->json([
+            'enabled' => true,
+            'samplingIntervalMs' => 4000,
+            'runtime' => 'php',
+            'current' => $sample,
+            'history' => $history,
+            'alerts' => [
+                'highHeapUsage' => $heapUsedBytes > (64 * 1024 * 1024) && $heapUsagePercent >= 85,
+                'eventLoopSpike' => $p99 >= 250,
             ],
         ]);
     }
@@ -1436,6 +1665,9 @@ class TracerNestController
 
         array_unshift($rules, $newRule);
         $this->db()->table($this->tableMeta)->updateOrInsert(['key' => 'excluded_routes'], ['value' => json_encode($rules)]);
+        if (class_exists(\App\Http\Middleware\TracerNestMiddleware::class)) {
+            \App\Http\Middleware\TracerNestMiddleware::clearExcludedRoutesCache(config('tracernest.connection', null), $this->tableMeta);
+        }
         $this->recordAudit('EXCLUDED_ROUTE_ADDED', $user->id, $user->username, $request->ip(), ['path' => $path, 'method' => $method]);
 
         return response()->json(['rule' => $newRule], 201);
@@ -1465,6 +1697,9 @@ class TracerNestController
         }
 
         $this->db()->table($this->tableMeta)->updateOrInsert(['key' => 'excluded_routes'], ['value' => json_encode($rules)]);
+        if (class_exists(\App\Http\Middleware\TracerNestMiddleware::class)) {
+            \App\Http\Middleware\TracerNestMiddleware::clearExcludedRoutesCache(config('tracernest.connection', null), $this->tableMeta);
+        }
         $this->recordAudit('EXCLUDED_ROUTE_TOGGLED', $user->id, $user->username, $request->ip(), ['ruleId' => $id, 'enabled' => $found['enabled']]);
 
         return response()->json(['rule' => $found]);
@@ -1482,6 +1717,9 @@ class TracerNestController
 
         $filtered = array_values(array_filter($rules, fn($r) => $r['id'] !== $id));
         $this->db()->table($this->tableMeta)->updateOrInsert(['key' => 'excluded_routes'], ['value' => json_encode($filtered)]);
+        if (class_exists(\App\Http\Middleware\TracerNestMiddleware::class)) {
+            \App\Http\Middleware\TracerNestMiddleware::clearExcludedRoutesCache(config('tracernest.connection', null), $this->tableMeta);
+        }
         $this->recordAudit('EXCLUDED_ROUTE_DELETED', $user->id, $user->username, $request->ip(), ['ruleId' => $id]);
 
         return response()->json(['message' => 'Exclusion rule deleted']);
@@ -1535,6 +1773,22 @@ class TracerNestController
         }
 
         if (!$token || !is_string($token)) return null;
+
+        // If cookie was encrypted by Laravel's EncryptCookies middleware on another route group,
+        // decrypt it transparently so routes loaded outside 'web' middleware stay authenticated.
+        if (!str_contains($token, '.') && function_exists('app')) {
+            try {
+                $encrypter = app()->bound('encrypter') ? app('encrypter') : null;
+                if ($encrypter && method_exists($encrypter, 'decrypt')) {
+                    $decrypted = $encrypter->decrypt($token, false);
+                    if (is_string($decrypted)) {
+                        $token = str_contains($decrypted, '|') ? explode('|', $decrypted, 2)[1] : $decrypted;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Fall through to standard HMAC token validation
+            }
+        }
 
         $segments = explode('.', $token, 2);
         if (count($segments) === 2) {

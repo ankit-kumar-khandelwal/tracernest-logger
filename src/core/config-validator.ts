@@ -93,7 +93,7 @@ export function validateAndNormalizeConfig(
 
   const maxPersistedLogs = config.maxPersistedLogs !== undefined
     ? assertPositiveInt(config.maxPersistedLogs, 'maxPersistedLogs', 1)
-    : 50000;
+    : 5000;
 
   const maxHttpBodyBytes = config.maxHttpBodyBytes !== undefined
     ? assertPositiveInt(config.maxHttpBodyBytes, 'maxHttpBodyBytes', 1)

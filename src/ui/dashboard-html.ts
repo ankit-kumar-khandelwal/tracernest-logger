@@ -3667,8 +3667,8 @@ ${brandTitleHtml}
     // Automatically detect the effective base path from window.__TRACERNEST_BASE_PATH__ (injected by Laravel / Node.js)
     // or browser URL to seamlessly support custom prefixes, Nginx reverse proxies, API gateways, and subpaths.
     const BASE_PATH = (function() {
-      if (typeof window !== 'undefined' && window.__TRACERNEST_BASE_PATH__) {
-        let bp = window.__TRACERNEST_BASE_PATH__;
+      if (typeof window !== 'undefined' && window.__TRACERNEST_BASE_PATH__ !== undefined && window.__TRACERNEST_BASE_PATH__ !== null) {
+        let bp = String(window.__TRACERNEST_BASE_PATH__);
         if (bp === '/') return '';
         if (bp.endsWith('/') && bp.length > 1) bp = bp.slice(0, -1);
         return bp;
@@ -3705,6 +3705,10 @@ ${brandTitleHtml}
     let currentUser = null;
     let eventSource = null;
     let statsPollingTimer = null;
+    let runtimeTimer = null;
+    let statsPollInFlight = false;
+    let runtimeMetricsInFlight = false;
+    let lastHealthFetchAt = 0;
     let isPaused = false;
     let autoScroll = true;
     let currentLevel = 'all';
@@ -3958,8 +3962,8 @@ ${brandTitleHtml}
       const appDashboard = document.getElementById('appDashboard');
       if (authScreen) authScreen.classList.add('hidden');
       if (appDashboard) appDashboard.style.display = 'flex';
-      if (typeof refreshRuntimeMetrics === 'function') {
-        refreshRuntimeMetrics();
+      if (isMetricsViewActive() && typeof refreshRuntimeMetrics === 'function') {
+        refreshRuntimeMetrics(true);
       }
     }
 
@@ -4079,7 +4083,14 @@ ${brandTitleHtml}
       if (viewName === 'audit') loadAuditLogs();
       if (viewName === 'alerts') loadAlertConfigs();
       if (viewName === 'ttl') loadTTLConfig();
-      if (viewName === 'metrics' && typeof refreshRuntimeMetrics === 'function') refreshRuntimeMetrics();
+      if (viewName === 'metrics') {
+        if (typeof refreshStatsAndHealth === 'function') {
+          refreshStatsAndHealth({ forceMetrics: true, forceHealth: true });
+        }
+        if (typeof refreshRuntimeMetrics === 'function') {
+          refreshRuntimeMetrics(true);
+        }
+      }
     }
 
     // SSE Log Streaming (SEC-01: Uses short-lived single-use ticket or HttpOnly cookie, never long-lived bearer tokens in URL)
@@ -6772,56 +6783,111 @@ ${brandTitleHtml}
       }
     }
 
-    // Stats & Health polling
+    function isMetricsViewActive() {
+      return Boolean(document.getElementById('viewMetrics')?.classList.contains('active'));
+    }
+
+    function applyMetricsData(s) {
+      if (!s || typeof s !== 'object') return;
+      const throughput = s.logsPerSecond ?? 0;
+      const total = s.totalLogs ?? 0;
+      const errors = s.errorCount ?? s.errorsLastHour ?? 0;
+      const memMb = s.memoryUsageMb ?? s.memoryUsageMB ?? 0;
+      const bufPct = s.bufferUsagePercent ?? 0;
+      const purged = s.expiredLogsPurged ?? 0;
+
+      const setTxt = (id, txt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      };
+      setTxt('mThroughput', throughput + ' /s');
+      setTxt('mTotal', total);
+      setTxt('mErrors', errors);
+      setTxt('mHeap', memMb + ' MB');
+      setTxt('mBuffer', bufPct + '%');
+      setTxt('mPurged', purged);
+    }
+
+    function applyHealthData(h) {
+      if (!h || typeof h !== 'object') return;
+      const status = (h.status || 'healthy').toLowerCase();
+      const txt = document.getElementById('healthText');
+      const dot = document.getElementById('topbarHealthDot');
+      if (txt) {
+        txt.textContent = 'Health: ' + (status === 'healthy' ? 'OK' : status.toUpperCase());
+      }
+      if (dot) {
+        dot.className = 'sync-dot health-dot ' + (status === 'healthy' ? '' : (status === 'degraded' ? 'degraded' : 'unhealthy'));
+        dot.style.background = status === 'healthy' ? 'var(--accent-success)' : (status === 'degraded' ? 'var(--accent-warning)' : 'var(--accent-error)');
+      }
+      const srvStatus = document.getElementById('healthCardStatus');
+      if (srvStatus) {
+        srvStatus.textContent = status.toUpperCase();
+        srvStatus.style.background = status === 'healthy' ? 'rgba(16,185,129,0.18)' : (status === 'degraded' ? 'rgba(245,158,11,0.18)' : 'rgba(239,68,68,0.18)');
+        srvStatus.style.color = status === 'healthy' ? 'var(--accent-success)' : (status === 'degraded' ? 'var(--accent-warning)' : 'var(--accent-error)');
+        srvStatus.style.borderColor = status === 'healthy' ? 'rgba(16,185,129,0.35)' : (status === 'degraded' ? 'rgba(245,158,11,0.35)' : 'rgba(239,68,68,0.35)');
+      }
+      const srvUptime = document.getElementById('healthCardUptime');
+      if (srvUptime) srvUptime.textContent = h.uptimeFormatted || (h.uptime !== undefined ? h.uptime + 's' : '-');
+      const srvDb = document.getElementById('healthCardDb');
+      if (srvDb) srvDb.textContent = (h.database?.dialect || 'SQLite').toUpperCase() + ' (' + (h.database?.status || 'CONNECTED').toUpperCase() + ')';
+      const srvNode = document.getElementById('healthCardNode');
+      if (srvNode) srvNode.textContent = (h.process?.nodeVersion || h.framework || 'Node') + ' on ' + (h.process?.platform || 'os');
+    }
+
+    async function refreshStatsAndHealth(options) {
+      if (!currentUser || statsPollInFlight) return;
+      const opts = options || {};
+      const metricsActive = isMetricsViewActive();
+      const shouldFetchMetrics = Boolean(opts.forceMetrics || metricsActive);
+      const shouldFetchHealth = Boolean(opts.forceHealth || metricsActive || (Date.now() - lastHealthFetchAt >= 15000));
+
+      if (!shouldFetchMetrics && !shouldFetchHealth) return;
+
+      statsPollInFlight = true;
+      try {
+        const tasks = [];
+        if (shouldFetchMetrics) {
+          tasks.push(
+            apiFetch(\`\${BASE_PATH}/api/metrics\`)
+              .then(async (res) => {
+                if (res.ok) {
+                  const data = await res.json();
+                  applyMetricsData(data.stats);
+                }
+              })
+              .catch(() => {})
+          );
+        }
+        if (shouldFetchHealth) {
+          lastHealthFetchAt = Date.now();
+          tasks.push(
+            apiFetch(\`\${BASE_PATH}/api/health\`)
+              .then(async (healthRes) => {
+                if (healthRes.ok || healthRes.status === 503) {
+                  const h = await healthRes.json();
+                  applyHealthData(h);
+                }
+              })
+              .catch(() => {})
+          );
+        }
+        await Promise.all(tasks);
+      } finally {
+        statsPollInFlight = false;
+      }
+    }
+
+    // Stats & Health polling (active Metrics view polls every 4s; background health checks every 15s)
     function startStatsPolling() {
       if (statsPollingTimer) {
         clearInterval(statsPollingTimer);
       }
-      statsPollingTimer = setInterval(async () => {
+      refreshStatsAndHealth({ forceHealth: true, forceMetrics: isMetricsViewActive() });
+      statsPollingTimer = setInterval(() => {
         if (!currentUser) return;
-        try {
-          const res = await apiFetch(\`\${BASE_PATH}/api/metrics\`);
-          if (res.ok) {
-            const data = await res.json();
-            const s = data.stats;
-            document.getElementById('mThroughput').textContent = s.logsPerSecond + ' /s';
-            document.getElementById('mTotal').textContent = s.totalLogs;
-            document.getElementById('mErrors').textContent = s.errorCount;
-            document.getElementById('mHeap').textContent = s.memoryUsageMb + ' MB';
-            document.getElementById('mBuffer').textContent = s.bufferUsagePercent + '%';
-            document.getElementById('mPurged').textContent = s.expiredLogsPurged || 0;
-          }
-        } catch {}
-
-        try {
-          const healthRes = await apiFetch(\`\${BASE_PATH}/api/health\`);
-          if (healthRes.ok) {
-            const h = await healthRes.json();
-            const txt = document.getElementById('healthText');
-            const dot = document.getElementById('topbarHealthDot');
-            if (txt) {
-              txt.textContent = 'Health: ' + (h.status === 'healthy' ? 'OK' : h.status.toUpperCase());
-            }
-            if (dot) {
-              dot.className = 'sync-dot health-dot ' + (h.status === 'healthy' ? '' : (h.status === 'degraded' ? 'degraded' : 'unhealthy'));
-              dot.style.background = h.status === 'healthy' ? 'var(--accent-success)' : (h.status === 'degraded' ? 'var(--accent-warning)' : 'var(--accent-error)');
-            }
-            const srvStatus = document.getElementById('healthCardStatus');
-            if (srvStatus) {
-              srvStatus.textContent = h.status.toUpperCase();
-              srvStatus.style.background = h.status === 'healthy' ? 'rgba(16,185,129,0.18)' : (h.status === 'degraded' ? 'rgba(245,158,11,0.18)' : 'rgba(239,68,68,0.18)');
-              srvStatus.style.color = h.status === 'healthy' ? 'var(--accent-success)' : (h.status === 'degraded' ? 'var(--accent-warning)' : 'var(--accent-error)');
-              srvStatus.style.borderColor = h.status === 'healthy' ? 'rgba(16,185,129,0.35)' : (h.status === 'degraded' ? 'rgba(245,158,11,0.35)' : 'rgba(239,68,68,0.35)');
-            }
-            const srvUptime = document.getElementById('healthCardUptime');
-            if (srvUptime) srvUptime.textContent = h.uptimeFormatted;
-            const srvDb = document.getElementById('healthCardDb');
-            if (srvDb) srvDb.textContent = (h.database?.dialect || 'SQLite').toUpperCase() + ' (' + (h.database?.status || 'OK').toUpperCase() + ')';
-            const srvNode = document.getElementById('healthCardNode');
-            if (srvNode) srvNode.textContent = (h.process?.nodeVersion || 'Node') + ' on ' + (h.process?.platform || 'os');
-          }
-        } catch {}
-      }, 3000);
+        refreshStatsAndHealth();
+      }, 4000);
     }
 
     async function runHealthDiagnostic() {
@@ -6849,6 +6915,8 @@ ${brandTitleHtml}
           throw new Error('Server returned HTTP ' + res.status);
         }
         const h = await res.json();
+        lastHealthFetchAt = Date.now();
+        applyHealthData(h);
         openHealthModal(h, latencyMs);
         showToast('Diagnostic completed (' + latencyMs + 'ms): ' + (h.status || 'OK').toUpperCase());
       } catch (err) {
@@ -6884,10 +6952,12 @@ ${brandTitleHtml}
         '<polyline fill="none" stroke="' + color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="' + pts + '" />';
     }
 
-    let runtimeTimer = null;
-    async function refreshRuntimeMetrics() {
+    async function refreshRuntimeMetrics(force) {
       const widget = document.getElementById('runtimeMonitorWidget');
-      if (!widget || !currentUser) return;
+      if (!widget || !currentUser || runtimeMetricsInFlight) return;
+      if (!force && !isMetricsViewActive()) return;
+
+      runtimeMetricsInFlight = true;
       try {
         const res = await apiFetch(\`\${BASE_PATH}/api/runtime/metrics\`);
         if (!res.ok) return;
@@ -6898,12 +6968,12 @@ ${brandTitleHtml}
         }
         widget.style.display = 'block';
         const c = data.current;
-        const toMb = (b) => (b / (1024 * 1024)).toFixed(1);
+        const toMb = (b) => ((Number(b) || 0) / (1024 * 1024)).toFixed(1);
         const heapSum = document.getElementById('rtHeapSummary');
         const heapSub = document.getElementById('rtHeapSub');
         const heapBar = document.getElementById('rtHeapBar');
         const heapAlert = document.getElementById('rtHeapAlert');
-        if (heapSum) heapSum.textContent = toMb(c.heapUsedBytes) + ' MB / ' + toMb(c.heapTotalBytes) + ' MB (' + c.heapUsagePercent + '%)';
+        if (heapSum) heapSum.textContent = toMb(c.heapUsedBytes) + ' MB / ' + toMb(c.heapTotalBytes) + ' MB (' + (c.heapUsagePercent ?? 0) + '%)';
         if (heapSub) heapSub.textContent = 'Limit: ' + toMb(c.heapLimitBytes) + ' MB | RSS: ' + toMb(c.rssBytes) + ' MB';
         if (heapBar) {
           const pct = Math.min(100, Math.max(0, Number(c.heapUsagePercent) || 0));
@@ -6916,7 +6986,7 @@ ${brandTitleHtml}
         const lagSub = document.getElementById('rtLagSub');
         const lagAlert = document.getElementById('rtLagAlert');
         const lag = c.eventLoopLagMs || {};
-        if (lagSum) lagSum.textContent = 'p50: ' + lag.p50 + 'ms | p95: ' + lag.p95 + 'ms | p99: ' + lag.p99 + 'ms';
+        if (lagSum) lagSum.textContent = 'p50: ' + (lag.p50 ?? 0) + 'ms | p95: ' + (lag.p95 ?? 0) + 'ms | p99: ' + (lag.p99 ?? 0) + 'ms';
         if (lagSub) lagSub.textContent = 'Sampling: ' + (data.samplingIntervalMs || 2000) + 'ms | Max: ' + (lag.max ?? 0) + 'ms';
         if (lagAlert) lagAlert.style.display = data.alerts?.eventLoopSpike ? 'inline' : 'none';
 
@@ -6925,11 +6995,16 @@ ${brandTitleHtml}
         renderSparkline('rtLagChart', hist.map(s => s.eventLoopLagMs?.p99 || 0), '#a855f7', 10);
 
         if (!runtimeTimer && data.samplingIntervalMs) {
-          runtimeTimer = setInterval(refreshRuntimeMetrics, Math.max(1000, data.samplingIntervalMs));
+          runtimeTimer = setInterval(() => {
+            if (currentUser && isMetricsViewActive()) {
+              refreshRuntimeMetrics(false);
+            }
+          }, Math.max(1000, data.samplingIntervalMs));
         }
-      } catch {}
+      } catch {} finally {
+        runtimeMetricsInFlight = false;
+      }
     }
-    setTimeout(refreshRuntimeMetrics, 800);
 
     // Initial Setup Onboarding
     async function handleInitialSetup(e) {

@@ -182,6 +182,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Log Buffer & Persistence Capacity Limit
+    |--------------------------------------------------------------------------
+    |
+    | Maximum number of historical logs to retain and display capacity baseline
+    | when no explicit override is provided. Default: 5000 logs (production-safe).
+    |
+    */
+    'buffer_size' => (int) (env('TRACERNEST_BUFFER_SIZE', 5000) ?: 5000),
+    'max_persisted_logs' => (int) (env('TRACERNEST_MAX_LOGS', 5000) ?: 5000),
+
+    /*
+    |--------------------------------------------------------------------------
     | Log Retention Days (TTL)
     |--------------------------------------------------------------------------
     |

@@ -55,7 +55,7 @@ When enabled (`telemetry: true`), TracerNest transmits **only** the following 8 
 {
   "installationId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
   "event": "activation",
-  "packageVersion": "2.0.3",
+  "packageVersion": "2.1.6",
   "runtimeVersion": "v22.11.0",
   "framework": "express",
   "storageAdapter": "sqlite",
@@ -67,7 +67,7 @@ When enabled (`telemetry: true`), TracerNest transmits **only** the following 8 
 ### What Is Collected
 - **`installationId`:** A randomly generated UUID v4 created via OS CSPRNG (`crypto.randomUUID()` / PHP `random_bytes(16)`) and persisted locally in `tracernest_system_meta` / `tracenest_meta`. Never derived from IPs, hostnames, MAC addresses, machine IDs, or encryption keys.
 - **`event`:** Either `'activation'` (initial setup) or `'heartbeat'` (once every 24 hours).
-- **`packageVersion`:** Installed TracerNest version (e.g. `'2.0.3'`).
+- **`packageVersion`:** Installed TracerNest version (e.g. `'2.1.6'`).
 - **`runtimeVersion`:** Node.js version (e.g. `'v22.11.0'`) or PHP version (`'php/8.3.6'`).
 - **`framework`:** Host framework label (`'express'`, `'fastify'`, `'koa'`, `'hono'`, `'nestjs'`, `'node:http'`, `'standalone'`, or `'laravel/13.x'`).
 - **`storageAdapter`:** Active storage adapter (`'sqlite'`, `'mysql'`, `'postgres'`, `'timescaledb'`, or `'http'`).

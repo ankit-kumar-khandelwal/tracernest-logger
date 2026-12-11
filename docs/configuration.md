@@ -35,7 +35,7 @@ const tracer = new TracerNestLogger(config);
 | **`maxMemoryBytes`** / **`maxBufferBytes`** | `number` | `67108864` (64 MB) | Maximum byte budget for logs retained in the in-memory ring buffer. |
 | **`maxEntryBytes`** | `number` | `min(2 MB, maxMemoryBytes)` | Maximum estimated byte size of a single buffered log entry before safe compaction. |
 | **`persistLogs`** | `boolean` | `true` | Persists logs to SQLite/MySQL/PostgreSQL and reloads recent history on startup. |
-| **`maxPersistedLogs`** | `number` | `50000` | Hard cap on historical rows retained in SQL storage (oldest rows pruned on insert & sweep). |
+| **`maxPersistedLogs`** | `number` | `5000` | Hard cap on historical rows retained in SQL storage (oldest rows pruned on insert & sweep). |
 | **`dialect`** | `'sqlite' \| 'mysql' \| 'postgres' \| 'postgresql'` | `'sqlite'` | Storage engine dialect. Defaults to embedded zero-config SQLite. |
 | **`mysql`** | `MySQLConnectionConfig` | `undefined` | Configuration options when using MySQL storage. |
 | **`postgres`** / **`postgresql`** | `string \| PostgresConfig` | `undefined` | Configuration options or `postgres://`/`postgresql://` connection string when using PostgreSQL & TimescaleDB storage. |
@@ -111,13 +111,13 @@ const tracer = new TracerNestLogger({
 
 Configure automated time-based expiration (`ttl`) and row-count retention (`maxPersistedLogs`) to prevent database bloat:
 
-- **Default TTL behavior (when neither `ttl.rules` nor `ttl.defaultTtlSeconds` is set):** `debug` logs expire after **1 hour** (`3600s`) and `http` `info` logs expire after **24 hours** (`86400s`). `warn` and `error` logs remain retained until pruned by `maxPersistedLogs` (`50000` default) or an explicit `ttl` rule / `defaultTtlSeconds`.
+- **Default TTL behavior (when neither `ttl.rules` nor `ttl.defaultTtlSeconds` is set):** `debug` logs expire after **1 hour** (`3600s`) and `http` `info` logs expire after **24 hours** (`86400s`). `warn` and `error` logs remain retained until pruned by `maxPersistedLogs` (`5000` default) or an explicit `ttl` rule / `defaultTtlSeconds`.
 - **`ttl.defaultTtlSeconds: 0`:** Disables default time-based expiration for logs that do not match an explicit rule (bounded only by `bufferSize`/`maxMemoryBytes` in memory and `maxPersistedLogs` in SQL storage).
 - **Sweep & enforcement:** `TTLManager` sweeps expired entries every `sweepIntervalMs` (default `30000` ms) and enforces `maxPersistedLogs` across both startup, inserts, and periodic sweeps.
 
 ```typescript
 const tracer = new TracerNestLogger({
-  maxPersistedLogs: 50000,
+  maxPersistedLogs: 5000,
   ttl: {
     defaultTtlSeconds: 604800, // Fallback 7-day TTL for unmatched logs (0 = disable fallback expiration)
     sweepIntervalMs: 30000,

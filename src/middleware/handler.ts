@@ -39,6 +39,7 @@ export class HttpHandler {
   private streamTickets = new Map<string, { userId: string; expiresAt: number }>();
   private sessionDurationSeconds: number;
   private sessionIdleTimeoutSeconds: number;
+  private candidateBasePaths: string[] = [];
 
   constructor(dependencies: {
     config: LogVaultConfig;
@@ -93,15 +94,18 @@ export class HttpHandler {
 
     this.sessionDurationSeconds = dependencies.config.sessionDurationSeconds ?? 86400;
     this.sessionIdleTimeoutSeconds = dependencies.config.sessionIdleTimeoutSeconds ?? 1800;
+    this.candidateBasePaths = this.computeCandidateBasePaths();
   }
 
   /**
-   * Return candidate base path prefixes to match against.
-   * Enables seamless support for Nginx reverse proxies with rewrite rules
-   * (e.g. location /api/ proxy_pass rewrites), subpath mounting,
-   * and both 'tracernest' and 'tracenest' spellings.
+   * Return cached candidate base path prefixes to match against.
+   * Zero-allocation on hot middleware request path.
    */
   public getCandidateBasePaths(): string[] {
+    return this.candidateBasePaths;
+  }
+
+  private computeCandidateBasePaths(): string[] {
     const paths = new Set<string>();
     const add = (candidate?: string) => {
       if (!candidate) return;
@@ -1117,33 +1121,11 @@ export class HttpHandler {
       return true;
     }
 
-    // 6.05 Real-Time V8 Memory & Event-Loop Metrics
-    if (method === 'GET' && subPath === '/api/runtime/metrics') {
-      if (!this.checkPermission(res, user.role, 'logs:read')) return true;
-      if (!this.runtimeMonitor) {
-        this.sendJson(res, 200, { enabled: false, history: [] });
-        return true;
-      }
-      this.sendJson(res, 200, this.runtimeMonitor.getSnapshot());
-      return true;
-    }
-
     // 21. Security Audit Logs
     if (method === 'GET' && subPath === '/api/audit') {
       if (!this.checkPermission(res, user.role, 'audit:read')) return true;
       const result = this.auditLogger.query({ limit: 100 });
       this.sendJson(res, 200, result);
-      return true;
-    }
-
-    // 6.05 Real-Time V8 Memory & Event-Loop Metrics
-    if (method === 'GET' && subPath === '/api/runtime/metrics') {
-      if (!this.checkPermission(res, user.role, 'logs:read')) return true;
-      if (!this.runtimeMonitor) {
-        this.sendJson(res, 200, { enabled: false, history: [] });
-        return true;
-      }
-      this.sendJson(res, 200, this.runtimeMonitor.getSnapshot());
       return true;
     }
 

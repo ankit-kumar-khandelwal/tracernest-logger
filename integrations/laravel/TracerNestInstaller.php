@@ -30,6 +30,17 @@ class TracerNestInstaller
         }
         self::$alreadyRan = true;
 
+        // Fast-path during live HTTP requests: if core scaffold files already exist,
+        // avoid repeated disk scanning/parsing of Kernel/bootstrap files on every request.
+        if (!$force && function_exists('app_path')) {
+            $hasController = file_exists(app_path('Http/Controllers/TracerNestController.php'));
+            $hasMiddleware = file_exists(app_path('Http/Middleware/TracerNestMiddleware.php'));
+            if ($hasController && $hasMiddleware) {
+                self::registerRuntimeMiddleware();
+                return ['status' => 'fast_boot'];
+            }
+        }
+
         $results = [
             'config' => self::createConfigFile($force),
             'controller' => self::createControllerFile($force),
@@ -267,14 +278,20 @@ class TracerNestInstaller
 
         try {
             $app = app();
+            $kernelRegistered = false;
             if ($app && $app->bound(\Illuminate\Contracts\Http\Kernel::class)) {
                 $kernel = $app->make(\Illuminate\Contracts\Http\Kernel::class);
-                if (method_exists($kernel, 'pushMiddleware')) {
+                if (method_exists($kernel, 'hasMiddleware') && $kernel->hasMiddleware(\App\Http\Middleware\TracerNestMiddleware::class)) {
+                    $kernelRegistered = true;
+                } elseif (method_exists($kernel, 'pushMiddleware')) {
                     $kernel->pushMiddleware(\App\Http\Middleware\TracerNestMiddleware::class);
+                    $kernelRegistered = true;
                 }
             }
 
-            if ($app && $app->bound('router')) {
+            // Only push to 'web' group if global Kernel registration was unavailable,
+            // preventing double middleware execution per request.
+            if (!$kernelRegistered && $app && $app->bound('router')) {
                 $router = $app->make('router');
                 if (method_exists($router, 'pushMiddlewareToGroup')) {
                     $router->pushMiddlewareToGroup('web', \App\Http\Middleware\TracerNestMiddleware::class);

@@ -84,6 +84,8 @@ $registerRoutes = function () {
     Route::get('/api/status', [TracerNestController::class, 'authStatus']);
     Route::get('/metrics', [TracerNestController::class, 'metrics']);
     Route::get('/api/metrics', [TracerNestController::class, 'metrics']);
+    Route::get('/runtime/metrics', [TracerNestController::class, 'runtimeMetrics']);
+    Route::get('/api/runtime/metrics', [TracerNestController::class, 'runtimeMetrics']);
 
     // 3. Authentication & Account Lifecycle
     Route::get('/api/auth/status', [TracerNestController::class, 'authStatus']);
@@ -133,19 +135,28 @@ $registerRoutes = function () {
     Route::delete('/api/excluded-routes/{id}', [TracerNestController::class, 'deleteExcludedRoute']);
 };
 
-// Mount routes under resolved prefix (or root if empty)
+// Mount routes under resolved prefix (or root if empty), skipping CSRF token middleware
+// since TracerNest endpoints authenticate via signed HttpOnly cookies / Bearer tokens.
+$csrfMiddlewares = [
+    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+];
+
 if ($pathPrefix !== '') {
-    Route::prefix($pathPrefix)->group($registerRoutes);
+    Route::prefix($pathPrefix)->withoutMiddleware($csrfMiddlewares)->group($registerRoutes);
 
     // Optional Direct Root Fallbacks for Microservice Ingestion
     // Prevents 404 when callers post directly to /api/logs/ingest without prefix
     if (config('tracernest.expose_root_api', true)) {
-        Route::post('/api/logs/ingest', [TracerNestController::class, 'ingest']);
-        Route::post('/api/ingest', [TracerNestController::class, 'ingest']);
-        Route::match(['get', 'post'], '/api/orders', [TracerNestController::class, 'simulateOrderApi']);
-        Route::get('/api/health', [TracerNestController::class, 'health']);
-        Route::get('/api/metrics', [TracerNestController::class, 'metrics']);
+        Route::withoutMiddleware($csrfMiddlewares)->group(function () {
+            Route::post('/api/logs/ingest', [TracerNestController::class, 'ingest']);
+            Route::post('/api/ingest', [TracerNestController::class, 'ingest']);
+            Route::match(['get', 'post'], '/api/orders', [TracerNestController::class, 'simulateOrderApi']);
+            Route::get('/api/health', [TracerNestController::class, 'health']);
+            Route::get('/api/metrics', [TracerNestController::class, 'metrics']);
+            Route::get('/api/runtime/metrics', [TracerNestController::class, 'runtimeMetrics']);
+        });
     }
 } else {
-    Route::group([], $registerRoutes);
+    Route::withoutMiddleware($csrfMiddlewares)->group($registerRoutes);
 }

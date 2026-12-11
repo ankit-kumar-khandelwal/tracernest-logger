@@ -556,3 +556,75 @@ test('Multi-Stack Ingestion: /api/logs/ingest normalizes levels, ISO timestamps,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Laravel Integration & Dashboard Performance: non-blocking middleware, cached exclusions, metrics, diagnostics, and runtime monitor', () => {
+  const vm = require('node:vm');
+  const { getDashboardHtml } = require('../ui/dashboard-html');
+  const laravelDir = join(__dirname, '../../integrations/laravel');
+  const middlewarePhp = readFileSync(join(laravelDir, 'TracerNestMiddleware.php'), 'utf8');
+  const controllerPhp = readFileSync(join(laravelDir, 'TracerNestController.php'), 'utf8');
+  const routesPhp = readFileSync(join(laravelDir, 'routes.php'), 'utf8');
+  const installerPhp = readFileSync(join(laravelDir, 'TracerNestInstaller.php'), 'utf8');
+
+  // 1. Rapid non-blocking Laravel middleware interception via terminate()
+  ok(middlewarePhp.includes('public function terminate(Request $request, Response $response): void'), 'Middleware must persist telemetry in terminate() after sending HTTP response');
+  ok(middlewarePhp.includes('shouldFastSkip($request)'), 'Middleware handle() must perform zero-DB pre-flight exclusion check');
+  ok(middlewarePhp.includes('getDynamicExcludedRules'), 'Middleware must cache dynamic excluded routes');
+  ok(middlewarePhp.includes('clearExcludedRoutesCache'), 'Middleware must expose cache invalidation helper');
+  ok(middlewarePhp.includes("if ($mode === 'database') {"), 'Database mode must isolate direct SQL writes cleanly');
+  ok(middlewarePhp.includes('// Lazily ensure logs table exists once if dashboard hasn\'t booted schema yet'), 'Database mode must self-heal schema instead of falling back to blocking HTTP requests');
+  ok(installerPhp.includes('if (!$kernelRegistered'), 'Installer must not push middleware to web group when already registered on global Kernel');
+
+  // 2. Laravel controller metrics, diagnostics (health), runtime monitor, and schema caching
+  ok(controllerPhp.includes('public function runtimeMetrics(Request $request): JsonResponse'), 'Controller must implement runtimeMetrics() endpoint');
+  ok(routesPhp.includes("'/api/runtime/metrics'"), 'Laravel routes must expose /api/runtime/metrics');
+  ok(controllerPhp.includes("'logsPerSecond' =>"), 'Laravel metrics() must return logsPerSecond');
+  ok(controllerPhp.includes("'errorCount' =>"), 'Laravel metrics() must return errorCount');
+  ok(controllerPhp.includes("'memoryUsageMb' =>"), 'Laravel metrics() must return memoryUsageMb');
+  ok(controllerPhp.includes("'bufferUsagePercent' =>"), 'Laravel metrics() must return bufferUsagePercent');
+  ok(controllerPhp.includes("'expiredLogsPurged' =>"), 'Laravel metrics() must return expiredLogsPurged');
+  ok(controllerPhp.includes('str_starts_with($val, \'-\')'), 'parseBytes() must safely handle unlimited memory_limit (-1) without division/negative errors');
+  ok(controllerPhp.includes('verifiedSchemas'), 'Controller must cache schema verification across requests');
+  ok(controllerPhp.includes('clearExcludedRoutesCache'), 'Excluded route mutations must invalidate middleware cache');
+
+  // Optional PHP CLI syntax lint on all Laravel PHP files when php is installed
+  for (const phpFile of ['TracerNestMiddleware.php', 'TracerNestController.php', 'TracerNestInstaller.php', 'TracerNestTelemetry.php', 'routes.php']) {
+    try {
+      execFileSync('php', ['-l', join(laravelDir, phpFile)], { stdio: 'pipe' });
+    } catch (err: any) {
+      if (err?.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+  }
+
+  // 3. Dashboard UI eliminates redundant polling and preserves clean V8 syntax
+  const html = getDashboardHtml('/tracernest');
+  ok(html.includes('function isMetricsViewActive()'), 'Dashboard must gate metrics/runtime polling on active metrics view');
+  ok(html.includes('let statsPollInFlight = false;'), 'Dashboard must guard against overlapping stats/health polls');
+  ok(html.includes('let runtimeMetricsInFlight = false;'), 'Dashboard must guard against overlapping runtime metrics polls');
+  ok(!html.includes('setTimeout(refreshRuntimeMetrics, 800);'), 'Dashboard must not fire redundant unconditional startup runtime metrics timer');
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  ok(scriptMatch && scriptMatch[1], 'Dashboard HTML must contain executable script');
+  new vm.Script(scriptMatch[1]);
+
+  // 4. Default log capacity strictly bounded at 5000 logs (bufferSize, maxPersistedLogs, Laravel config/controller)
+  const { validateAndNormalizeConfig } = require('../core/config-validator');
+  const defaultCfg = validateAndNormalizeConfig({});
+  strictEqual(defaultCfg.bufferSize, 5000, 'Default bufferSize must strictly be 5000');
+  strictEqual(defaultCfg.maxPersistedLogs, 5000, 'Default maxPersistedLogs must strictly be 5000');
+
+  const configPhp = readFileSync(join(laravelDir, 'tracernest.php'), 'utf8');
+  ok(configPhp.includes("'buffer_size' => (int) (env('TRACERNEST_BUFFER_SIZE', 5000) ?: 5000)"), 'Laravel default buffer_size must be 5000');
+  ok(configPhp.includes("'max_persisted_logs' => (int) (env('TRACERNEST_MAX_LOGS', 5000) ?: 5000)"), 'Laravel default max_persisted_logs must be 5000');
+  ok(!controllerPhp.includes("config('tracernest.buffer_size', 10000)"), 'Controller must not fall back to 10000 buffer capacity');
+  ok(middlewarePhp.includes('maybeEnforceLogCap'), 'Laravel middleware must support enforcing max_persisted_logs');
+
+  // 5. Manifest, lockfile, SBOM & CHANGELOG version synchronization
+  const pkgJson = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8'));
+  const sbomJson = JSON.parse(readFileSync(join(__dirname, '../../sbom.spdx.json'), 'utf8'));
+  const changelogMd = readFileSync(join(__dirname, '../../CHANGELOG.md'), 'utf8');
+  strictEqual(sbomJson.packages?.[0]?.versionInfo, pkgJson.version, 'SBOM versionInfo must match package.json');
+  ok(changelogMd.includes(`## [${pkgJson.version}]`), 'CHANGELOG.md must include current package.json version');
+});

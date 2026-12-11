@@ -606,7 +606,7 @@ export interface TracerNestLoggerConfig {
 
   /**
    * Maximum number of historical logs to retain in persistent database storage.
-   * Default: 50000
+   * Default: 5000
    */
   maxPersistedLogs?: number;
 
