@@ -32,7 +32,9 @@ jobs:
 
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.id == github.repository_id)
 
     env:
       SOURCE_PACKAGE: tracernest-logger
@@ -45,13 +47,12 @@ jobs:
 
     steps:
       # ==================================================
-      # Checkout Target Ref (Wait for NPM Publish Propagation)
+      # Checkout Trusted Default Branch (Wait for NPM Publish Propagation)
       # ==================================================
 
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       # ==================================================
@@ -64,6 +65,27 @@ jobs:
           node-version: 24
           registry-url: https://npm.pkg.github.com
           scope: "@ankit-kumar-khandelwal"
+
+      - name: Wait for NPM Registry Propagation
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXPECTED_VERSION=$(node -p "require('./package.json').version")
+          echo "Waiting for ${SOURCE_PACKAGE}@${EXPECTED_VERSION} after build & publish completion..."
+
+          for attempt in $(seq 1 12); do
+            if npm view "${SOURCE_PACKAGE}@${EXPECTED_VERSION}" version \
+              --registry="$SOURCE_REGISTRY" > /dev/null 2>&1; then
+              echo "Detected ${SOURCE_PACKAGE}@${EXPECTED_VERSION} on public npm registry."
+              exit 0
+            fi
+            echo "Registry cache still propagating (attempt ${attempt}/12)..."
+            sleep 10
+          done
+
+          echo "::warning::${SOURCE_PACKAGE}@${EXPECTED_VERSION} was not yet listed on ${SOURCE_REGISTRY}; proceeding with published versions."
 
       - name: Wait for NPM Registry Propagation
         if: github.event_name == 'workflow_run'

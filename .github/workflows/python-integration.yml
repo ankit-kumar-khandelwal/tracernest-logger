@@ -52,13 +52,14 @@ jobs:
 
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.id == github.repository_id)
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - name: Setup Python
@@ -76,7 +77,7 @@ jobs:
         shell: bash
         run: python -m unittest discover -s tests -v
 
-      - name: Sync Version & Build Wheel / Sdist
+      - name: Build & Verify Zero-Dependency Wheel / Sdist
         working-directory: integrations/python
         shell: bash
         env:
@@ -85,36 +86,10 @@ jobs:
           set -euo pipefail
 
           RAW_VERSION="${INPUT_VERSION:-$(node -p "require('../../package.json').version")}"
-          export TARGET_VERSION="${RAW_VERSION#v}"
+          TARGET_VERSION="${RAW_VERSION#v}"
 
-          python - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          ver = os.environ["TARGET_VERSION"]
-          pyproject = Path("pyproject.toml")
-          content = pyproject.read_text(encoding="utf-8")
-          updated = re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{ver}"', content, count=1, flags=re.M)
-          pyproject.write_text(updated, encoding="utf-8")
-
-          mod = Path("tracernest_handler.py")
-          mod_text = mod.read_text(encoding="utf-8")
-          mod_updated = re.sub(r'^__version__\s*=\s*"[^"]+"', f'__version__ = "{ver}"', mod_text, count=1, flags=re.M)
-          mod.write_text(mod_updated, encoding="utf-8")
-          PY
-
-          python -m pip install --upgrade pip build twine
-          python -m build
-          python -m twine check dist/*
-
-      - name: Smoke Test Built Wheel
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --no-deps integrations/python/dist/*.whl
-          cd "$RUNNER_TEMP"
-          python -c "import tracernest_handler; print('Loaded tracernest_handler', tracernest_handler.__version__)"
+          python build_dist.py build --version "$TARGET_VERSION" --sync
+          python build_dist.py verify
 
       - name: Upload Python Distribution Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,7 +109,8 @@ jobs:
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main') ||
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.id == github.repository_id) ||
       (github.event_name == 'push' &&
        github.ref == 'refs/heads/main') ||
       github.event_name == 'workflow_dispatch'
@@ -149,7 +125,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -175,10 +150,10 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           EVENT_NAME: ${{ github.event_name }}
-          WORKFLOW_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
 
+          WORKFLOW_SHA=$(git rev-parse HEAD)
           RAW_VERSION="${INPUT_VERSION:-$(node -p "require('./package.json').version")}"
           VERSION="${RAW_VERSION#v}"
           PY_TAG="integrations/python/v${VERSION}"
@@ -269,25 +244,12 @@ jobs:
             echo "Python GitHub release already exists: $PY_TAG"
           elif grep -qiE "release not found|HTTP 404" "$REL_ERR"; then
             NOTES_FILE=$(mktemp)
-            cat > "$NOTES_FILE" <<EOF
-          ## TracerNest Python Integration ${PY_TAG}
-
-          Zero-dependency Python \`logging.Handler\` (\`tracernest_handler\`) package synchronized with \`tracernest-logger@${VERSION}\`.
-
-          ### Installation
-
-          Install directly from the release wheel:
-
-          \`\`\`bash
-          pip install https://github.com/${GH_REPO}/releases/download/integrations%2Fpython%2Fv${VERSION}/tracernest_logger-${VERSION}-py3-none-any.whl
-          \`\`\`
-
-          ### Release Details
-
-          - **Tag:** \`${PY_TAG}\`
-          - **Commit:** \`${GIT_HEAD}\`
-          - **Dependencies:** None (Python standard library only)
-          EOF
+            python integrations/python/build_dist.py notes \
+              --version "$VERSION" \
+              --tag "$PY_TAG" \
+              --commit "$GIT_HEAD" \
+              --repo "$GH_REPO" \
+              --out "$NOTES_FILE"
 
             gh release create "$PY_TAG" \
               python-dist/* \
@@ -316,8 +278,7 @@ jobs:
           set -euo pipefail
 
           if [[ -n "${TWINE_PASSWORD:-}" ]]; then
-            python -m pip install --upgrade twine
-            python -m twine upload --skip-existing python-dist/*
+            python integrations/python/build_dist.py upload --dist-dir python-dist
             PYPI_STATUS="Uploaded to PyPI"
           else
             echo "::notice::PYPI_API_TOKEN not configured; Python wheel and sdist published via GitHub Release ${PY_TAG}."

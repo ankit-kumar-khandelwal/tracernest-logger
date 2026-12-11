@@ -592,6 +592,12 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(controllerPhp.includes("PHP_SAPI === 'cli-server'"), 'streamLogs() must avoid blocking single-worker php artisan serve');
   ok(controllerPhp.includes("event: reconnect"), 'streamLogs() must emit cursor-based reconnect rollover events');
   ok(controllerPhp.includes("->select('message')"), 'runtimeMetrics() must select only lightweight message column instead of full metadata blobs');
+  ok(routesPhp.includes('StartSession::class'), 'Laravel routes must strip StartSession to eliminate concurrent PHP session file lock contention');
+  ok(controllerPhp.includes('getCachedAnalytics'), 'Controller must micro-cache health/metrics/runtimeMetrics analytics');
+  ok(controllerPhp.includes('session_write_close()'), 'streamLogs() must release PHP session lock immediately');
+  ok(controllerPhp.includes("PHP_SAPI === 'cli-server'"), 'streamLogs() must avoid blocking single-worker php artisan serve');
+  ok(controllerPhp.includes("event: reconnect"), 'streamLogs() must emit cursor-based reconnect rollover events');
+  ok(controllerPhp.includes("->select('message')"), 'runtimeMetrics() must select only lightweight message column instead of full metadata blobs');
 
   // Optional PHP CLI syntax lint on all Laravel PHP files when php is installed
   for (const phpFile of ['TracerNestMiddleware.php', 'TracerNestController.php', 'TracerNestInstaller.php', 'TracerNestTelemetry.php', 'routes.php']) {
@@ -677,4 +683,7 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(syncWorkflow.includes('Wait for NPM Registry Propagation'), 'Sync workflow must wait for npm CDN propagation after build & publish completes');
   ok(syncWorkflow.includes('Synchronize Go and Python Integration Tags'), 'Sync workflow must backfill both Go and Python integration tags');
   ok(syncWorkflow.includes('PY_TAG="integrations/python/v${VERSION}"'), 'Sync workflow must synchronize Python integration tags');
+  ok(existsSync(join(__dirname, '../../integrations/python/build_dist.py')), 'Python integration must include zero-dependency stdlib distribution builder');
+  ok(!goWorkflow.includes('workflow_run.head_sha') && !pyWorkflow.includes('workflow_run.head_sha') && !syncWorkflow.includes('workflow_run.head_sha'), 'Workflows must never check out untrusted workflow_run.head_sha refs (Scorecard Dangerous-Workflow)');
+  ok(!/\bpip\b/.test(pyWorkflow) && pyWorkflow.includes('build_dist.py'), 'Python workflow must build, verify, and publish with zero external pip dependencies (Scorecard Pinned-Dependencies)');
 });
