@@ -605,11 +605,14 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(html.includes('let runtimeMetricsInFlight = false;'), 'Dashboard must guard against overlapping runtime metrics polls');
   ok(!html.includes('setTimeout(refreshRuntimeMetrics, 800);'), 'Dashboard must not fire redundant unconditional startup runtime metrics timer');
 
-  const scriptMatch = html.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i);
-
-
-  -  ok(scriptMatch && scriptMatch[1], 'Dashboard HTML must contain executable script');
-  new vm.Script(scriptMatch[1]);
+  const scriptStartTag = '<script>';
+  const scriptEndTag = '</script>';
+  const scriptStartIdx = html.indexOf(scriptStartTag);
+  ok(scriptStartIdx !== -1, 'Dashboard HTML must contain executable script');
+  const scriptContentStart = scriptStartIdx + scriptStartTag.length;
+  const scriptEndIdx = html.indexOf(scriptEndTag, scriptContentStart);
+  ok(scriptEndIdx !== -1, 'Dashboard HTML script must have closing tag');
+  new vm.Script(html.slice(scriptContentStart, scriptEndIdx));
 
   // 4. Default log capacity strictly bounded at 5000 logs (bufferSize, maxPersistedLogs, Laravel config/controller)
   const { validateAndNormalizeConfig } = require('../core/config-validator');
