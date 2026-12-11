@@ -28,6 +28,12 @@ class TracerNestController
     /** @var array<string, bool> */
     protected static array $verifiedSchemas = [];
 
+    /** @var array<string, string> */
+    protected static array $cachedSecrets = [];
+
+    /** @var array<string, array{ts: float, data: array}> */
+    protected static array $analyticsCache = [];
+
     public function __construct()
     {
         $rawPrefix = (string) config('tracernest.table_prefix', 'tracenest_');
@@ -52,9 +58,15 @@ class TracerNestController
             return $configured;
         }
 
+        $cacheKey = (string) (config('tracernest.connection') ?? 'default') . ':' . $this->tableMeta;
+        if (isset(self::$cachedSecrets[$cacheKey])) {
+            return self::$cachedSecrets[$cacheKey];
+        }
+
         try {
             $row = $this->db()->table($this->tableMeta)->where('key', 'tracernest_signing_key')->first();
             if ($row && is_string($row->value) && strlen($row->value) >= 32) {
+                self::$cachedSecrets[$cacheKey] = $row->value;
                 return $row->value;
             }
             $generated = bin2hex(random_bytes(32));
@@ -62,6 +74,7 @@ class TracerNestController
                 ['key' => 'tracernest_signing_key'],
                 ['value' => $generated]
             );
+            self::$cachedSecrets[$cacheKey] = $generated;
             return $generated;
         } catch (\Throwable $e) {
             return bin2hex(random_bytes(32));
@@ -734,27 +747,36 @@ class TracerNestController
         $levelFilter = $request->input('level');
         $searchFilter = strtolower(trim((string) $request->input('search', '')));
 
-        return response()->stream(function () use ($lastTimestamp, $levelFilter, $searchFilter) {
-            if (function_exists('set_time_limit')) {
-                @set_time_limit(0);
+        // Single-worker dev server (php artisan serve) must never hold an open sleep loop,
+        // or concurrent API, metrics, and health requests will stall behind it.
+        $isSingleWorkerCli = PHP_SAPI === 'cli-server';
+        $maxStreamSeconds = $isSingleWorkerCli ? 0 : 4;
+
+        return response()->stream(function () use ($lastTimestamp, $levelFilter, $searchFilter, $maxStreamSeconds) {
+            if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+                @session_write_close();
             }
             if (function_exists('ignore_user_abort')) {
-                @ignore_user_abort(true);
+                @ignore_user_abort(false);
+            }
+            if (function_exists('set_time_limit')) {
+                @set_time_limit(15);
             }
 
-            // Immediately send SSE handshake event: ready so client knows connection is live
+            echo "retry: 2500\n";
             echo "event: ready\n";
             echo "data: " . json_encode(['clientId' => 'client_' . bin2hex(random_bytes(8)), 'status' => 'connected']) . "\n\n";
-            if (ob_get_level() > 0) ob_flush();
-            flush();
+            if (ob_get_level() > 0) @ob_flush();
+            @flush();
 
             $seen = [];
             $currentTs = $lastTimestamp;
-            $start = time();
-            $lastPing = time();
+            $startedAt = microtime(true);
 
-            while (time() - $start < 60) {
-                if (connection_aborted()) break;
+            while (true) {
+                if (connection_aborted()) {
+                    break;
+                }
 
                 $query = $this->db()->table($this->tableLogs)
                     ->where('timestamp', '>', $currentTs);
@@ -787,21 +809,25 @@ class TracerNestController
                         'tags' => $r->tags ? json_decode($r->tags, true) : [],
                     ];
 
+                    echo "id: " . ((int) $r->timestamp) . "\n";
                     echo "event: log\n";
                     echo "data: " . json_encode($payload) . "\n\n";
                 }
 
-                // Periodic heartbeat keepalive every 10 seconds
-                if (time() - $lastPing >= 10) {
-                    echo "event: ping\n";
-                    echo "data: " . json_encode(['timestamp' => (int) (microtime(true) * 1000)]) . "\n\n";
-                    $lastPing = time();
+                if ($maxStreamSeconds <= 0 || (microtime(true) - $startedAt) >= $maxStreamSeconds) {
+                    break;
                 }
 
-                if (ob_get_level() > 0) ob_flush();
-                flush();
-                usleep(500000);
+                if (ob_get_level() > 0) @ob_flush();
+                @flush();
+                usleep(250000);
             }
+
+            // Signal client to cleanly rollover the SSE stream without blocking PHP workers
+            echo "event: reconnect\n";
+            echo "data: " . json_encode(['since' => $currentTs]) . "\n\n";
+            if (ob_get_level() > 0) @ob_flush();
+            @flush();
         }, 200, [
             'Content-Type' => 'text/event-stream; charset=UTF-8',
             'Cache-Control' => 'no-cache, no-transform',
@@ -949,38 +975,91 @@ class TracerNestController
     // 4. Health & System Metrics
     // =========================================================================
 
+    protected function getCachedAnalytics(string $key, float $ttlSeconds, callable $loader): array
+    {
+        $now = microtime(true);
+        if (isset(self::$analyticsCache[$key]) && ($now - self::$analyticsCache[$key]['ts']) < $ttlSeconds) {
+            return self::$analyticsCache[$key]['data'];
+        }
+
+        $cacheDir = function_exists('storage_path') ? storage_path('framework/cache') : sys_get_temp_dir();
+        $cacheFile = $cacheDir . '/tracernest_analytics_' . md5($this->prefix . ':' . $key) . '.json';
+        try {
+            if (file_exists($cacheFile) && ($now - (float) @filemtime($cacheFile)) < $ttlSeconds) {
+                $decoded = json_decode((string) @file_get_contents($cacheFile), true);
+                if (is_array($decoded)) {
+                    self::$analyticsCache[$key] = ['ts' => $now, 'data' => $decoded];
+                    return $decoded;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Fall through to compute fresh analytics
+        }
+
+        $data = $loader();
+        self::$analyticsCache[$key] = ['ts' => $now, 'data' => $data];
+        try {
+            if (!is_dir($cacheDir)) {
+                @mkdir($cacheDir, 0755, true);
+            }
+            @file_put_contents($cacheFile, json_encode($data));
+        } catch (\Throwable $e) {
+            // Non-blocking cache write
+        }
+
+        return $data;
+    }
+
     public function health(Request $request): JsonResponse
     {
         $user = $this->authenticate($request);
         $uptimeSec = max(0, (int) (microtime(true) - (defined('LARAVEL_START') ? LARAVEL_START : microtime(true))));
 
-        $dbConnected = false;
-        $driver = 'unknown';
-        $totalLogs = 0;
-        $recentMinute = 0;
-        $hasUsers = false;
-        $totalPurged = 0;
-
-        try {
-            $db = $this->db();
-            $driver = $db->getDriverName();
-            $nowMs = (int) (microtime(true) * 1000);
-            $oneMinuteAgo = $nowMs - 60000;
-
-            $agg = $db->table($this->tableLogs)
-                ->selectRaw('COUNT(*) as total_logs')
-                ->selectRaw('SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as recent_minute', [$oneMinuteAgo])
-                ->first();
-            $totalLogs = (int) ($agg->total_logs ?? 0);
-            $recentMinute = (int) ($agg->recent_minute ?? 0);
-            $hasUsers = $db->table($this->tableUsers)->limit(1)->count() > 0;
-
-            $purgedRow = $db->table($this->tableMeta)->where('key', 'ttl_purged_count')->first();
-            $totalPurged = $purgedRow ? (int) $purgedRow->value : 0;
-            $dbConnected = true;
-        } catch (\Throwable $e) {
+        $snapshot = $this->getCachedAnalytics('health', 2.0, function (): array {
             $dbConnected = false;
-        }
+            $driver = 'unknown';
+            $totalLogs = 0;
+            $recentMinute = 0;
+            $hasUsers = false;
+            $totalPurged = 0;
+
+            try {
+                $db = $this->db();
+                $driver = $db->getDriverName();
+                $nowMs = (int) (microtime(true) * 1000);
+                $oneMinuteAgo = $nowMs - 60000;
+
+                $agg = $db->table($this->tableLogs)
+                    ->selectRaw('COUNT(*) as total_logs')
+                    ->selectRaw('SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as recent_minute', [$oneMinuteAgo])
+                    ->first();
+                $totalLogs = (int) ($agg->total_logs ?? 0);
+                $recentMinute = (int) ($agg->recent_minute ?? 0);
+                $hasUsers = $db->table($this->tableUsers)->limit(1)->count() > 0;
+
+                $purgedRow = $db->table($this->tableMeta)->where('key', 'ttl_purged_count')->first();
+                $totalPurged = $purgedRow ? (int) $purgedRow->value : 0;
+                $dbConnected = true;
+            } catch (\Throwable $e) {
+                $dbConnected = false;
+            }
+
+            return [
+                'dbConnected' => $dbConnected,
+                'driver' => $driver,
+                'totalLogs' => $totalLogs,
+                'recentMinute' => $recentMinute,
+                'hasUsers' => $hasUsers,
+                'totalPurged' => $totalPurged,
+            ];
+        });
+
+        $dbConnected = (bool) $snapshot['dbConnected'];
+        $driver = (string) $snapshot['driver'];
+        $totalLogs = (int) $snapshot['totalLogs'];
+        $recentMinute = (int) $snapshot['recentMinute'];
+        $hasUsers = (bool) $snapshot['hasUsers'];
+        $totalPurged = (int) $snapshot['totalPurged'];
 
         $status = $dbConnected ? 'healthy' : 'unhealthy';
         $httpCode = $dbConnected ? 200 : 503;
@@ -1107,53 +1186,68 @@ class TracerNestController
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $now = (int) (microtime(true) * 1000);
-        $oneMinuteAgo = $now - 60000;
-        $oneHourAgo = $now - 3600000;
+        $data = $this->getCachedAnalytics('metrics', 2.0, function (): array {
+            $now = (int) (microtime(true) * 1000);
+            $oneMinuteAgo = $now - 60000;
+            $oneHourAgo = $now - 3600000;
 
-        $agg = $this->db()->table($this->tableLogs)
-            ->selectRaw('COUNT(*) as total_logs')
-            ->selectRaw("SUM(CASE WHEN level = 'error' THEN 1 ELSE 0 END) as error_count")
-            ->selectRaw("SUM(CASE WHEN level = 'warn' THEN 1 ELSE 0 END) as warn_count")
-            ->selectRaw("SUM(CASE WHEN level = 'info' THEN 1 ELSE 0 END) as info_count")
-            ->selectRaw("SUM(CASE WHEN level = 'debug' THEN 1 ELSE 0 END) as debug_count")
-            ->selectRaw('SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as recent_minute', [$oneMinuteAgo])
-            ->selectRaw("SUM(CASE WHEN level = 'error' AND timestamp >= ? THEN 1 ELSE 0 END) as errors_last_hour", [$oneHourAgo])
-            ->selectRaw("SUM(CASE WHEN level = 'warn' AND timestamp >= ? THEN 1 ELSE 0 END) as warns_last_hour", [$oneHourAgo])
-            ->first();
+            $agg = $this->db()->table($this->tableLogs)
+                ->selectRaw('COUNT(*) as total_logs')
+                ->selectRaw("SUM(CASE WHEN level = 'error' THEN 1 ELSE 0 END) as error_count")
+                ->selectRaw("SUM(CASE WHEN level = 'warn' THEN 1 ELSE 0 END) as warn_count")
+                ->selectRaw("SUM(CASE WHEN level = 'info' THEN 1 ELSE 0 END) as info_count")
+                ->selectRaw("SUM(CASE WHEN level = 'debug' THEN 1 ELSE 0 END) as debug_count")
+                ->selectRaw('SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as recent_minute', [$oneMinuteAgo])
+                ->selectRaw("SUM(CASE WHEN level = 'error' AND timestamp >= ? THEN 1 ELSE 0 END) as errors_last_hour", [$oneHourAgo])
+                ->selectRaw("SUM(CASE WHEN level = 'warn' AND timestamp >= ? THEN 1 ELSE 0 END) as warns_last_hour", [$oneHourAgo])
+                ->first();
 
-        $totalLogs = (int) ($agg->total_logs ?? 0);
-        $errorCount = (int) ($agg->error_count ?? 0);
-        $warnCount = (int) ($agg->warn_count ?? 0);
-        $infoCount = (int) ($agg->info_count ?? 0);
-        $debugCount = (int) ($agg->debug_count ?? 0);
-        $recentMinute = (int) ($agg->recent_minute ?? 0);
-        $errorsLastHour = (int) ($agg->errors_last_hour ?? 0);
-        $warnsLastHour = (int) ($agg->warns_last_hour ?? 0);
+            $totalLogs = (int) ($agg->total_logs ?? 0);
+            $errorCount = (int) ($agg->error_count ?? 0);
+            $warnCount = (int) ($agg->warn_count ?? 0);
+            $infoCount = (int) ($agg->info_count ?? 0);
+            $debugCount = (int) ($agg->debug_count ?? 0);
+            $recentMinute = (int) ($agg->recent_minute ?? 0);
+            $errorsLastHour = (int) ($agg->errors_last_hour ?? 0);
+            $warnsLastHour = (int) ($agg->warns_last_hour ?? 0);
 
-        $purgedRow = $this->db()->table($this->tableMeta)->where('key', 'ttl_purged_count')->first();
-        $expiredLogsPurged = $purgedRow ? (int) $purgedRow->value : 0;
+            $purgedRow = $this->db()->table($this->tableMeta)->where('key', 'ttl_purged_count')->first();
+            $expiredLogsPurged = $purgedRow ? (int) $purgedRow->value : 0;
+
+            return compact(
+                'totalLogs',
+                'errorCount',
+                'warnCount',
+                'infoCount',
+                'debugCount',
+                'recentMinute',
+                'errorsLastHour',
+                'warnsLastHour',
+                'expiredLogsPurged'
+            );
+        });
 
         $capacity = max(1, (int) (config('tracernest.buffer_size') ?: 5000));
         $memoryUsageMb = round(memory_get_usage(true) / 1048576, 2);
         $memoryPeakMb = round(memory_get_peak_usage(true) / 1048576, 2);
+        $totalLogs = (int) $data['totalLogs'];
 
         return response()->json([
             'stats' => [
                 'totalLogs' => $totalLogs,
-                'errorCount' => $errorCount,
-                'warnCount' => $warnCount,
-                'infoCount' => $infoCount,
-                'debugCount' => $debugCount,
-                'logsPerSecond' => round($recentMinute / 60, 2),
+                'errorCount' => (int) $data['errorCount'],
+                'warnCount' => (int) $data['warnCount'],
+                'infoCount' => (int) $data['infoCount'],
+                'debugCount' => (int) $data['debugCount'],
+                'logsPerSecond' => round(((int) $data['recentMinute']) / 60, 2),
                 'bufferUsagePercent' => min(100, (int) round(($totalLogs / $capacity) * 100)),
                 'memoryUsageMb' => $memoryUsageMb,
                 'memoryPeakMb' => $memoryPeakMb,
-                'expiredLogsPurged' => $expiredLogsPurged,
+                'expiredLogsPurged' => (int) $data['expiredLogsPurged'],
                 'stream' => ['activeClients' => 0],
                 // Legacy aliases preserved for backward compatibility
-                'errorsLastHour' => $errorsLastHour,
-                'warnsLastHour' => $warnsLastHour,
+                'errorsLastHour' => (int) $data['errorsLastHour'],
+                'warnsLastHour' => (int) $data['warnsLastHour'],
                 'memoryUsageMB' => $memoryUsageMb,
                 'memoryPeakMB' => $memoryPeakMb,
             ],
@@ -1170,105 +1264,105 @@ class TracerNestController
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $nowMs = (int) (microtime(true) * 1000);
-        $heapUsedBytes = memory_get_usage(false);
-        $heapTotalBytes = memory_get_usage(true);
-        $rssBytes = memory_get_peak_usage(true);
-        $parsedLimit = $this->parseBytes(ini_get('memory_limit') ?: '128M');
-        $heapLimitBytes = $parsedLimit > 0 ? $parsedLimit : max(134217728, $rssBytes * 2);
-        $heapUsagePercent = min(100, max(0, round(($heapUsedBytes / max(1, $heapLimitBytes)) * 100, 2)));
+        $payload = $this->getCachedAnalytics('runtime', 2.0, function (): array {
+            $nowMs = (int) (microtime(true) * 1000);
+            $heapUsedBytes = memory_get_usage(false);
+            $heapTotalBytes = memory_get_usage(true);
+            $rssBytes = memory_get_peak_usage(true);
+            $parsedLimit = $this->parseBytes(ini_get('memory_limit') ?: '128M');
+            $heapLimitBytes = $parsedLimit > 0 ? $parsedLimit : max(134217728, $rssBytes * 2);
+            $heapUsagePercent = min(100, max(0, round(($heapUsedBytes / max(1, $heapLimitBytes)) * 100, 2)));
 
-        // Sample recent HTTP request execution durations (no overhead on app routes)
-        $durations = [];
-        try {
-            $recentRows = $this->db()->table($this->tableLogs)
-                ->select('metadata')
-                ->where('source', 'laravel')
-                ->where('timestamp', '>=', $nowMs - 60000)
-                ->orderBy('timestamp', 'desc')
-                ->limit(100)
-                ->get();
+            // Parse duration directly from compact HTTP log messages (zero metadata blob reads/JSON decoding)
+            $durations = [];
+            try {
+                $recentRows = $this->db()->table($this->tableLogs)
+                    ->select('message')
+                    ->where('source', 'laravel')
+                    ->where('timestamp', '>=', $nowMs - 60000)
+                    ->orderBy('timestamp', 'desc')
+                    ->limit(30)
+                    ->get();
 
-            foreach ($recentRows as $row) {
-                if (!empty($row->metadata)) {
-                    $meta = json_decode((string) $row->metadata, true);
-                    $dur = $meta['http']['durationMs'] ?? null;
-                    if (is_numeric($dur) && (float) $dur >= 0) {
-                        $durations[] = (float) $dur;
+                foreach ($recentRows as $row) {
+                    if (!empty($row->message) && preg_match('/\((\d+(?:\.\d+)?)ms\)\s*$/', (string) $row->message, $m) === 1) {
+                        $durations[] = (float) $m[1];
                     }
                 }
+            } catch (\Throwable $e) {
+                $durations = [];
             }
-        } catch (\Throwable $e) {
-            $durations = [];
-        }
 
-        sort($durations);
-        $count = count($durations);
-        $pickPercentile = static function (array $sorted, float $pct) use ($count): float {
-            if ($count === 0) {
-                return 0.0;
-            }
-            $idx = min($count - 1, (int) floor(($pct / 100) * $count));
-            return round((float) $sorted[$idx], 2);
-        };
-
-        $p50 = $pickPercentile($durations, 50);
-        $p95 = $pickPercentile($durations, 95);
-        $p99 = $pickPercentile($durations, 99);
-        $max = $count > 0 ? round((float) $durations[$count - 1], 2) : 0.0;
-        $mean = $count > 0 ? round(array_sum($durations) / $count, 2) : 0.0;
-
-        $sample = [
-            'timestamp' => $nowMs,
-            'heapUsedBytes' => $heapUsedBytes,
-            'heapTotalBytes' => $heapTotalBytes,
-            'heapLimitBytes' => $heapLimitBytes,
-            'rssBytes' => $rssBytes,
-            'externalBytes' => 0,
-            'heapUsagePercent' => $heapUsagePercent,
-            'eventLoopLagMs' => [
-                'p50' => $p50,
-                'p95' => $p95,
-                'p99' => $p99,
-                'max' => $max,
-                'mean' => $mean,
-            ],
-        ];
-
-        $history = [];
-        $histFile = (function_exists('storage_path') ? storage_path('framework/cache') : sys_get_temp_dir())
-            . '/tracernest_rt_' . md5($this->prefix) . '.json';
-        try {
-            if (file_exists($histFile)) {
-                $decoded = json_decode((string) @file_get_contents($histFile), true);
-                if (is_array($decoded)) {
-                    $history = $decoded;
+            sort($durations);
+            $count = count($durations);
+            $pickPercentile = static function (array $sorted, float $pct) use ($count): float {
+                if ($count === 0) {
+                    return 0.0;
                 }
-            }
-            $history[] = $sample;
-            if (count($history) > 30) {
-                $history = array_slice($history, -30);
-            }
-            $dir = dirname($histFile);
-            if (!is_dir($dir)) {
-                @mkdir($dir, 0755, true);
-            }
-            @file_put_contents($histFile, json_encode($history));
-        } catch (\Throwable $e) {
-            $history = [$sample];
-        }
+                $idx = min($count - 1, (int) floor(($pct / 100) * $count));
+                return round((float) $sorted[$idx], 2);
+            };
 
-        return response()->json([
-            'enabled' => true,
-            'samplingIntervalMs' => 4000,
-            'runtime' => 'php',
-            'current' => $sample,
-            'history' => $history,
-            'alerts' => [
-                'highHeapUsage' => $heapUsedBytes > (64 * 1024 * 1024) && $heapUsagePercent >= 85,
-                'eventLoopSpike' => $p99 >= 250,
-            ],
-        ]);
+            $p50 = $pickPercentile($durations, 50);
+            $p95 = $pickPercentile($durations, 95);
+            $p99 = $pickPercentile($durations, 99);
+            $max = $count > 0 ? round((float) $durations[$count - 1], 2) : 0.0;
+            $mean = $count > 0 ? round(array_sum($durations) / $count, 2) : 0.0;
+
+            $sample = [
+                'timestamp' => $nowMs,
+                'heapUsedBytes' => $heapUsedBytes,
+                'heapTotalBytes' => $heapTotalBytes,
+                'heapLimitBytes' => $heapLimitBytes,
+                'rssBytes' => $rssBytes,
+                'externalBytes' => 0,
+                'heapUsagePercent' => $heapUsagePercent,
+                'eventLoopLagMs' => [
+                    'p50' => $p50,
+                    'p95' => $p95,
+                    'p99' => $p99,
+                    'max' => $max,
+                    'mean' => $mean,
+                ],
+            ];
+
+            $history = [];
+            $histFile = (function_exists('storage_path') ? storage_path('framework/cache') : sys_get_temp_dir())
+                . '/tracernest_rt_' . md5($this->prefix) . '.json';
+            try {
+                if (file_exists($histFile)) {
+                    $decoded = json_decode((string) @file_get_contents($histFile), true);
+                    if (is_array($decoded)) {
+                        $history = $decoded;
+                    }
+                }
+                $history[] = $sample;
+                if (count($history) > 30) {
+                    $history = array_slice($history, -30);
+                }
+                $dir = dirname($histFile);
+                if (!is_dir($dir)) {
+                    @mkdir($dir, 0755, true);
+                }
+                @file_put_contents($histFile, json_encode($history));
+            } catch (\Throwable $e) {
+                $history = [$sample];
+            }
+
+            return [
+                'enabled' => true,
+                'samplingIntervalMs' => 4000,
+                'runtime' => 'php',
+                'current' => $sample,
+                'history' => $history,
+                'alerts' => [
+                    'highHeapUsage' => $heapUsedBytes > (64 * 1024 * 1024) && $heapUsagePercent >= 85,
+                    'eventLoopSpike' => $p99 >= 250,
+                ],
+            ];
+        });
+
+        return response()->json($payload);
     }
 
     // =========================================================================

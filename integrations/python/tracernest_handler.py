@@ -27,7 +27,7 @@ import time
 import urllib.request
 from typing import Any, Dict, List, Optional
 
-__version__ = "2.1.6"
+__version__ = "2.1.7"
 __all__ = ["TracerNestHandler", "__version__"]
 
 

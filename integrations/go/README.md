@@ -5,7 +5,7 @@ Zero-dependency Go `log/slog.Handler` that ships structured application logs non
 ## Installation
 
 ```bash
-go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.6
+go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.7
 ```
 
 ## Quick Start

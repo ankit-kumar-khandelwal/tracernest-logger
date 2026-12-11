@@ -986,8 +986,10 @@ return [
 | `expose_root_api` | `TRACERNEST_EXPOSE_ROOT_API` | `bool`         | `true`                               | Registers `/api/logs/ingest` and `/api/ingest` as root fallbacks to prevent 404s when microservices omit the route prefix. |
 | `exclude_routes`  | &mdash;                      | `array`        | `['/up', ...]`                       | Array of route paths or wildcards (`'/horizon/*'`) excluded from capture.                                                  |
 | `sanitize_fields` | &mdash;                      | `array`        | `['password', ...]`                  | Parameter keys masked with `••••••••••••` before saving.                                                                   |
-| `body_size_limit` | `TRACERNEST_BODY_LIMIT`      | `int`          | `65536` (64 KB)                      | Byte limit for request and response body storage to protect database RAM.                                                  |
-| `retention_days`  | `TRACERNEST_RETENTION_DAYS`  | `int`          | `30`                                 | Number of days to retain logs before automated expiration (`expires_at`).                                                  |
+| `body_size_limit`    | `TRACERNEST_BODY_LIMIT`      | `int`          | `65536` (64 KB)                      | Byte limit for request and response body storage to protect database RAM.                                                  |
+| `buffer_size`        | `TRACERNEST_BUFFER_SIZE`     | `int`          | `5000`                               | Buffer capacity reference used by dashboard metrics (`5000` default).                                                      |
+| `max_persisted_logs` | `TRACERNEST_MAX_LOGS`        | `int`          | `5000`                               | Production-safe default cap on persisted logs when unset (`5000` logs).                                                    |
+| `retention_days`     | `TRACERNEST_RETENTION_DAYS`  | `int`          | `30`                                 | Number of days to retain logs before automated expiration (`expires_at`).                                                  |
 
 #### Step 5: Laravel Monolog 3 Logging Integration (Optional)
 
@@ -1025,7 +1027,7 @@ Start your Laravel server (`php artisan serve`, Laravel Herd, FrankenPHP, Docker
 Navigate in your browser to: **`http://localhost:8000/tracernest`**
 
 - **Zero new ports opened.**
-- **Zero extra servers or background daemons.**
+- **Zero extra servers or background daemons** — runs completely inside your existing Laravel server, using non-blocking `terminate()` logging, `StartSession`-free API routes, `cli-server`-safe SSE rollover, and 2s micro-cached `/api/metrics`, `/api/health`, and `/api/runtime/metrics` endpoints (in `v2.1.7`, run `npx tracernest-install-laravel --force` to update published files).
 - Intercepts all incoming API requests and visualizes execution times, status codes, and payloads live in real time.
 - Mounts all 25+ endpoints on your port (Authentication, RBAC User Management, Live SSE Log Streaming, Payload Decryption, NDJSON Export, System Health, Metrics, Retention Policies, Alert Integrations, and Excluded Routes).
 
@@ -1292,7 +1294,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`2.1.6`**
+Current Release: **`2.1.7`**
 
 ---
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracernest-logger"
-version = "2.1.6"
+version = "2.1.7"
 description = "Zero-dependency Python logging.Handler that forwards structured logs to TracerNest Logger"
 readme = "README.md"
 license = { text = "Apache-2.0" }

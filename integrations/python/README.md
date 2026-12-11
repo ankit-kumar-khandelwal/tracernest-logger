@@ -7,7 +7,7 @@ Zero-dependency, non-blocking `logging.Handler` for Python standard library `log
 Install from the release wheel or drop `tracernest_handler.py` directly into your project:
 
 ```bash
-pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.6/tracernest_logger-2.1.6-py3-none-any.whl
+pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.7/tracernest_logger-2.1.7-py3-none-any.whl
 ```
 
 ## Quick Start

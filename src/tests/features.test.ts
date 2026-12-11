@@ -586,6 +586,12 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(controllerPhp.includes('str_starts_with($val, \'-\')'), 'parseBytes() must safely handle unlimited memory_limit (-1) without division/negative errors');
   ok(controllerPhp.includes('verifiedSchemas'), 'Controller must cache schema verification across requests');
   ok(controllerPhp.includes('clearExcludedRoutesCache'), 'Excluded route mutations must invalidate middleware cache');
+  ok(routesPhp.includes('StartSession::class'), 'Laravel routes must strip StartSession to eliminate concurrent PHP session file lock contention');
+  ok(controllerPhp.includes('getCachedAnalytics'), 'Controller must micro-cache health/metrics/runtimeMetrics analytics');
+  ok(controllerPhp.includes('session_write_close()'), 'streamLogs() must release PHP session lock immediately');
+  ok(controllerPhp.includes("PHP_SAPI === 'cli-server'"), 'streamLogs() must avoid blocking single-worker php artisan serve');
+  ok(controllerPhp.includes("event: reconnect"), 'streamLogs() must emit cursor-based reconnect rollover events');
+  ok(controllerPhp.includes("->select('message')"), 'runtimeMetrics() must select only lightweight message column instead of full metadata blobs');
 
   // Optional PHP CLI syntax lint on all Laravel PHP files when php is installed
   for (const phpFile of ['TracerNestMiddleware.php', 'TracerNestController.php', 'TracerNestInstaller.php', 'TracerNestTelemetry.php', 'routes.php']) {
@@ -604,6 +610,8 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(html.includes('let statsPollInFlight = false;'), 'Dashboard must guard against overlapping stats/health polls');
   ok(html.includes('let runtimeMetricsInFlight = false;'), 'Dashboard must guard against overlapping runtime metrics polls');
   ok(!html.includes('setTimeout(refreshRuntimeMetrics, 800);'), 'Dashboard must not fire redundant unconditional startup runtime metrics timer');
+  ok(html.includes('let sseReconnectTimer = null;'), 'Dashboard must manage bounded SSE reconnect timer');
+  ok(html.includes("addEventListener('reconnect'"), 'Dashboard must handle seamless SSE cursor reconnect rollover');
 
   const scriptStartTag = '<script>';
   const scriptEndTag = '</script>';
