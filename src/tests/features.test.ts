@@ -299,8 +299,8 @@ test('Fastify & NestJS Middleware Wrappers (#23): zero-port hooks, dashboard mou
     hooks.onRequest[0](fastifyReq, fastifyReply, () => {
       strictEqual(getActiveTraceContext()?.traceId, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
     });
-    hooks.onSend[0](fastifyReq, fastifyReply, JSON.stringify({ ok: true }), () => {});
-    hooks.onResponse[0](fastifyReq, fastifyReply, () => {});
+    hooks.onSend[0](fastifyReq, fastifyReply, JSON.stringify({ ok: true }), () => { });
+    hooks.onResponse[0](fastifyReq, fastifyReply, () => { });
 
     const fastifyLogs = logger.ringBuffer.query({ traceId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
     strictEqual(fastifyLogs.logs.length, 1);
@@ -526,9 +526,9 @@ test('Multi-Stack Ingestion: /api/logs/ingest normalizes levels, ISO timestamps,
     const res: any = {
       statusCode: 0,
       headersSent: false,
-      setHeader() {},
+      setHeader() { },
       writeHead(code: number) { this.statusCode = code; this.headersSent = true; },
-      end() {}
+      end() { }
     };
 
     await logger.handleRequest(req, res);
@@ -605,8 +605,10 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(html.includes('let runtimeMetricsInFlight = false;'), 'Dashboard must guard against overlapping runtime metrics polls');
   ok(!html.includes('setTimeout(refreshRuntimeMetrics, 800);'), 'Dashboard must not fire redundant unconditional startup runtime metrics timer');
 
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  ok(scriptMatch && scriptMatch[1], 'Dashboard HTML must contain executable script');
+  const scriptMatch = html.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i);
+
+
+  -  ok(scriptMatch && scriptMatch[1], 'Dashboard HTML must contain executable script');
   new vm.Script(scriptMatch[1]);
 
   // 4. Default log capacity strictly bounded at 5000 logs (bufferSize, maxPersistedLogs, Laravel config/controller)
