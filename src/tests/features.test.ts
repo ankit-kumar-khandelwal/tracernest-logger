@@ -674,6 +674,19 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(goWorkflow.includes('secrets.RELEASE_SYNC_TOKEN || github.token'), 'Go workflow must fall back to github.token when RELEASE_SYNC_TOKEN is unset');
   ok(goWorkflow.includes('git/refs/tags/$GO_TAG'), 'Go workflow must support updating stale un-released Go tags');
   ok(goWorkflow.includes('integrations/go/v${VERSION}'), 'Go workflow must create submodule integration tags');
+
+  // 7. Go & Python Zero-Port Architecture (single-port embedded dashboard, middleware, RBAC, 5000 default cap)
+  const goServerSrc = readFileSync(join(__dirname, '../../integrations/go/server.go'), 'utf8');
+  const goDashHtml = join(__dirname, '../../integrations/go/dashboard.html');
+  const pyServerSrc = readFileSync(join(__dirname, '../../integrations/python/tracernest_server.py'), 'utf8');
+  const pyDashHtml = join(__dirname, '../../integrations/python/dashboard.html');
+  ok(existsSync(goDashHtml), 'Go integration must include build:dashboard embedded dashboard.html');
+  ok(existsSync(pyDashHtml), 'Python integration must include build:dashboard bundled dashboard.html');
+  ok(goServerSrc.includes('//go:embed dashboard.html'), 'Go server must embed dashboard.html into binary');
+  ok(goServerSrc.includes('func (s *Server) Middleware(next http.Handler) http.Handler'), 'Go integration must expose Zero-Port HTTP middleware');
+  ok(goServerSrc.includes('defaultBufferCapacity = 5000'), 'Go Zero-Port server must default buffer capacity to 5000');
+  ok(pyServerSrc.includes('def wsgi_middleware(') && pyServerSrc.includes('def asgi_middleware('), 'Python Zero-Port server must support WSGI and ASGI middleware');
+  ok(pyServerSrc.includes('DEFAULT_BUFFER_CAPACITY = 5000'), 'Python Zero-Port server must default buffer capacity to 5000');
   ok(pyWorkflow.includes('"Publish Package with Provenance"'), 'Python workflow must trigger after npm build & publish workflow');
   ok(pyWorkflow.includes('- "package.json"'), 'Python workflow push trigger must watch package.json version upgrades');
   ok(pyWorkflow.includes("github.event_name == 'push'"), 'Python workflow release job must tag upgrades pushed directly to main');

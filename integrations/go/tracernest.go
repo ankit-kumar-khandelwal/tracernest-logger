@@ -25,12 +25,13 @@ import (
 )
 
 // Version is the synchronized TracerNest Go integration release version.
-const Version = "2.1.7"
+const Version = "2.1.8"
 
 type Config struct {
 	Endpoint      string
 	APIKey        string
 	Service       string
+	Server        *Server
 	MinLevel      slog.Level
 	QueueCapacity int
 	HTTPTimeout   time.Duration
@@ -172,6 +173,17 @@ func (h *Handler) worker() {
 }
 
 func (h *Handler) sendBatch(batch []ingestEntry) {
+	if h.cfg.Server != nil {
+		for _, item := range batch {
+			h.cfg.Server.RecordIngest(item)
+		}
+		if strings.TrimSpace(h.cfg.Endpoint) == "" {
+			return
+		}
+	}
+	if strings.TrimSpace(h.cfg.Endpoint) == "" {
+		return
+	}
 	payload, err := json.Marshal(map[string]any{"logs": batch})
 	if err != nil {
 		return

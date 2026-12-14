@@ -1,3 +1,5 @@
+import asyncio
+import io
 import json
 import logging
 import re
@@ -12,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from build_dist import build_distributions, verify_distributions  # noqa: E402
 from tracernest_handler import TracerNestHandler, __version__  # noqa: E402
+from tracernest_server import DEFAULT_BUFFER_CAPACITY, TracerNestApp  # noqa: E402
 
 
 class _DummyResponse:
@@ -78,6 +81,123 @@ class TestTracerNestHandler(unittest.TestCase):
             self.assertTrue(sdist.exists())
             verified_ver = verify_distributions(Path(tmp_dir))
             self.assertEqual(verified_ver, __version__)
+
+    def test_zero_port_wsgi_dashboard_middleware_and_rbac(self) -> None:
+        tracer = TracerNestApp(base_path="/tracernest")
+        self.assertEqual(tracer.buffer_size, DEFAULT_BUFFER_CAPACITY)
+        self.assertEqual(DEFAULT_BUFFER_CAPACITY, 5000)
+
+        def host_wsgi_app(environ, start_response):
+            path = environ.get("PATH_INFO", "/")
+            start_response("200 OK", [("Content-Type", "application/json")])
+            return [json.dumps({"path": path}).encode("utf-8")]
+
+        wrapped = tracer.wsgi_middleware(host_wsgi_app)
+
+        # Direct in-process zero-port logging handler
+        in_proc_handler = TracerNestHandler(service="orders-py", batch_size=1, flush_interval=0.05, server=tracer)
+        py_logger = logging.getLogger("tracernest.zeroport")
+        py_logger.setLevel(logging.INFO)
+        py_logger.propagate = False
+        py_logger.addHandler(in_proc_handler)
+        try:
+            py_logger.info("in-process log message")
+        finally:
+            py_logger.removeHandler(in_proc_handler)
+            in_proc_handler.close()
+
+        def call_wsgi(method: str, path: str, body: bytes = b"", headers: dict | None = None):
+            status_box = []
+            headers_box = []
+            env = {
+                "REQUEST_METHOD": method,
+                "PATH_INFO": path,
+                "QUERY_STRING": "",
+                "REMOTE_ADDR": "127.0.0.1",
+                "wsgi.url_scheme": "http",
+                "CONTENT_LENGTH": str(len(body)),
+                "wsgi.input": io.BytesIO(body),
+            }
+            for k, v in (headers or {}).items():
+                env["HTTP_" + k.upper().replace("-", "_")] = v
+
+            def sr(status, resp_headers, exc_info=None):
+                status_box.append(int(status.split(" ", 1)[0]))
+                headers_box.extend(resp_headers)
+
+            resp_bytes = b"".join(wrapped(env, sr))
+            return status_box[0], dict(headers_box), resp_bytes
+
+        # 1. Host route intercepted & Authorization redacted; /up excluded
+        s1, _, _ = call_wsgi("GET", "/api/orders", headers={"Authorization": "Bearer secret-jwt"})
+        self.assertEqual(s1, 200)
+        s_up, _, _ = call_wsgi("GET", "/up")
+        self.assertEqual(s_up, 200)
+
+        # 2. Dashboard served on exact same host app port under /tracernest
+        s_dash, hdrs_dash, body_dash = call_wsgi("GET", "/tracernest")
+        self.assertEqual(s_dash, 200)
+        self.assertIn("text/html", hdrs_dash.get("Content-Type", ""))
+        self.assertIn('window.__TRACERNEST_BASE_PATH__ = "/tracernest"', body_dash.decode("utf-8"))
+
+        # 3. Admin setup + cookie + logs + metrics + runtime metrics + logout revocation
+        s_setup, hdrs_setup, body_setup = call_wsgi(
+            "POST",
+            "/tracernest/api/auth/setup",
+            body=json.dumps({"username": "admin", "password": "strongpassword123"}).encode("utf-8"),
+        )
+        self.assertEqual(s_setup, 201)
+        self.assertIn("HttpOnly", hdrs_setup.get("Set-Cookie", ""))
+        token = json.loads(body_setup.decode("utf-8"))["token"]
+
+        s_logs, _, body_logs = call_wsgi("GET", "/tracernest/api/logs", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(s_logs, 200)
+        logs_text = body_logs.decode("utf-8")
+        self.assertIn("/api/orders", logs_text)
+        self.assertIn("in-process log message", logs_text)
+        self.assertNotIn("/up", logs_text)
+        self.assertNotIn("secret-jwt", logs_text)
+
+        for ep in ("/tracernest/api/metrics", "/tracernest/api/runtime/metrics", "/tracernest/api/health"):
+            code, _, _ = call_wsgi("GET", ep, headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(code, 200)
+
+        s_out, _, _ = call_wsgi("POST", "/tracernest/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(s_out, 200)
+        s_revoked, _, _ = call_wsgi("GET", "/tracernest/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(s_revoked, 401)
+
+    def test_zero_port_asgi_middleware(self) -> None:
+        tracer = TracerNestApp(base_path="/tracernest")
+
+        async def host_asgi_app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+            await send({"type": "http.response.body", "body": b"pong"})
+
+        wrapped = tracer.asgi_middleware(host_asgi_app)
+
+        async def run_scenario():
+            async def invoke(path: str):
+                sent = []
+
+                async def recv():
+                    return {"type": "http.request", "body": b"", "more_body": False}
+
+                async def send(msg):
+                    sent.append(msg)
+
+                await wrapped({"type": "http", "method": "GET", "path": path, "headers": [], "query_string": b""}, recv, send)
+                return sent
+
+            app_res = await invoke("/ping")
+            dash_res = await invoke("/tracernest")
+            return app_res, dash_res
+
+        app_res, dash_res = asyncio.run(run_scenario())
+        self.assertEqual(app_res[0]["status"], 200)
+        self.assertEqual(dash_res[0]["status"], 200)
+        self.assertIn(b"__TRACERNEST_BASE_PATH__", dash_res[1]["body"])
+        self.assertTrue(any(entry.get("message", "").startswith("HTTP GET /ping -> 200") for entry in tracer._logs))
 
     def test_queue_saturation_drops_without_blocking(self) -> None:
         with patch("urllib.request.urlopen", side_effect=OSError("offline")):

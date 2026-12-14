@@ -412,7 +412,7 @@ A frequent requirement in production PHP environments (Docker, Laravel Forge, AW
    sudo -S service php8.2-fpm reload
    ```
 
-### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.7`)
+### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.8`)
 TracerNest is engineered for sub-millisecond capture overhead and works seamlessly on `php artisan serve`, PHP-FPM, Nginx, and **Laravel Octane** (FrankenPHP / RoadRunner / Swoole):
 * **Post-Response Persistence (`terminate()`)**: `TracerNestMiddleware` computes request timings in memory (`microtime(true)`) and persists telemetry in Laravel's `terminate()` lifecycle hook **after** the HTTP response has been flushed to the client.
 * **Session-Lock-Free Dashboard APIs**: TracerNest routes strip `StartSession` and `ShareErrorsFromSession` so concurrent dashboard calls (`/api/metrics`, `/api/health`, `/api/runtime/metrics`, `/api/logs`) never serialize on PHP session file locks.

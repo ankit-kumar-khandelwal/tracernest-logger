@@ -25,9 +25,12 @@ import queue
 import threading
 import time
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-__version__ = "2.1.7"
+if TYPE_CHECKING:
+    from tracernest_server import TracerNestApp
+
+__version__ = "2.1.8"
 __all__ = ["TracerNestHandler", "__version__"]
 
 
@@ -36,18 +39,20 @@ class TracerNestHandler(logging.Handler):
 
     def __init__(
         self,
-        endpoint: str,
-        api_key: str,
+        endpoint: Optional[str] = None,
+        api_key: str = "",
         service: str = "python",
         max_queue_size: int = 1000,
         batch_size: int = 25,
         flush_interval: float = 1.0,
         timeout: float = 3.0,
+        server: Optional["TracerNestApp"] = None,
     ) -> None:
         super().__init__()
-        self.endpoint = endpoint.rstrip("/")
+        self.endpoint = (endpoint or "").rstrip("/")
         self.api_key = api_key
         self.service = service
+        self.server = server
         self.batch_size = max(1, batch_size)
         self.flush_interval = max(0.1, flush_interval)
         self.timeout = timeout
@@ -104,6 +109,16 @@ class TracerNestHandler(logging.Handler):
             self._send_batch(batch)
 
     def _send_batch(self, batch: List[Dict[str, Any]]) -> None:
+        if self.server is not None:
+            for item in batch:
+                try:
+                    self.server.record_ingest(item)
+                except Exception:
+                    pass
+            if not self.endpoint:
+                return
+        if not self.endpoint:
+            return
         try:
             body = json.dumps({"logs": batch}).encode("utf-8")
             req = urllib.request.Request(

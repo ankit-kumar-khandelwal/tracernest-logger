@@ -134,12 +134,12 @@ const logger = winston.createLogger({
 app.use(morgan("combined", { stream: tracer.logStream("info") }));
 ```
 
-### Option F: Any Language / Stack (Python, Go, Microservices Sidecar)
+### Option F: Any Language / Stack (Go, Python — Zero-Port & Microservices)
 
-Run TracerNest as a standalone collector (`npx tracernest-server` or `deploy/docker/`) and ship logs over `POST /api/logs/ingest` from any stack:
+Both the **Go** and **Python** integrations natively support TracerNest's **Zero-Port Architecture** (mounting the embedded SPA dashboard, RBAC auth, SSE stream, metrics, runtime monitor, and HTTP interception directly on your existing application port with zero extra ports) as well as remote log shipping over `POST /api/logs/ingest`:
 
-- **Python (`logging.Handler`):** Copy [`integrations/python/tracernest_handler.py`](integrations/python/tracernest_handler.py) (stdlib-only, bounded background queue).
-- **Go (`log/slog.Handler`):** Copy [`integrations/go/tracernest.go`](integrations/go/tracernest.go) (stdlib-only, buffered batch worker).
+- **Go (`integrations/go/v2`):** Use [`tracernest.NewServer(...).Middleware(mux)`](integrations/go/server.go) to mount the embedded zero-port dashboard + HTTP middleware directly on your existing `net/http` port, and `tn.SlogHandler(...)` or [`NewHandler`](integrations/go/tracernest.go) (stdlib-only) for structured `log/slog` shipping.
+- **Python (`integrations/python/`):** Use [`TracerNestApp`](integrations/python/tracernest_server.py) (`wsgi_middleware` for Flask/Django/Gunicorn, `asgi_middleware` for FastAPI/Starlette/Uvicorn, or `handle_request` for `http.server`) to mount on your existing port, and [`TracerNestHandler`](integrations/python/tracernest_handler.py) (stdlib-only) with `server=tracer` or remote `endpoint`.
 - **Any HTTP client:** `POST /api/logs/ingest` with `x-tracernest-key: <masterKey>` accepts `{ level, source, message, timestamp, metadata, tags }` or `{ logs: [...] }` (auto-normalizing `WARNING`/`CRITICAL`/Pino numeric levels and ISO-8601 timestamps).
 
 ---
@@ -1027,7 +1027,7 @@ Start your Laravel server (`php artisan serve`, Laravel Herd, FrankenPHP, Docker
 Navigate in your browser to: **`http://localhost:8000/tracernest`**
 
 - **Zero new ports opened.**
-- **Zero extra servers or background daemons** — runs completely inside your existing Laravel server, using non-blocking `terminate()` logging, `StartSession`-free API routes, `cli-server`-safe SSE rollover, and 2s micro-cached `/api/metrics`, `/api/health`, and `/api/runtime/metrics` endpoints (in `v2.1.7`, run `npx tracernest-install-laravel --force` to update published files).
+- **Zero extra servers or background daemons** — runs completely inside your existing Laravel server, using non-blocking `terminate()` logging, `StartSession`-free API routes, `cli-server`-safe SSE rollover, and 2s micro-cached `/api/metrics`, `/api/health`, and `/api/runtime/metrics` endpoints (in `v2.1.8`, run `npx tracernest-install-laravel --force` to update published files).
 - Intercepts all incoming API requests and visualizes execution times, status codes, and payloads live in real time.
 - Mounts all 25+ endpoints on your port (Authentication, RBAC User Management, Live SSE Log Streaming, Payload Decryption, NDJSON Export, System Health, Metrics, Retention Policies, Alert Integrations, and Excluded Routes).
 
@@ -1294,7 +1294,7 @@ TracerNest Logger follows [Semantic Versioning (SemVer)](https://semver.org/):
 - **Minor (1.X.0):** New features, performance enhancements, and backward-compatible additions.
 - **Patch (1.0.X):** Bug fixes, security hardening, and documentation updates.
 
-Current Release: **`2.1.7`**
+Current Release: **`2.1.8`**
 
 ---
 

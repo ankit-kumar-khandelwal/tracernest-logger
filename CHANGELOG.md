@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.8] - 2026-12-14
+
+### Features & Security Hardening
+- **Go & Python Zero-Port Architecture (`integrations/go/server.go`, `integrations/python/tracernest_server.py`):**
+  - Added single-port embedded SPA dashboard (`dashboard.html` compiled automatically via `npm run build:dashboard`), non-blocking HTTP interception (`Middleware` for Go `net/http`, `wsgi_middleware` / `asgi_middleware` / `handle_request` for Python WSGI, ASGI 3.0, and `http.server`), RBAC authentication, `HttpOnly` cookie session revocation, SSE log streaming, `/api/metrics`, `/api/runtime/metrics`, `/api/health`, log query/export, TTL, users, excluded routes, and audit logging with zero external dependencies and a `5000`-log default buffer cap.
+  - Added optional in-process `Server` / `server` wiring to `tracernest.NewHandler` (Go) and `TracerNestHandler` (Python) for zero-hop logging.
+- **Zero-Dependency CI & Scorecard Hardening (`.github/workflows/go-integration.yml`, `python-integration.yml`, `sync-github-packages.yml`, `integrations/python/build_dist.py`):**
+  - Eliminated untrusted `workflow_run.head_sha` checkouts (`Dangerous-Workflow`) and all `pip` commands (`Pinned-Dependencies`) using Python stdlib-only `build_dist.py` wheel/sdist builds & SHA-256 verification.
+  - Configured PR + `main` merge triggers and `github.token` fallback so Go (`integrations/go/v2.1.8`) and Python (`integrations/python/v2.1.8`) tags and releases build and publish automatically when merged to `main`.
+
+---
+
 ## [2.1.7] - 2026-12-11
 
 ### Performance & Reliability
@@ -14,9 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Eliminated >50s Laravel analytics stalls on `/api/metrics`, `/api/health`, and `/api/runtime/metrics` caused by `streamLogs()` holding exclusive PHP session locks and spinning in a 60-second loop across single-worker servers (`php artisan serve`).
   - Stripped `StartSession`, `ShareErrorsFromSession`, and CSRF middlewares from TracerNest Laravel routes via `withoutMiddleware(...)`, closed active PHP sessions immediately inside `streamLogs()`, switched to instant burst/4s rollover streaming with `event: reconnect` + `since` cursor continuation in `src/ui/dashboard-html.ts`, and memoized `resolveSigningSecret()`.
   - Added 2-second micro-caching (`getCachedAnalytics`) for Laravel `health()`, `metrics()`, and `runtimeMetrics()`, and updated `runtimeMetrics()` to parse durations from compact log `message` strings (`limit(30)`) rather than loading and JSON-decoding full `metadata` blobs.
-- **Multi-Stack Release Automation & Workflows (`.github/workflows/go-integration.yml`, `python-integration.yml`, `sync-github-packages.yml`):**
-  - Added SHA-pinned CI and automated npm-synchronized release workflows for Go (`integrations/go/v<VERSION>` submodule tags + proxy warming + unit tests) and Python (`integrations/python/v<VERSION>` tags, wheel/sdist builds, unit tests, and optional PyPI upload).
-  - Updated `sync-github-packages.yml` to wait for npm registry propagation after `Publish Package with Provenance` completes and synchronize Go submodule tags.
+- **Go & Python Zero-Port Architecture & Release Automation (`integrations/go/`, `integrations/python/`, `.github/workflows/`):**
+  - Added full **Zero-Port Architecture** support to Go (`integrations/go/server.go` with `//go:embed dashboard.html`, `Server.Middleware`, RBAC, SSE, metrics, and runtime monitor) and Python (`integrations/python/tracernest_server.py` with WSGI, ASGI 3.0, and `http.server` middleware, bundled `dashboard.html`, RBAC, SSE, and runtime monitor), maintaining zero external dependencies and a production-safe `5000`-log default buffer cap.
+  - Added SHA-pinned CI and automated npm-synchronized release workflows for Go (`integrations/go/v<VERSION>` tags + proxy warming) and Python (`integrations/python/v<VERSION>` tags, zero-dependency stdlib `build_dist.py` wheel/sdist builds, and unit tests), while eliminating untrusted `workflow_run` checkouts and `pip` invocations for OSSF Scorecard compliance.
+  - Updated `sync-github-packages.yml` to wait for npm registry propagation after `Publish Package with Provenance` completes and backfill both Go and Python integration tags.
 
 ---
 

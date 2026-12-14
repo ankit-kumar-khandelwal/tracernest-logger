@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracernest-logger"
-version = "2.1.7"
+version = "2.1.8"
 description = "Zero-dependency Python logging.Handler that forwards structured logs to TracerNest Logger"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -21,4 +21,7 @@ Repository = "https://github.com/ankit-kumar-khandelwal/tracernest-logger"
 Issues = "https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues"
 
 [tool.setuptools]
-py-modules = ["tracernest_handler"]
+py-modules = ["tracernest_handler", "tracernest_server"]
+
+[tool.setuptools.package-data]
+"*" = ["dashboard.html"]

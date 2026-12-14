@@ -1,6 +1,6 @@
 {
   "name": "tracernest-logger",
-  "version": "2.1.7",
+  "version": "2.1.8",
   "description": "Zero-dependency, high-security Node.js application telemetry logger, live trace monitor & ops dashboard with encrypted SQL storage, RBAC, HTTP interception, real client IP extraction, and graceful shutdown",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -53,7 +53,7 @@
   "scripts": {
     "build": "tsc && npm run build:esm && npm run build:dashboard",
     "build:esm": "node -e \"const mod = require('./dist/index.js'); const keys = Object.keys(mod).filter(k => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) && k !== 'default'); const lines = ['import cjs from \\'./index.js\\';', ...keys.map(k => 'export const ' + k + ' = cjs.' + k + ';'), 'export default cjs;']; require('fs').writeFileSync('dist/index.mjs', lines.join('\\n') + '\\n');\"",
-    "build:dashboard": "node -e \"const { getDashboardHtml, wrapDashboardHtml } = require('./dist/ui/dashboard-html'); require('fs').writeFileSync('integrations/laravel/dashboard.html', wrapDashboardHtml(getDashboardHtml('/tracernest')));\"",
+    "build:dashboard": "node -e \"const { getDashboardHtml, wrapDashboardHtml } = require('./dist/ui/dashboard-html'); const html = wrapDashboardHtml(getDashboardHtml('/tracernest')); ['integrations/laravel/dashboard.html', 'integrations/go/dashboard.html', 'integrations/python/dashboard.html'].forEach(f => require('fs').writeFileSync(f, html));\"",
     "build:release": "node scripts/build-release.js",
     "package:sourceforge": "node scripts/build-release.js",
     "prepublishOnly": "npm test",

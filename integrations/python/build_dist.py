@@ -143,6 +143,9 @@ def build_distributions(base_dir: Path, out_dir: Path, target_version: Optional[
     dist_name = _normalize_dist_name(pkg_name)
     readme_text = (base_dir / "README.md").read_text(encoding="utf-8")
     handler_bytes = (base_dir / "tracernest_handler.py").read_bytes()
+    server_bytes = (base_dir / "tracernest_server.py").read_bytes()
+    dashboard_path = base_dir / "dashboard.html"
+    dashboard_bytes = dashboard_path.read_bytes() if dashboard_path.exists() else None
     pyproject_bytes = (base_dir / "pyproject.toml").read_bytes()
     readme_bytes = readme_text.encode("utf-8")
     test_bytes = (base_dir / "tests" / "test_handler.py").read_bytes()
@@ -165,9 +168,12 @@ def build_distributions(base_dir: Path, out_dir: Path, target_version: Optional[
 
     wheel_entries: List[Tuple[str, bytes]] = [
         ("tracernest_handler.py", handler_bytes),
+        ("tracernest_server.py", server_bytes),
         (f"{dist_info_dir}/METADATA", metadata_bytes),
         (f"{dist_info_dir}/WHEEL", wheel_bytes),
     ]
+    if dashboard_bytes is not None:
+        wheel_entries.append(("dashboard.html", dashboard_bytes))
 
     record_buf = io.StringIO()
     writer = csv.writer(record_buf, lineterminator="\n")
@@ -189,8 +195,11 @@ def build_distributions(base_dir: Path, out_dir: Path, target_version: Optional[
         (f"{sdist_root}/pyproject.toml", pyproject_bytes),
         (f"{sdist_root}/README.md", readme_bytes),
         (f"{sdist_root}/tracernest_handler.py", handler_bytes),
+        (f"{sdist_root}/tracernest_server.py", server_bytes),
         (f"{sdist_root}/tests/test_handler.py", test_bytes),
     ]
+    if dashboard_bytes is not None:
+        sdist_entries.append((f"{sdist_root}/dashboard.html", dashboard_bytes))
     with tarfile.open(sdist_path, "w:gz") as tf:
         for arcname, content in sdist_entries:
             ti = tarfile.TarInfo(arcname)
@@ -255,7 +264,7 @@ def verify_distributions(dist_dir: Path) -> str:
             [
                 sys.executable,
                 "-c",
-                "import tracernest_handler; assert tracernest_handler.__version__; print(tracernest_handler.__version__)",
+                "import tracernest_handler, tracernest_server; assert tracernest_handler.__version__; print(tracernest_handler.__version__)",
             ],
             cwd=tmp_dir,
             env=env,

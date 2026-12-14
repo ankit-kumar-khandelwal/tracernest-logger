@@ -7,6 +7,7 @@ on:
     paths:
       - "integrations/python/**"
       - ".github/workflows/python-integration.yml"
+      - "package.json"
 
   push:
     branches:

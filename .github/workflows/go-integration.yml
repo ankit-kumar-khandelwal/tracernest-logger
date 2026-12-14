@@ -7,6 +7,7 @@ on:
     paths:
       - "integrations/go/**"
       - ".github/workflows/go-integration.yml"
+      - "package.json"
 
   push:
     branches:
@@ -233,23 +234,18 @@ jobs:
             echo "Go GitHub release already exists: $GO_TAG"
           elif grep -qiE "release not found|HTTP 404" "$REL_ERR"; then
             NOTES_FILE=$(mktemp)
-            cat > "$NOTES_FILE" <<EOF
-          ## TracerNest Go Integration ${GO_TAG}
-
-          Zero-dependency Go \`log/slog.Handler\` release synchronized with \`tracernest-logger@${VERSION}\`.
-
-          ### Installation
-
-          \`\`\`bash
-          go get ${MODULE_PATH}@v${VERSION}
-          \`\`\`
-
-          ### Module Verification
-
-          - **Module:** \`${MODULE_PATH}\`
-          - **Tag:** \`${GO_TAG}\`
-          - **Commit:** \`${GIT_HEAD}\`
-          EOF
+            {
+              printf '## TracerNest Go Integration %s\n\n' "$GO_TAG"
+              printf 'Zero-dependency Go Zero-Port HTTP middleware, embedded dashboard & `log/slog.Handler` release synchronized with `tracernest-logger@%s`.\n\n' "$VERSION"
+              printf '### Installation\n\n'
+              printf '```bash\n'
+              printf 'go get %s@v%s\n' "$MODULE_PATH" "$VERSION"
+              printf '```\n\n'
+              printf '### Module Verification\n\n'
+              printf '- **Module:** `%s`\n' "$MODULE_PATH"
+              printf '- **Tag:** `%s`\n' "$GO_TAG"
+              printf '- **Commit:** `%s`\n' "$GIT_HEAD"
+            } > "$NOTES_FILE"
 
             gh release create "$GO_TAG" \
               --repo "$GH_REPO" \
