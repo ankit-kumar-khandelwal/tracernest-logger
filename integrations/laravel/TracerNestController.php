@@ -389,33 +389,36 @@ class TracerNestController
             $html = preg_replace('/<style>[\s\S]*?<\/style>/i', $linkTag, $html, 1) ?? $html;
         }
 
-        $viteNonce = null;
+        $cspNonce = null;
         if (class_exists(\Illuminate\Support\Facades\Vite::class) && method_exists(\Illuminate\Support\Facades\Vite::class, 'cspNonce')) {
             try {
                 $candidateNonce = \Illuminate\Support\Facades\Vite::cspNonce();
                 if (is_string($candidateNonce) && preg_match('/^[A-Za-z0-9+\/_=-]{8,128}$/', $candidateNonce) === 1) {
-                    $viteNonce = $candidateNonce;
+                    $cspNonce = $candidateNonce;
                 }
             } catch (\Throwable $e) {
-                $viteNonce = null;
+                $cspNonce = null;
             }
         }
+        if ($cspNonce === null) {
+            $cspNonce = rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '=');
+        }
 
-        $nonceAttr = $viteNonce ? ' nonce="' . htmlspecialchars($viteNonce, ENT_QUOTES, 'UTF-8') . '"' : '';
+        $escapedNonce = htmlspecialchars($cspNonce, ENT_QUOTES, 'UTF-8');
+        $nonceAttr = ' nonce="' . $escapedNonce . '"';
 
         // Inject window.__TRACERNEST_BASE_PATH__ into HTML to guarantee the SPA never defaults to 404
         $injectScript = '<script' . $nonceAttr . '>window.__TRACERNEST_BASE_PATH__ = ' . json_encode($effectiveBasePath) . ';</script>';
-        if ($nonceAttr !== '') {
-            $html = preg_replace('/<script(?![^>]*\bnonce=)([^>]*)>/i', '<script' . $nonceAttr . '$1>', $html) ?? $html;
-        }
+        $html = preg_replace('/<script(?![^>]*\bnonce=)([^>]*)>/i', '<script' . $nonceAttr . '$1>', $html) ?? $html;
         if (str_contains($html, '<head>')) {
             $html = str_replace('<head>', "<head>\n  {$injectScript}", $html);
         } else {
             $html = "{$injectScript}\n{$html}";
         }
 
-        $csp = "default-src 'self' 'unsafe-inline'; "
-            . "style-src 'self' 'unsafe-inline'; "
+        $csp = "default-src 'self'; "
+            . "script-src 'self' 'nonce-{$cspNonce}'; "
+            . "style-src 'self'; "
             . "font-src 'self' data:; "
             . "img-src 'self' data:; "
             . "connect-src 'self'; "

@@ -1,16 +1,7 @@
 #!/usr/bin/env node
-import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { SqlStore } from '../security/sql-store';
 import { UserStore } from '../security/user-store';
-
-function generateSecurePassword(): string {
-  // Generates high-entropy secure temporary password e.g. TNL-9B4A!xQ7d#3f
-  const part1 = randomBytes(3).toString('hex').toUpperCase();
-  const part2 = randomBytes(3).toString('base64url');
-  const part3 = randomBytes(2).toString('hex');
-  return `TNL-${part1}!${part2}#${part3}`;
-}
 
 export async function runReset(cliArgs: string[] = process.argv.slice(2)): Promise<void> {
   if (cliArgs.includes('--help') || cliArgs.includes('-h')) {
@@ -32,15 +23,14 @@ Options:
   --password, -P <pass>   Set a custom password (>= 6 chars) directly without prompts
   --clear, --reset-all    Clear all existing users & active sessions before creating/updating admin
   --keep-users            Preserve other existing user accounts when resetting admin
-  --random                Generate a random one-time temporary password (requires change on login)
   --yes, -y               Skip interactive prompts cleanly
   --help, -h              Display this help manual
 
 Examples:
-  npx tracernest-reset-admin
-  npx tracernest-reset-admin --clear --username admin --password MyNewStrongPassword123
+  npx tracernest-reset-admin --clear
+  npx tracernest-reset-admin --clear --username admin --password "<new-strong-password>"
   npx tracernest-reset-admin --dir ./.tracernest --prefix tracenest_ --clear
-  npx tracernest-reset-admin --dialect postgres --pg-url postgres://user:pass@localhost:5432/tracernest --clear
+  npx tracernest-reset-admin --dialect postgres --pg-url "postgres://user@localhost:5432/tracernest" --clear
 `);
     process.exit(0);
   }
@@ -84,23 +74,22 @@ Examples:
   const pgUrl = getArg('--pg-url');
 
   let targetUsername = (getArg('--username', '-u') || 'admin').trim().toLowerCase();
-  let customPassword = getArg('--password', '-P') ?? getArg('--pass');
-  const forceRandom = cliArgs.includes('--random');
+  let providedCred = getArg('--password', '-P') ?? getArg('--pass');
   const skipPrompts = cliArgs.includes('--yes') || cliArgs.includes('-y') || !process.stdin.isTTY || !process.stdout.isTTY;
 
   let clearExisting = cliArgs.includes('--clear') || cliArgs.includes('--reset-all');
   const explicitKeep = cliArgs.includes('--keep-users');
 
-  if (!skipPrompts && customPassword === undefined && !forceRandom) {
+  if (!skipPrompts && providedCred === undefined) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
       const enteredUser = (await rl.question(`  Administrator username [${targetUsername}]: `)).trim();
       if (enteredUser) {
         targetUsername = enteredUser.toLowerCase();
       }
-      const enteredPass = (await rl.question('  New password (min 6 chars, press Enter to auto-generate temporary password): ')).trim();
-      if (enteredPass) {
-        customPassword = enteredPass;
+      const enteredCred = (await rl.question('  New password (min 6 chars, or leave blank with --clear to use Web Setup): ')).trim();
+      if (enteredCred) {
+        providedCred = enteredCred;
       }
       if (!clearExisting && !explicitKeep) {
         const enteredClear = (await rl.question('  Reset all existing users & active sessions first? [Y/n]: ')).trim().toLowerCase();
@@ -113,8 +102,10 @@ Examples:
     clearExisting = true;
   }
 
-  const isCustomPassword = Boolean(customPassword && !forceRandom);
-  const chosenPassword = isCustomPassword ? String(customPassword) : generateSecurePassword();
+  const hasCustomPassword = typeof providedCred === 'string' && providedCred.length > 0;
+  if (!hasCustomPassword && !clearExisting) {
+    throw new Error('Provide --password <min-6-chars> to configure an administrator account, or pass --clear to reset users and enable Web Setup.');
+  }
 
   const sqlStore = new SqlStore({
     dataDir,
@@ -131,33 +122,38 @@ Examples:
   try {
     await sqlStore.flushPendingWrites();
 
-    const adminUser = userStore.resetOrCreateAdmin({
-      username: targetUsername,
-      password: chosenPassword,
-      mustChangePassword: !isCustomPassword,
-      clearExisting
-    });
+    if (hasCustomPassword) {
+      const adminUser = userStore.resetOrCreateAdmin({
+        username: targetUsername,
+        password: String(providedCred),
+        mustChangePassword: false,
+        clearExisting
+      });
 
-    await sqlStore.flushPendingWrites();
+      await sqlStore.flushPendingWrites();
 
-    console.log(`\n  Target Username            : ${adminUser.username}`);
-    console.log(`  Role                       : ${adminUser.role}`);
-    console.log(`  Reset All Existing Users   : ${clearExisting ? 'Yes (previous users & sessions cleared)' : 'No (existing users preserved)'}`);
-    if (isCustomPassword) {
-      console.log('  Password Mode              : Custom password configured (ready for immediate login)\n');
-    } else {
-      console.log(`  Temporary One-Time Password: ${chosenPassword}\n`);
-    }
-    console.log('--------------------------------------------------------------------------------');
-    console.log('  ⚠️  SECURITY POLICY ENFORCED:');
-    console.log('  1. Web reset remains disabled in the dashboard (CLI-only recovery).');
-    if (isCustomPassword) {
+      console.log(`\n  Target Username            : ${adminUser.username}`);
+      console.log(`  Role                       : ${adminUser.role}`);
+      console.log(`  Reset All Existing Users   : ${clearExisting ? 'Yes (previous users & sessions cleared)' : 'No (existing users preserved)'}`);
+      console.log('  Password Mode              : Custom password configured (masked from terminal logs)\n');
+      console.log('--------------------------------------------------------------------------------');
+      console.log('  ⚠️  SECURITY POLICY ENFORCED:');
+      console.log('  1. Web reset remains disabled in the dashboard (CLI-only recovery).');
       console.log('  2. Sign in immediately with your configured administrator password.');
+      console.log('  3. Prior active sessions have been invalidated (re-login required).');
+      console.log('================================================================================\n');
     } else {
-      console.log('  2. Temporary password requires setting a permanent password on first login.');
+      sqlStore.clearAllUsers();
+      await sqlStore.flushPendingWrites();
+
+      console.log('\n  Target State               : All existing users & active sessions cleared (0 accounts)');
+      console.log('  Password Mode              : Web Setup re-enabled on next dashboard visit\n');
+      console.log('--------------------------------------------------------------------------------');
+      console.log('  ⚠️  SECURITY POLICY ENFORCED:');
+      console.log('  1. Open the TracerNest dashboard to create your new administrator password.');
+      console.log('  2. Prior active sessions have been invalidated (re-login required).');
+      console.log('================================================================================\n');
     }
-    console.log('  3. Prior active sessions have been invalidated (re-login required).');
-    console.log('================================================================================\n');
   } catch (err: any) {
     console.error('❌ Failed to reset administrator password:', err?.message || err);
     throw err;

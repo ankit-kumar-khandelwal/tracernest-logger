@@ -49,9 +49,7 @@ class TracerNestMiddleware
 
         // Fast in-memory pre-flight exclusion check (zero DB or I/O)
         if ($this->shouldFastSkip($request)) {
-            $response = $next($request);
-            $this->ensureDashboardCsp($request, $response);
-            return $response;
+            return $next($request);
         }
 
         $request->attributes->set('_tracernest_intercepted', true);
@@ -143,34 +141,6 @@ class TracerNestMiddleware
         }
 
         return false;
-    }
-
-    /**
-     * Ensures outer Laravel CSP middleware (e.g. style-src 'self') does not block inline element
-     * attributes on TracerNest's own SPA dashboard response while leaving host app routes untouched.
-     */
-    protected function ensureDashboardCsp(Request $request, Response $response): void
-    {
-        $url = '/' . ltrim($request->path(), '/');
-        $prefix = $this->resolveTracernestPrefix();
-        if ($url !== $prefix && !str_starts_with($url, $prefix . '/')) {
-            return;
-        }
-        $contentType = (string) $response->headers->get('Content-Type', '');
-        if ($contentType !== '' && !str_contains(strtolower($contentType), 'text/html')) {
-            return;
-        }
-        $existingCsp = (string) $response->headers->get('Content-Security-Policy', '');
-        if ($existingCsp === '') {
-            return;
-        }
-        $updatedCsp = $existingCsp;
-        if (preg_match('/\bstyle-src\b([^;]*)/i', $updatedCsp, $m) === 1 && !str_contains($m[1], "'unsafe-inline'")) {
-            $updatedCsp = preg_replace('/(\bstyle-src\b[^;]*)/i', "$1 'unsafe-inline'", $updatedCsp, 1) ?? $updatedCsp;
-        }
-        if ($updatedCsp !== $existingCsp) {
-            $response->headers->set('Content-Security-Policy', $updatedCsp);
-        }
     }
 
     /**

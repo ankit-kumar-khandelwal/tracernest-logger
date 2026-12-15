@@ -700,11 +700,24 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(!goWorkflow.includes('workflow_run.head_sha') && !pyWorkflow.includes('workflow_run.head_sha') && !syncWorkflow.includes('workflow_run.head_sha'), 'Workflows must never check out untrusted workflow_run.head_sha refs (Scorecard Dangerous-Workflow)');
   ok(!/\bpip\b/.test(pyWorkflow) && pyWorkflow.includes('build_dist.py'), 'Python workflow must build, verify, and publish with zero external pip dependencies (Scorecard Pinned-Dependencies)');
 
-  // 8. Laravel CSP style-src 'self' extraction + middleware normalization
+  // 8. Laravel strict CSP (no 'unsafe-inline', explicit script-src nonce, no host CSP downgrade)
   ok(routesPhp.includes("'/dashboard.css'"), 'Laravel routes must expose same-origin /dashboard.css stylesheet');
   ok(controllerPhp.includes('public function dashboardCss(): Response'), 'Laravel controller must serve external CSS for strict style-src self');
-  ok(controllerPhp.includes("Content-Security-Policy"), 'Laravel dashboard() must send CSP headers');
-  ok(middlewarePhp.includes('ensureDashboardCsp($request, $response)'), 'Laravel middleware must harmonize style-src CSP on TracerNest dashboard HTML responses');
+  ok(controllerPhp.includes('Content-Security-Policy'), 'Laravel dashboard() must send CSP headers');
+  ok(controllerPhp.includes("default-src 'self';") && controllerPhp.includes("script-src 'self' 'nonce-"), 'Laravel dashboard() must enforce strict script-src nonce CSP');
+  ok(controllerPhp.includes("style-src 'self';") && !controllerPhp.includes("'unsafe-inline'"), 'Laravel controller must not emit unsafe-inline in CSP');
+  ok(!middlewarePhp.includes('ensureDashboardCsp'), 'Laravel middleware must never rewrite or downgrade host application CSP');
+
+  const renderedHtml = getDashboardHtml('/tracernest');
+  const laravelDashHtml = readFileSync(join(__dirname, '../../integrations/laravel/dashboard.html'), 'utf8');
+  for (const doc of [renderedHtml, laravelDashHtml]) {
+    ok(!/\sstyle\s*=\s*["']/i.test(doc), 'Dashboard HTML must not contain inline style="..." attributes');
+    ok(!/\.style\.cssText\s*=/.test(doc), 'Dashboard JS must not assign inline .style.cssText');
+    ok(!/\s(?:onclick|onchange|oninput|onsubmit)\s*=\s*["']/i.test(doc), 'Dashboard HTML must not contain inline event handler attributes');
+  }
+  const scriptMatch = renderedHtml.match(/<script>([\s\S]*?)<\/script>/);
+  ok(scriptMatch && scriptMatch[1].includes('bindDashboardEvents'), 'Dashboard script must attach delegated and DOM event listeners cleanly');
+  new vm.Script(scriptMatch![1]);
 });
 
 test('CLI Admin Reset: supports --clear reset-all, custom password setup, adding missing user after table clear, and skips stale .sql resurrection', async () => {
@@ -748,6 +761,20 @@ test('CLI Admin Reset: supports --clear reset-all, custom password setup, adding
     ok(verified && verified.role === 'admin', 'Newly created admin must log in with configured custom password');
     strictEqual(verified.mustChangePassword, false, 'Custom CLI password must allow immediate login');
     sqlStore.close();
+
+    // 4. Verify --clear without --password resets users to 0 (enabling Web Setup) without logging any credentials
+    await runReset([
+      '--dir', dir,
+      '--prefix', 'tracenest_',
+      '--clear',
+      '--yes'
+    ]);
+    sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    strictEqual(sqlStore.getUserCount(), 0, 'Reset --clear without password must leave 0 users for Web Setup');
+    sqlStore.close();
+
+    const resetSrc = readFileSync(join(__dirname, '../../src/bin/reset-admin.ts'), 'utf8');
+    ok(!/console\.(log|info|warn|error)\([^)]*(providedCred|customPassword|chosenPassword)/i.test(resetSrc), 'reset-admin must never log passwords in clear text');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
