@@ -715,9 +715,12 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
     ok(!/\.style\.cssText\s*=/.test(doc), 'Dashboard JS must not assign inline .style.cssText');
     ok(!/\s(?:onclick|onchange|oninput|onsubmit)\s*=\s*["']/i.test(doc), 'Dashboard HTML must not contain inline event handler attributes');
   }
-  const scriptMatch = renderedHtml.match(/<script>([\s\S]*?)<\/script>/);
-  ok(scriptMatch && scriptMatch[1].includes('bindDashboardEvents'), 'Dashboard script must attach delegated and DOM event listeners cleanly');
-  new vm.Script(scriptMatch![1]);
+  const sStart = renderedHtml.indexOf('<script>');
+  const sEnd = renderedHtml.lastIndexOf('</script>');
+  ok(sStart !== -1 && sEnd > sStart, 'Dashboard HTML must contain an inline <script> block');
+  const scriptBody = renderedHtml.slice(sStart + '<script>'.length, sEnd);
+  ok(scriptBody.includes('bindDashboardEvents'), 'Dashboard script must attach delegated and DOM event listeners cleanly');
+  new vm.Script(scriptBody);
 });
 
 test('CLI Admin Reset: supports --clear reset-all, custom password setup, adding missing user after table clear, and skips stale .sql resurrection', async () => {
