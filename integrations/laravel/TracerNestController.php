@@ -301,7 +301,7 @@ class TracerNestController
     // 1. Dashboard UI
     // =========================================================================
 
-    public function dashboard(?Request $request = null): Response
+    protected function loadDashboardHtmlAsset(): ?string
     {
         $possiblePaths = [
             __DIR__ . '/dashboard.html',
@@ -312,25 +312,20 @@ class TracerNestController
             function_exists('base_path') ? base_path('node_modules/tracernest-logger/dist/ui/dashboard.html') : null,
         ];
 
-        $html = null;
         foreach ($possiblePaths as $path) {
             if ($path && file_exists($path)) {
-                $html = file_get_contents($path);
-                break;
+                $contents = @file_get_contents($path);
+                if (is_string($contents) && $contents !== '') {
+                    return $contents;
+                }
             }
         }
 
-        if (!$html) {
-            return response(
-                '<h1>TracerNest Dashboard Asset Not Found</h1>' .
-                '<p>The dashboard HTML asset was not located. In production PHP environments without <code>node_modules</code>, ensure <code>app/Http/Controllers/dashboard.html</code> or <code>public/vendor/tracernest/dashboard.html</code> exists.</p>' .
-                '<p>Run <code>npx tracernest-logger install:laravel</code> or <code>php artisan vendor:publish --tag=tracernest</code> to scaffold assets.</p>',
-                500,
-                ['Content-Type' => 'text/html']
-            );
-        }
+        return null;
+    }
 
-        // Dynamically resolve the effective route prefix so all SPA API calls hit the right prefix
+    protected function resolveEffectiveBasePath(?Request $request = null): string
+    {
         $rawPath = config('tracernest.path');
         $endpoint = config('tracernest.endpoint');
         if ((empty($rawPath) || $rawPath === '/tracernest') && !empty($endpoint)) {
@@ -351,19 +346,93 @@ class TracerNestController
             }
         }
 
+        return $effectiveBasePath;
+    }
+
+    public function dashboardCss(): Response
+    {
+        $html = $this->loadDashboardHtmlAsset();
+        if (!$html || preg_match('/<style>([\s\S]*?)<\/style>/i', $html, $matches) !== 1) {
+            return response('/* TracerNest stylesheet not found */', 404, [
+                'Content-Type' => 'text/css; charset=UTF-8',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
+        return response($matches[1], 200, [
+            'Content-Type' => 'text/css; charset=UTF-8',
+            'Cache-Control' => 'public, max-age=300',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function dashboard(?Request $request = null): Response
+    {
+        $html = $this->loadDashboardHtmlAsset();
+
+        if (!$html) {
+            return response(
+                '<h1>TracerNest Dashboard Asset Not Found</h1>' .
+                '<p>The dashboard HTML asset was not located. In production PHP environments without <code>node_modules</code>, ensure <code>app/Http/Controllers/dashboard.html</code> or <code>public/vendor/tracernest/dashboard.html</code> exists.</p>' .
+                '<p>Run <code>npx tracernest-logger install:laravel</code> or <code>php artisan vendor:publish --tag=tracernest</code> to scaffold assets.</p>',
+                500,
+                ['Content-Type' => 'text/html']
+            );
+        }
+
+        $effectiveBasePath = $this->resolveEffectiveBasePath($request);
+        $cssHref = ($effectiveBasePath !== '' ? $effectiveBasePath : '') . '/dashboard.css?v=2.1.9';
+
+        // Extract inline <style> into an external same-origin stylesheet so strict style-src 'self' CSP never blocks it
+        if (preg_match('/<style>[\s\S]*?<\/style>/i', $html) === 1) {
+            $linkTag = '<link rel="stylesheet" href="' . htmlspecialchars($cssHref, ENT_QUOTES, 'UTF-8') . '">';
+            $html = preg_replace('/<style>[\s\S]*?<\/style>/i', $linkTag, $html, 1) ?? $html;
+        }
+
+        $cspNonce = null;
+        if (class_exists(\Illuminate\Support\Facades\Vite::class) && method_exists(\Illuminate\Support\Facades\Vite::class, 'cspNonce')) {
+            try {
+                $candidateNonce = \Illuminate\Support\Facades\Vite::cspNonce();
+                if (is_string($candidateNonce) && preg_match('/^[A-Za-z0-9+\/_=-]{8,128}$/', $candidateNonce) === 1) {
+                    $cspNonce = $candidateNonce;
+                }
+            } catch (\Throwable $e) {
+                $cspNonce = null;
+            }
+        }
+        if ($cspNonce === null) {
+            $cspNonce = rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '=');
+        }
+
+        $escapedNonce = htmlspecialchars($cspNonce, ENT_QUOTES, 'UTF-8');
+        $nonceAttr = ' nonce="' . $escapedNonce . '"';
+
         // Inject window.__TRACERNEST_BASE_PATH__ into HTML to guarantee the SPA never defaults to 404
-        $injectScript = '<script>window.__TRACERNEST_BASE_PATH__ = ' . json_encode($effectiveBasePath) . ';</script>';
+        $injectScript = '<script' . $nonceAttr . '>window.__TRACERNEST_BASE_PATH__ = ' . json_encode($effectiveBasePath) . ';</script>';
+        $html = preg_replace('/<script(?![^>]*\bnonce=)([^>]*)>/i', '<script' . $nonceAttr . '$1>', $html) ?? $html;
         if (str_contains($html, '<head>')) {
             $html = str_replace('<head>', "<head>\n  {$injectScript}", $html);
         } else {
             $html = "{$injectScript}\n{$html}";
         }
 
+        $csp = "default-src 'self'; "
+            . "script-src 'self' 'nonce-{$cspNonce}'; "
+            . "style-src 'self'; "
+            . "font-src 'self' data:; "
+            . "img-src 'self' data:; "
+            . "connect-src 'self'; "
+            . "object-src 'none'; "
+            . "base-uri 'self'; "
+            . "frame-ancestors 'none'";
+
         return response($html, 200, [
             'Content-Type' => 'text/html; charset=UTF-8',
             'Cache-Control' => 'no-cache, no-store, must-revalidate',
+            'Content-Security-Policy' => $csp,
             'X-Frame-Options' => 'DENY',
             'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
         ]);
     }
 

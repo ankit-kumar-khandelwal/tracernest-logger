@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.9] - 2026-12-15
+
+### Security & CLI Recovery Fixes
+- **Laravel Strict CSP (`style-src 'self'`) Compliance (`integrations/laravel/routes.php`, `TracerNestController.php`, `TracerNestMiddleware.php`):**
+  - Added same-origin `GET /dashboard.css` (`TracerNestController@dashboardCss`) and replaced the inline `<style>` block in `dashboard()` with `<link rel="stylesheet" href="<basePath>/dashboard.css?v=2.1.9">` so strict `style-src 'self'` policies load styles cleanly without inline style hash violations.
+  - Added `Vite::cspNonce()` script nonce forwarding, default `Content-Security-Policy` headers on `dashboard()`, and `TracerNestMiddleware::ensureDashboardCsp()` to harmonize outer Laravel CSP middleware strictly on TracerNest dashboard HTML responses.
+- **Enhanced `npx tracernest-reset-admin` Recovery & Safe SQLite Reopen (`src/bin/reset-admin.ts`, `src/security/user-store.ts`, `src/security/sql-store.ts`):**
+  - Added `resetOrCreateAdmin()` and CLI flags (`--clear` / `--reset-all`, `--username`, `--password`, `--keep-users`, `--random`, `--yes`) plus interactive prompts so operators can clear all existing users/sessions, set a custom password directly (or generate a temporary one), and provision the administrator account even when the `users` table was manually cleared to `0` rows.
+  - Guarded `SqlStore` auto-restore from `.sql` dumps (`!sqliteExists` and `skipSqlRestore: true`) so deleted users in existing SQLite stores are never resurrected on reopen, and added `flushPendingWrites()` so CLI resets await remote MySQL/PostgreSQL operations before closing.
+- **Documentation & Package READMEs:**
+  - Added dedicated guides [`docs/go.md`](docs/go.md) and [`docs/python.md`](docs/python.md), structured [`integrations/go/README.md`](integrations/go/README.md) and [`integrations/python/README.md`](integrations/python/README.md), and redesigned root [`README.md`](README.md) across Node.js, Laravel PHP, Go, and Python.
+
+---
+
 ## [2.1.8] - 2026-12-14
 
 ### Features & Security Hardening

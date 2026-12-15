@@ -699,4 +699,86 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(existsSync(join(__dirname, '../../integrations/python/build_dist.py')), 'Python integration must include zero-dependency stdlib distribution builder');
   ok(!goWorkflow.includes('workflow_run.head_sha') && !pyWorkflow.includes('workflow_run.head_sha') && !syncWorkflow.includes('workflow_run.head_sha'), 'Workflows must never check out untrusted workflow_run.head_sha refs (Scorecard Dangerous-Workflow)');
   ok(!/\bpip\b/.test(pyWorkflow) && pyWorkflow.includes('build_dist.py'), 'Python workflow must build, verify, and publish with zero external pip dependencies (Scorecard Pinned-Dependencies)');
+
+  // 8. Laravel strict CSP (no 'unsafe-inline', explicit script-src nonce, no host CSP downgrade)
+  ok(routesPhp.includes("'/dashboard.css'"), 'Laravel routes must expose same-origin /dashboard.css stylesheet');
+  ok(controllerPhp.includes('public function dashboardCss(): Response'), 'Laravel controller must serve external CSS for strict style-src self');
+  ok(controllerPhp.includes('Content-Security-Policy'), 'Laravel dashboard() must send CSP headers');
+  ok(controllerPhp.includes("default-src 'self';") && controllerPhp.includes("script-src 'self' 'nonce-"), 'Laravel dashboard() must enforce strict script-src nonce CSP');
+  ok(controllerPhp.includes("style-src 'self';") && !controllerPhp.includes("'unsafe-inline'"), 'Laravel controller must not emit unsafe-inline in CSP');
+  ok(!middlewarePhp.includes('ensureDashboardCsp'), 'Laravel middleware must never rewrite or downgrade host application CSP');
+
+  const renderedHtml = getDashboardHtml('/tracernest');
+  const laravelDashHtml = readFileSync(join(__dirname, '../../integrations/laravel/dashboard.html'), 'utf8');
+  for (const doc of [renderedHtml, laravelDashHtml]) {
+    ok(!/\sstyle\s*=\s*["']/i.test(doc), 'Dashboard HTML must not contain inline style="..." attributes');
+    ok(!/\.style\.cssText\s*=/.test(doc), 'Dashboard JS must not assign inline .style.cssText');
+    ok(!/\s(?:onclick|onchange|oninput|onsubmit)\s*=\s*["']/i.test(doc), 'Dashboard HTML must not contain inline event handler attributes');
+  }
+  const sStart = renderedHtml.indexOf('<script>');
+  const sEnd = renderedHtml.lastIndexOf('</script>');
+  ok(sStart !== -1 && sEnd > sStart, 'Dashboard HTML must contain an inline <script> block');
+  const scriptBody = renderedHtml.slice(sStart + '<script>'.length, sEnd);
+  ok(scriptBody.includes('bindDashboardEvents'), 'Dashboard script must attach delegated and DOM event listeners cleanly');
+  new vm.Script(scriptBody);
+});
+
+test('CLI Admin Reset: supports --clear reset-all, custom password setup, adding missing user after table clear, and skips stale .sql resurrection', async () => {
+  const { runReset } = require('../bin/reset-admin');
+  const { SqlStore } = require('../security/sql-store');
+  const { UserStore } = require('../security/user-store');
+  const dir = mkdtempSync(join(tmpdir(), 'tn-reset-cli-'));
+
+  try {
+    // 1. Provision an initial user + another operator user (generates .sqlite + .sql dump)
+    let sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    let userStore = new UserStore(sqlStore);
+    userStore.createUser('oldadmin', 'OldPass123!', 'admin');
+    userStore.createUser('viewer1', 'ViewerPass123!', 'viewer');
+    sqlStore.close();
+
+    // 2. Simulate manual DELETE FROM tracenest_users leaving 0 rows in .sqlite while stale .sql exists on disk
+    const { DatabaseSync } = require('node:sqlite');
+    const sqliteDb = new DatabaseSync(join(dir, 'tracernest-logger.sqlite'));
+    sqliteDb.exec('DELETE FROM tracenest_users');
+    sqliteDb.close();
+
+    // Reopening existing emptied SQLite must NOT resurrect deleted users from stale .sql
+    sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    strictEqual(sqlStore.getUserCount(), 0, 'Clearing users in existing SQLite must remain 0 on reopen');
+    sqlStore.close();
+
+    // 3. Re-add missing user + set custom password + reset all via CLI (--clear --username --password)
+    await runReset([
+      '--dir', dir,
+      '--prefix', 'tracenest_',
+      '--clear',
+      '--username', 'newadmin',
+      '--password', 'MyCustomPass99!'
+    ]);
+
+    sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    userStore = new UserStore(sqlStore);
+    strictEqual(sqlStore.getUserCount(), 1, 'After --clear reset, only the newly initialized admin should exist');
+    const verified = userStore.verifyCredentials('newadmin', 'MyCustomPass99!');
+    ok(verified && verified.role === 'admin', 'Newly created admin must log in with configured custom password');
+    strictEqual(verified.mustChangePassword, false, 'Custom CLI password must allow immediate login');
+    sqlStore.close();
+
+    // 4. Verify --clear without --password resets users to 0 (enabling Web Setup) without logging any credentials
+    await runReset([
+      '--dir', dir,
+      '--prefix', 'tracenest_',
+      '--clear',
+      '--yes'
+    ]);
+    sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    strictEqual(sqlStore.getUserCount(), 0, 'Reset --clear without password must leave 0 users for Web Setup');
+    sqlStore.close();
+
+    const resetSrc = readFileSync(join(__dirname, '../../src/bin/reset-admin.ts'), 'utf8');
+    ok(!/console\.(log|info|warn|error)\([^)]*(providedCred|customPassword|chosenPassword)/i.test(resetSrc), 'reset-admin must never log passwords in clear text');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

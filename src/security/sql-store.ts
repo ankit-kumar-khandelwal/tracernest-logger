@@ -58,6 +58,7 @@ export interface SqlStoreOptions {
   postgresql?: string | PostgresConfig;
   tablePrefix?: string;
   maxPersistedLogs?: number;
+  skipSqlRestore?: boolean;
 }
 
 export class SqlStore {
@@ -83,6 +84,7 @@ export class SqlStore {
   private ownsPgPool = false;
   private postgresConnected = false;
   private lastPostgresError?: string;
+  private pendingRemoteWrites = new Set<Promise<any>>();
   private timescaledbActive = false;
   private pgTimeColumn = 'timestamp';
   private pgUseTimestamptz = false;
@@ -180,8 +182,8 @@ export class SqlStore {
       throw err;
     }
 
-    // If sqlFilePath exists on disk and sqlite is empty, restore data from sql file safely
-    if (this.dialect === 'sqlite' && existsSync(this.sqlFilePath) && this.getUserCount() === 0) {
+    // If sqlFilePath exists on disk and sqlite was missing/freshly initialized, restore data from sql file safely
+    if (!options?.skipSqlRestore && this.dialect === 'sqlite' && !sqliteExists && existsSync(this.sqlFilePath) && this.getUserCount() === 0) {
       try {
         const sqlContent = readFileSync(this.sqlFilePath, 'utf8');
         if (sqlContent && sqlContent.trim().length > 0) {
@@ -758,17 +760,39 @@ export class SqlStore {
     }
   }
 
-  private async executeMySqlQuery(sql: string, params: any[] = []): Promise<any> {
-    if (this.dialect !== 'mysql') return;
+  private trackRemoteWrite<T>(promise: Promise<T>): Promise<T> {
+    this.pendingRemoteWrites.add(promise);
+    return promise.finally(() => {
+      this.pendingRemoteWrites.delete(promise);
+    });
+  }
+
+  public async flushPendingWrites(): Promise<void> {
+    if (this.initMySqlPromise) {
+      try { await this.initMySqlPromise; } catch { }
+    }
+    if (this.initPostgresPromise) {
+      try { await this.initPostgresPromise; } catch { }
+    }
+    if (this.pendingRemoteWrites.size > 0) {
+      await Promise.allSettled(Array.from(this.pendingRemoteWrites));
+    }
+  }
+
+  private executeMySqlQuery(sql: string, params: any[] = []): Promise<any> {
+    if (this.dialect !== 'mysql') return Promise.resolve();
     const client = this.mysqlConfig?.pool || this.mysqlConfig?.client;
     if (client && typeof client.query === 'function') {
-      try {
-        return await client.query(sql, params);
-      } catch (err: any) {
-        this.recordStorageError('mysql', err);
-        console.warn('[LogVault] MySQL query warning:', err?.message || err);
-      }
+      return this.trackRemoteWrite((async () => {
+        try {
+          return await client.query(sql, params);
+        } catch (err: any) {
+          this.recordStorageError('mysql', err);
+          console.warn('[LogVault] MySQL query warning:', err?.message || err);
+        }
+      })());
     }
+    return Promise.resolve();
   }
 
   private getTimescaleConfig(): TimescaleDbConfig | null {
@@ -1343,27 +1367,29 @@ export class SqlStore {
     }
   }
 
-  private async executePostgresQuery(sql: string, params: any[] = []): Promise<any> {
-    if (this.dialect !== 'postgres') return;
-    if (this.initPostgresPromise) {
-      try {
-        await this.initPostgresPromise;
-      } catch { }
-    }
-    const client = this.getPgClient();
-    if (client && typeof client.query === 'function') {
-      try {
-        const res = await client.query(sql, params);
-        this.postgresConnected = true;
-        this.lastPostgresError = undefined;
-        this.recordStorageSuccess();
-        return res;
-      } catch (err: any) {
-        this.lastPostgresError = err?.message || String(err);
-        this.recordStorageError('postgres', err);
-        console.warn('[LogVault] PostgreSQL query warning:', this.lastPostgresError);
+  private executePostgresQuery(sql: string, params: any[] = []): Promise<any> {
+    if (this.dialect !== 'postgres') return Promise.resolve();
+    return this.trackRemoteWrite((async () => {
+      if (this.initPostgresPromise) {
+        try {
+          await this.initPostgresPromise;
+        } catch { }
       }
-    }
+      const client = this.getPgClient();
+      if (client && typeof client.query === 'function') {
+        try {
+          const res = await client.query(sql, params);
+          this.postgresConnected = true;
+          this.lastPostgresError = undefined;
+          this.recordStorageSuccess();
+          return res;
+        } catch (err: any) {
+          this.lastPostgresError = err?.message || String(err);
+          this.recordStorageError('postgres', err);
+          console.warn('[LogVault] PostgreSQL query warning:', this.lastPostgresError);
+        }
+      }
+    })());
   }
 
   /**
