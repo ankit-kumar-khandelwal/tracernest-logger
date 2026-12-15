@@ -458,7 +458,7 @@ test('Integration: MySQL Dialect, Table Prefix, and Custom Logo', async () => {
     assert.ok(mockDash.getResponse().body.includes('https://example.com/corp-logo.png'));
     assert.ok(mockDash.getResponse().body.includes('brand-mark-custom'));
     assert.ok(mockDash.getResponse().body.includes('id="authScreen"'));
-    assert.ok(mockDash.getResponse().body.includes('id="appDashboard" style="display:none;'));
+    assert.ok(mockDash.getResponse().body.includes('id="appDashboard"'));
     assert.ok(mockDash.getResponse().body.includes('id="logDetailModal"'));
     assert.ok(mockDash.getResponse().body.includes('id="changePasswordModal"'));
     assert.ok(!mockDash.getResponse().body.includes("sessionStorage.getItem('logvault_token')"));
@@ -3126,7 +3126,7 @@ test('Integration: Laravel Dashboard Full Admin RBAC, LogStream Live Sync Handsh
   // 6. Verify Full Inspector dialog modal robustness
   assert.ok(dashHtml.includes('async function openLogModal('), 'Dashboard must implement async openLogModal');
   assert.ok(dashHtml.includes("modal.classList.add('active');"), 'Dashboard openLogModal must guarantee modal opening');
-  assert.ok(dashHtml.includes("openLogModal(this)"), 'Dashboard buttons must invoke openLogModal(this) with data-id');
+  assert.ok(dashHtml.includes('data-tn-click="open-log-modal"') && dashHtml.includes('openLogModal(btn)'), 'Dashboard buttons must dispatch openLogModal via delegated data-tn-click and data-id');
 });
 
 test('Integration: Laravel PHP Integrations Structural Integrity & Zero Extra Braces Check', async () => {

@@ -235,7 +235,7 @@ export class HttpHandler {
     const parsedUrl = this.parseRequestTarget(rawUrl);
     const method = (req.method || 'GET').toUpperCase();
 
-    this.setSecurityHeaders(res);
+    const scriptNonce = this.setSecurityHeaders(res);
 
     // Compute effective base path for client-side assets & API fetches (supporting Express sub-mounting and Nginx reverse proxy prefixes)
     let forwardedPrefix = (req.headers['x-forwarded-prefix'] as string || '').trim();
@@ -259,7 +259,8 @@ export class HttpHandler {
     if (method === 'GET' && (subPath === '/' || subPath === '' || subPath === '/login' || subPath === '/setup')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       const logoUri = this.resolveLogo(this.config.logo);
-      res.end(getDashboardHtml(effectiveBasePath, this.config.title, logoUri));
+      const html = getDashboardHtml(effectiveBasePath, this.config.title, logoUri);
+      res.end(scriptNonce ? html.replace('<script>', `<script nonce="${scriptNonce}">`) : html);
       return true;
     }
 
@@ -1416,23 +1417,25 @@ export class HttpHandler {
     return true;
   }
 
-  private setSecurityHeaders(res: ServerResponse): void {
+  private setSecurityHeaders(res: ServerResponse): string | undefined {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
 
     if (this.config.csp === false) {
-      return;
+      return undefined;
     }
 
     if (typeof this.config.csp === 'string') {
       res.setHeader('Content-Security-Policy', this.config.csp);
-      return;
+      return undefined;
     }
 
+    const scriptNonce = randomBytes(16).toString('base64url');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self' 'unsafe-inline'; " +
+      "default-src 'self'; " +
+      `script-src 'self' 'nonce-${scriptNonce}'; ` +
       "style-src 'self' 'unsafe-inline'; " +
       "font-src 'self' data:; " +
       "img-src 'self' data:; " +
@@ -1441,6 +1444,7 @@ export class HttpHandler {
       "base-uri 'self'; " +
       "frame-ancestors 'none'"
     );
+    return scriptNonce;
   }
 
   public getHealthInfo(isDetailed: boolean = true): ServerHealthInfo {
