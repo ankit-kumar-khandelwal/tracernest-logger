@@ -121,30 +121,64 @@ export class UserStore {
   }
 
   public resetAdminTemporaryPassword(temporaryPassword: string): User {
-    if (!temporaryPassword || temporaryPassword.length < 6) {
+    return this.resetOrCreateAdmin({
+      username: 'admin',
+      password: temporaryPassword,
+      mustChangePassword: true,
+      clearExisting: false
+    });
+  }
+
+  /**
+   * Resets an existing administrator account or creates one if missing (even after table clear).
+   * Optionally clears all existing users and active sessions first for a clean reset.
+   */
+  public resetOrCreateAdmin(options: {
+    username?: string;
+    password: string;
+    mustChangePassword?: boolean;
+    clearExisting?: boolean;
+  }): User {
+    const cleanUsername = (options.username || 'admin').trim().toLowerCase();
+    if (!cleanUsername || cleanUsername.length < 3) {
+      throw new ClientValidationError('USERNAME_TOO_SHORT');
+    }
+    if (!options.password || options.password.length < 6) {
       throw new ClientValidationError('TEMP_PASSWORD_TOO_SHORT');
     }
-    const { hash, salt } = CryptoSecurity.hashPassword(temporaryPassword);
 
-    let admin = this.sqlStore.getUserByUsername('admin');
+    if (options.clearExisting) {
+      this.sqlStore.clearAllUsers();
+    }
+
+    const { hash, salt } = CryptoSecurity.hashPassword(options.password);
+    const mustChange = Boolean(options.mustChangePassword);
+
+    let admin = this.sqlStore.getUserByUsername(cleanUsername);
     if (!admin) {
       const id = `usr_admin_${randomBytes(4).toString('hex')}`;
       const newUser: User = {
         id,
-        username: 'admin',
+        username: cleanUsername,
         passwordHash: hash,
         salt,
         role: 'admin',
         createdAt: Date.now(),
-        mustChangePassword: true
+        mustChangePassword: mustChange,
+        tokenVersion: 1,
+        isActive: true
       };
       this.sqlStore.createUser(newUser);
       admin = this.sqlStore.getUserById(id)!;
     } else {
-      this.sqlStore.updateUserPassword(admin.id, hash, salt, true);
-      admin.passwordHash = hash;
-      admin.salt = salt;
-      admin.mustChangePassword = true;
+      if (admin.role !== 'admin') {
+        this.sqlStore.updateUserRole(admin.id, 'admin');
+      }
+      if (admin.isActive === false) {
+        this.sqlStore.setUserActive(admin.id, true);
+      }
+      this.sqlStore.updateUserPassword(admin.id, hash, salt, mustChange);
+      admin = this.sqlStore.getUserById(admin.id)!;
     }
     return admin;
   }

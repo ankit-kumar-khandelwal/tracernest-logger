@@ -699,4 +699,56 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   ok(existsSync(join(__dirname, '../../integrations/python/build_dist.py')), 'Python integration must include zero-dependency stdlib distribution builder');
   ok(!goWorkflow.includes('workflow_run.head_sha') && !pyWorkflow.includes('workflow_run.head_sha') && !syncWorkflow.includes('workflow_run.head_sha'), 'Workflows must never check out untrusted workflow_run.head_sha refs (Scorecard Dangerous-Workflow)');
   ok(!/\bpip\b/.test(pyWorkflow) && pyWorkflow.includes('build_dist.py'), 'Python workflow must build, verify, and publish with zero external pip dependencies (Scorecard Pinned-Dependencies)');
+
+  // 8. Laravel CSP style-src 'self' extraction + middleware normalization
+  ok(routesPhp.includes("'/dashboard.css'"), 'Laravel routes must expose same-origin /dashboard.css stylesheet');
+  ok(controllerPhp.includes('public function dashboardCss(): Response'), 'Laravel controller must serve external CSS for strict style-src self');
+  ok(controllerPhp.includes("Content-Security-Policy"), 'Laravel dashboard() must send CSP headers');
+  ok(middlewarePhp.includes('ensureDashboardCsp($request, $response)'), 'Laravel middleware must harmonize style-src CSP on TracerNest dashboard HTML responses');
+});
+
+test('CLI Admin Reset: supports --clear reset-all, custom password setup, adding missing user after table clear, and skips stale .sql resurrection', async () => {
+  const { runReset } = require('../bin/reset-admin');
+  const { SqlStore } = require('../security/sql-store');
+  const { UserStore } = require('../security/user-store');
+  const dir = mkdtempSync(join(tmpdir(), 'tn-reset-cli-'));
+
+  try {
+    // 1. Provision an initial user + another operator user (generates .sqlite + .sql dump)
+    let sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    let userStore = new UserStore(sqlStore);
+    userStore.createUser('oldadmin', 'OldPass123!', 'admin');
+    userStore.createUser('viewer1', 'ViewerPass123!', 'viewer');
+    sqlStore.close();
+
+    // 2. Simulate manual DELETE FROM tracenest_users leaving 0 rows in .sqlite while stale .sql exists on disk
+    const { DatabaseSync } = require('node:sqlite');
+    const sqliteDb = new DatabaseSync(join(dir, 'tracernest-logger.sqlite'));
+    sqliteDb.exec('DELETE FROM tracenest_users');
+    sqliteDb.close();
+
+    // Reopening existing emptied SQLite must NOT resurrect deleted users from stale .sql
+    sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    strictEqual(sqlStore.getUserCount(), 0, 'Clearing users in existing SQLite must remain 0 on reopen');
+    sqlStore.close();
+
+    // 3. Re-add missing user + set custom password + reset all via CLI (--clear --username --password)
+    await runReset([
+      '--dir', dir,
+      '--prefix', 'tracenest_',
+      '--clear',
+      '--username', 'newadmin',
+      '--password', 'MyCustomPass99!'
+    ]);
+
+    sqlStore = new SqlStore({ dataDir: dir, tablePrefix: 'tracenest_' });
+    userStore = new UserStore(sqlStore);
+    strictEqual(sqlStore.getUserCount(), 1, 'After --clear reset, only the newly initialized admin should exist');
+    const verified = userStore.verifyCredentials('newadmin', 'MyCustomPass99!');
+    ok(verified && verified.role === 'admin', 'Newly created admin must log in with configured custom password');
+    strictEqual(verified.mustChangePassword, false, 'Custom CLI password must allow immediate login');
+    sqlStore.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
