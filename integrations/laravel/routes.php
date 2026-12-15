@@ -65,6 +65,7 @@ $registerRoutes = function () {
     // Both '' and '/' are registered to prevent 404s on trailing slash mismatches
     Route::get('', [TracerNestController::class, 'dashboard'])->name('tracernest.dashboard');
     Route::get('/', [TracerNestController::class, 'dashboard']);
+    Route::get('/dashboard.css', [TracerNestController::class, 'dashboardCss']);
     Route::get('/login', [TracerNestController::class, 'dashboard']);
     Route::get('/setup', [TracerNestController::class, 'dashboard']);
     Route::get('/decryption', [TracerNestController::class, 'dashboard']);
