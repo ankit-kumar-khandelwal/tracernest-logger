@@ -68,14 +68,18 @@ The administrator forgot their password, or access to the dashboard is locked ou
 TracerNest includes a built-in CLI recovery utility. Run it from your project root inside your terminal:
 
 ```bash
+npx tracernest-reset-admin --clear --username admin --password "YourNewStrongPassword"
+```
+or interactively (prompts for username, custom/random password, and full user/session reset):
+```bash
 npx tracernest-reset-admin
 ```
-or
+or directly via Node:
 ```bash
-node ./node_modules/tracernest-logger/dist/bin/reset-admin.js
+node ./node_modules/tracernest-logger/dist/bin/reset-admin.js --clear
 ```
 
-The CLI tool will prompt you for a new administrator password and update the encrypted credentials directly in the local SQLite/MySQL store.
+The CLI tool works even if the `users` table was manually cleared (creating the admin account if missing, resetting prior sessions/users with `--clear`), and updates the encrypted credentials directly in your local store.
 
 ---
 
