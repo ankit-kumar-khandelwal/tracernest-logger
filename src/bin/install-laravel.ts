@@ -8,23 +8,50 @@
  *
  * Usage:
  *   npx tracernest-install-laravel
+ *   npx tracernest-install-laravel --view=your_folder_name/file_name
  *   npx tracernest-install-laravel --force
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
 
+export function normalizeDashboardViewPath(rawView?: string): string {
+  if (!rawView || !rawView.trim()) {
+    return 'tracernest/dashboard.html';
+  }
+  let clean = rawView.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (clean.startsWith('resources/views/')) {
+    clean = clean.slice('resources/views/'.length);
+  } else if (clean.startsWith('resources/view/')) {
+    clean = clean.slice('resources/view/'.length);
+  }
+  clean = clean.replace(/\/+/g, '/').replace(/\/+$/, '');
+  const segments = clean.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.some((s) => s === '.' || s === '..') || clean.includes('\0')) {
+    throw new Error(`Invalid --view path "${rawView}": must be a safe relative path inside resources/views/ (e.g. tracernest/dashboard.html).`);
+  }
+  return segments.join('/');
+}
+
 export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): void {
   const force = cliArgs.includes('--force') || cliArgs.includes('-f');
   let targetDir = process.cwd();
+  let customViewArg: string | undefined;
 
   for (let i = 0; i < cliArgs.length; i++) {
     if (cliArgs[i] === '--path' || cliArgs[i] === '-p') {
       targetDir = resolve(cliArgs[i + 1] || targetDir);
     } else if (cliArgs[i].startsWith('--path=')) {
       targetDir = resolve(cliArgs[i].slice(7));
+    } else if (cliArgs[i] === '--view' || cliArgs[i] === '-V') {
+      customViewArg = cliArgs[i + 1];
+    } else if (cliArgs[i].startsWith('--view=')) {
+      customViewArg = cliArgs[i].slice(7);
     }
   }
+
+  const dashboardViewRel = normalizeDashboardViewPath(customViewArg);
+  const dashboardViewTarget = `resources/views/${dashboardViewRel}`;
 
   console.log('\x1b[36m╔═══════════════════════════════════════════════════════════════════╗\x1b[0m');
   console.log('\x1b[36m║  TracerNest Telemetry & Flight Recorder Laravel 13 Installer     ║\x1b[0m');
@@ -85,15 +112,32 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
   console.log('Scaffolding TracerNest components:');
   const configRes = copyFile('tracernest.php', 'config/tracernest.php', 'config');
   const ctrlRes = copyFile('TracerNestController.php', 'app/Http/Controllers/TracerNestController.php', 'controller');
-  const dashRes = copyFile('dashboard.html', 'app/Http/Controllers/dashboard.html', 'dashboard');
+  const dashRes = copyFile('dashboard.html', dashboardViewTarget, 'dashboard');
   const midRes = copyFile('TracerNestMiddleware.php', 'app/Http/Middleware/TracerNestMiddleware.php', 'middleware');
   const monoRes = copyFile('TracerNestMonologHandler.php', 'app/Logging/TracerNestMonologHandler.php', 'monolog');
   const teleRes = copyFile('TracerNestTelemetry.php', 'routes/TracerNestTelemetry.php', 'telemetry');
   const routesRes = copyFile('routes.php', 'routes/tracernest.php', 'routes');
 
+  if (customViewArg !== undefined) {
+    const cfgPath = join(targetDir, 'config', 'tracernest.php');
+    if (existsSync(cfgPath)) {
+      try {
+        const cfg = readFileSync(cfgPath, 'utf8');
+        const escapedView = dashboardViewRel.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const updatedCfg = cfg.replace(
+          /('dashboard_view'\s*=>\s*env\(\s*'TRACERNEST_DASHBOARD_VIEW'\s*,\s*')[^']*('\s*\))/,
+          `$1${escapedView}$2`
+        );
+        if (updatedCfg !== cfg) {
+          writeFileSync(cfgPath, updatedCfg, 'utf8');
+        }
+      } catch { }
+    }
+  }
+
   console.log(`  • Config File        : ${configRes}`);
   console.log(`  • Controller File    : ${ctrlRes}`);
-  console.log(`  • Dashboard HTML     : ${dashRes}`);
+  console.log(`  • Dashboard View     : ${dashRes}`);
   console.log(`  • Middleware File    : ${midRes}`);
   console.log(`  • Monolog Handler    : ${monoRes}`);
   console.log(`  • Telemetry Helper   : ${teleRes}`);

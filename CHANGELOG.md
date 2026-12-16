@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.10] - 2026-12-16
+
+### Security, CSP Hardening & Laravel Views Scaffolding
+- **Strict CSP Without `'unsafe-inline'` (`integrations/laravel/TracerNestController.php`, `TracerNestMiddleware.php`, `src/middleware/handler.ts`, `src/ui/dashboard-html.ts`):**
+  - Removed `TracerNestMiddleware::ensureDashboardCsp()` so TracerNest never rewrites or weakens host application `Content-Security-Policy` headers.
+  - Updated Laravel `TracerNestController::dashboard()` to resolve `Vite::cspNonce()` or generate a per-request cryptographic nonce (`random_bytes(16)`), attach `nonce="..."` to `<script>` tags, and enforce strict `default-src 'self'; script-src 'self' 'nonce-<nonce>'; style-src 'self'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`.
+  - Updated Node `HttpHandler::setSecurityHeaders()` to drop `'unsafe-inline'` from `default-src` and apply per-request `script-src 'self' 'nonce-<nonce>'` nonces to dashboard responses.
+  - Migrated all inline `style="..."` HTML attributes, `.style.cssText` assignments, and inline `on*=` HTML event handler attributes in `src/ui/dashboard-html.ts` into extracted CSS utility classes and delegated/DOM listeners (`bindDashboardEvents()`).
+- **Laravel `resources/views/<folder>/<file>` Installation (`src/bin/install-laravel.ts`, `integrations/laravel/TracerNestInstaller.php`, `Console/TracerNestInstallCommand.php`, `TracerNestServiceProvider.php`, `TracerNestController.php`, `tracernest.php`):**
+  - Stored `dashboard.html` under `resources/views/tracernest/dashboard.html` by default instead of `app/Http/Controllers/dashboard.html`, added configurable `--view=<folder>/<file>` and `config/tracernest.php` `'dashboard_view'` (`TRACERNEST_DASHBOARD_VIEW`) with path-traversal validation, and prioritized configured `resources/views/` resolution in `TracerNestController::loadDashboardHtmlAsset()`.
+- **CodeQL Clear-Text Logging & Regexp Safety (`src/bin/reset-admin.ts`, `src/tests/features.test.ts`):**
+  - Eliminated clear-text password logging paths from `src/bin/reset-admin.ts` (never outputting configured or generated passwords to terminal logs, and allowing `--clear` without `--password` to reset accounts to `0` for Web Setup).
+  - Replaced script tag extraction regex in `src/tests/features.test.ts` with deterministic `indexOf`/`lastIndexOf` slicing.
+- **Synchronized Release Metadata (`2.1.10`):**
+  - Updated `package.json`, `package-lock.json`, `sbom.spdx.json`, `vex.json`, Go (`integrations/go/v2@v2.1.10`), Python (`tracernest_logger-2.1.10`), Laravel (`TracerNestController.php`, `TracerNestTelemetry.php`), and documentation.
+
+---
+
 ## [2.1.9] - 2026-12-15
 
 ### Security & CLI Recovery Fixes

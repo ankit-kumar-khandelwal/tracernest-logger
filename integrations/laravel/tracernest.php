@@ -90,6 +90,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Dashboard View Path (resources/views/<folder>/<file>)
+    |--------------------------------------------------------------------------
+    |
+    | Relative view path inside Laravel's resources/views/ directory where
+    | TracerNest stores and loads the dashboard HTML view (default:
+    | 'tracernest/dashboard.html' -> resources/views/tracernest/dashboard.html).
+    |
+    */
+    'dashboard_view' => env('TRACERNEST_DASHBOARD_VIEW', 'tracernest/dashboard.html'),
+
+    /*
+    |--------------------------------------------------------------------------
     | TracerNest Master / Secret Key
     |--------------------------------------------------------------------------
     |

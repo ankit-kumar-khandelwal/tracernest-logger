@@ -70,11 +70,14 @@ TracerNest **automatically creates** all required files on runtime and defines t
 
 You can also run the automated CLI installer at any time:
 ```bash
-# Via npm CLI installer:
+# Via npm CLI installer (defaults dashboard view to resources/views/tracernest/dashboard.html):
 npx tracernest-install-laravel
+# Or customize the view folder/filename under resources/views/:
+npx tracernest-install-laravel --view=your_folder_name/file_name
 
 # Via Composer / Artisan:
 php artisan tracernest:install
+php artisan tracernest:install --view=your_folder_name/file_name
 ```
 
 ---
@@ -369,7 +372,7 @@ A frequent requirement in production PHP environments (Docker, Laravel Forge, AW
 1. **Self-Contained Standalone PHP Code**: When installed via `npx tracernest-install-laravel` or Composer, all required components are scaffolded directly into your application codebase:
    - `config/tracernest.php` &mdash; Application configuration
    - `app/Http/Controllers/TracerNestController.php` &mdash; Telemetry & Auth controller
-   - `app/Http/Controllers/dashboard.html` &mdash; Single-file zero-dependency SPA dashboard asset
+   - `resources/views/tracernest/dashboard.html` &mdash; Single-file zero-dependency SPA dashboard view (customizable via `--view=your_folder_name/file_name` or `TRACERNEST_DASHBOARD_VIEW`)
    - `app/Http/Middleware/TracerNestMiddleware.php` &mdash; Non-blocking telemetry capture
    - `app/Logging/TracerNestMonologHandler.php` &mdash; Laravel Monolog 3 logger
    - `routes/tracernest.php` &mdash; Complete operations route definitions
@@ -390,7 +393,7 @@ A frequent requirement in production PHP environments (Docker, Laravel Forge, AW
 1. **Commit Scaffolded Files to Git**:
    ```bash
    git add config/tracernest.php app/Http/Controllers/TracerNestController.php \
-           app/Http/Controllers/dashboard.html app/Http/Middleware/TracerNestMiddleware.php \
+           resources/views/tracernest/dashboard.html app/Http/Middleware/TracerNestMiddleware.php \
            app/Logging/TracerNestMonologHandler.php routes/tracernest.php routes/web.php
    git commit -m "feat(telemetry): add TracerNest standalone telemetry flight recorder"
    ```
@@ -412,7 +415,7 @@ A frequent requirement in production PHP environments (Docker, Laravel Forge, AW
    sudo -S service php8.2-fpm reload
    ```
 
-### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.9`)
+### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.10`)
 TracerNest is engineered for sub-millisecond capture overhead and works seamlessly on `php artisan serve`, PHP-FPM, Nginx, and **Laravel Octane** (FrankenPHP / RoadRunner / Swoole):
 * **Post-Response Persistence (`terminate()`)**: `TracerNestMiddleware` computes request timings in memory (`microtime(true)`) and persists telemetry in Laravel's `terminate()` lifecycle hook **after** the HTTP response has been flushed to the client.
 * **Session-Lock-Free Dashboard APIs**: TracerNest routes strip `StartSession` and `ShareErrorsFromSession` so concurrent dashboard calls (`/api/metrics`, `/api/health`, `/api/runtime/metrics`, `/api/logs`) never serialize on PHP session file locks.

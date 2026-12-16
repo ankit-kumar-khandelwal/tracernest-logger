@@ -3062,10 +3062,21 @@ Route::get('/', function () {
     // 3. Verify all required files were created
     assert.ok(existsSync(join(mockLaravelDir, 'config', 'tracernest.php')), 'config/tracernest.php must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'TracerNestController.php')), 'TracerNestController.php must be created');
-    assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'dashboard.html')), 'dashboard.html must be created');
+    assert.ok(existsSync(join(mockLaravelDir, 'resources', 'views', 'tracernest', 'dashboard.html')), 'resources/views/tracernest/dashboard.html must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Http', 'Middleware', 'TracerNestMiddleware.php')), 'TracerNestMiddleware.php must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'app', 'Logging', 'TracerNestMonologHandler.php')), 'TracerNestMonologHandler.php must be created');
     assert.ok(existsSync(join(mockLaravelDir, 'routes', 'tracernest.php')), 'routes/tracernest.php must be created');
+
+    // 3b. Verify custom --view=your_folder_name/file_name stores dashboard HTML inside resources/views/
+    runLaravelInstaller(['--path=' + mockLaravelDir, '--view=your_folder_name/custom_dash.html', '--force']);
+    assert.ok(existsSync(join(mockLaravelDir, 'resources', 'views', 'your_folder_name', 'custom_dash.html')), 'custom resources/views/ folder/file must be created');
+    const updatedCfg = readFileSync(join(mockLaravelDir, 'config', 'tracernest.php'), 'utf8');
+    assert.ok(updatedCfg.includes("'your_folder_name/custom_dash.html'"), 'config/tracernest.php must persist custom dashboard_view path');
+    assert.throws(
+      () => runLaravelInstaller(['--path=' + mockLaravelDir, '--view=../escape.html']),
+      /Invalid --view path/,
+      'Installer must reject traversal segments in --view'
+    );
 
     // 4. Verify Kernel file registrations
     const updatedKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');

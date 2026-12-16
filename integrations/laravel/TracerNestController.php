@@ -301,13 +301,42 @@ class TracerNestController
     // 1. Dashboard UI
     // =========================================================================
 
+    protected function normalizeViewRelativePath(?string $raw): string
+    {
+        $clean = str_replace('\\', '/', trim((string) $raw));
+        $clean = ltrim($clean, '/');
+        if (str_starts_with($clean, 'resources/views/')) {
+            $clean = substr($clean, strlen('resources/views/'));
+        } elseif (str_starts_with($clean, 'resources/view/')) {
+            $clean = substr($clean, strlen('resources/view/'));
+        }
+        $clean = trim($clean, '/');
+        if ($clean === '' || str_contains($clean, '..') || str_contains($clean, "\0")) {
+            return 'tracernest/dashboard.html';
+        }
+        return $clean;
+    }
+
+    protected function resolveConfiguredDashboardView(): string
+    {
+        $configured = function_exists('config')
+            ? config('tracernest.dashboard_view', 'tracernest/dashboard.html')
+            : 'tracernest/dashboard.html';
+        return $this->normalizeViewRelativePath(is_string($configured) ? $configured : 'tracernest/dashboard.html');
+    }
+
     protected function loadDashboardHtmlAsset(): ?string
     {
+        $configuredView = $this->resolveConfiguredDashboardView();
         $possiblePaths = [
+            function_exists('resource_path') ? resource_path('views/' . $configuredView) : null,
+            function_exists('base_path') ? base_path('resources/views/' . $configuredView) : null,
+            function_exists('resource_path') ? resource_path('views/tracernest/dashboard.html') : null,
+            function_exists('base_path') ? base_path('resources/views/tracernest/dashboard.html') : null,
+            function_exists('resource_path') ? resource_path('views/vendor/tracernest/dashboard.html') : null,
             __DIR__ . '/dashboard.html',
             function_exists('app_path') ? app_path('Http/Controllers/dashboard.html') : null,
             function_exists('public_path') ? public_path('vendor/tracernest/dashboard.html') : null,
-            function_exists('resource_path') ? resource_path('views/vendor/tracernest/dashboard.html') : null,
             function_exists('base_path') ? base_path('node_modules/tracernest-logger/integrations/laravel/dashboard.html') : null,
             function_exists('base_path') ? base_path('node_modules/tracernest-logger/dist/ui/dashboard.html') : null,
         ];
@@ -371,17 +400,18 @@ class TracerNestController
         $html = $this->loadDashboardHtmlAsset();
 
         if (!$html) {
+            $safeViewPath = htmlspecialchars('resources/views/' . $this->resolveConfiguredDashboardView(), ENT_QUOTES, 'UTF-8');
             return response(
                 '<h1>TracerNest Dashboard Asset Not Found</h1>' .
-                '<p>The dashboard HTML asset was not located. In production PHP environments without <code>node_modules</code>, ensure <code>app/Http/Controllers/dashboard.html</code> or <code>public/vendor/tracernest/dashboard.html</code> exists.</p>' .
-                '<p>Run <code>npx tracernest-logger install:laravel</code> or <code>php artisan vendor:publish --tag=tracernest</code> to scaffold assets.</p>',
+                '<p>The dashboard HTML view was not located. Ensure <code>' . $safeViewPath . '</code> exists inside your Laravel application views directory.</p>' .
+                '<p>Run <code>npx tracernest-install-laravel</code> or <code>php artisan tracernest:install</code> to scaffold assets.</p>',
                 500,
                 ['Content-Type' => 'text/html']
             );
         }
 
         $effectiveBasePath = $this->resolveEffectiveBasePath($request);
-        $cssHref = ($effectiveBasePath !== '' ? $effectiveBasePath : '') . '/dashboard.css?v=2.1.9';
+        $cssHref = ($effectiveBasePath !== '' ? $effectiveBasePath : '') . '/dashboard.css?v=2.1.10';
 
         // Extract inline <style> into an external same-origin stylesheet so strict style-src 'self' CSP never blocks it
         if (preg_match('/<style>[\s\S]*?<\/style>/i', $html) === 1) {

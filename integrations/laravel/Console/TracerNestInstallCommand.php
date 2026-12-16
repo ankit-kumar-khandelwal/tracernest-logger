@@ -11,6 +11,7 @@ use TracerNest\TracerNestInstaller;
  *
  * Usage:
  *   php artisan tracernest:install
+ *   php artisan tracernest:install --view=your_folder_name/file_name
  *   php artisan tracernest:install --force
  */
 class TracerNestInstallCommand extends Command
@@ -18,12 +19,14 @@ class TracerNestInstallCommand extends Command
     /**
      * The name and signature of the console command.
      */
-    protected $signature = 'tracernest:install {--force : Overwrite existing files if they already exist}';
+    protected $signature = 'tracernest:install
+                            {--force : Overwrite existing files if they already exist}
+                            {--view= : Relative view path inside resources/views (e.g. your_folder_name/file_name, default tracernest/dashboard.html)}';
 
     /**
      * The console command description.
      */
-    protected $description = 'Automatically installs TracerNest Controller, Middleware, Config, and registers in Kernel';
+    protected $description = 'Automatically installs TracerNest Controller, View, Middleware, Config, and registers in Kernel';
 
     /**
      * Execute the console command.
@@ -36,13 +39,16 @@ class TracerNestInstallCommand extends Command
         $this->newLine();
 
         $force = (bool) $this->option('force');
+        $rawView = $this->option('view');
+        $viewPath = is_string($rawView) && trim($rawView) !== '' ? trim($rawView) : null;
 
         $this->comment('Verifying and scaffolding required components...');
 
-        $results = TracerNestInstaller::run($force);
+        $results = TracerNestInstaller::run($force, $viewPath);
 
         $this->line("  • Config File        : <info>{$results['config']}</info>");
         $this->line("  • Controller File    : <info>{$results['controller']}</info>");
+        $this->line("  • Dashboard View     : <info>{$results['dashboard']}</info>");
         $this->line("  • Middleware File    : <info>{$results['middleware']}</info>");
         $this->line("  • Monolog Handler    : <info>{$results['monolog']}</info>");
         $this->line("  • Kernel Registration: <info>{$results['kernel']}</info>");

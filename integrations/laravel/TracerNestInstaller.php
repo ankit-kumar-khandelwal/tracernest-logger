@@ -8,8 +8,9 @@ namespace TracerNest;
  * Automatically verifies, scaffolds, and publishes required files:
  * 1. config/tracernest.php
  * 2. app/Http/Controllers/TracerNestController.php
- * 3. app/Http/Middleware/TracerNestMiddleware.php
- * 4. app/Logging/TracerNestMonologHandler.php
+ * 3. resources/views/tracernest/dashboard.html (configurable via --view or tracernest.dashboard_view)
+ * 4. app/Http/Middleware/TracerNestMiddleware.php
+ * 5. app/Logging/TracerNestMonologHandler.php
  *
  * And automatically registers TracerNestMiddleware in the Laravel HTTP Kernel:
  * - app/Http/Kernel.php (Laravel 9, 10 & legacy setups)
@@ -21,9 +22,37 @@ class TracerNestInstaller
     protected static bool $alreadyRan = false;
 
     /**
+     * Normalizes a relative view path under resources/views/ (e.g. 'your_folder_name/file_name').
+     */
+    public static function normalizeDashboardViewPath(?string $viewPath = null): string
+    {
+        $raw = $viewPath;
+        if ($raw === null || trim($raw) === '') {
+            $raw = function_exists('config')
+                ? config('tracernest.dashboard_view', 'tracernest/dashboard.html')
+                : 'tracernest/dashboard.html';
+        }
+
+        $clean = str_replace('\\', '/', trim((string) $raw));
+        $clean = ltrim($clean, '/');
+        if (str_starts_with($clean, 'resources/views/')) {
+            $clean = substr($clean, strlen('resources/views/'));
+        } elseif (str_starts_with($clean, 'resources/view/')) {
+            $clean = substr($clean, strlen('resources/view/'));
+        }
+        $clean = preg_replace('#/+#', '/', trim($clean, '/')) ?? '';
+
+        if ($clean === '' || str_contains($clean, '..') || str_contains($clean, "\0")) {
+            return 'tracernest/dashboard.html';
+        }
+
+        return $clean;
+    }
+
+    /**
      * Executes automatic runtime scaffolding and Kernel registration.
      */
-    public static function run(bool $force = false): array
+    public static function run(bool $force = false, ?string $viewPath = null): array
     {
         if (self::$alreadyRan && !$force) {
             return ['status' => 'already_run'];
@@ -44,7 +73,7 @@ class TracerNestInstaller
         $results = [
             'config' => self::createConfigFile($force),
             'controller' => self::createControllerFile($force),
-            'dashboard' => self::createDashboardFile($force),
+            'dashboard' => self::createDashboardFile($force, $viewPath),
             'middleware' => self::createMiddlewareFile($force),
             'monolog' => self::createMonologHandlerFile($force),
             'telemetry' => self::createTelemetryFile($force),
@@ -110,17 +139,42 @@ class TracerNestInstaller
     }
 
     /**
-     * Automatically creates app/Http/Controllers/dashboard.html if not present.
+     * Automatically creates resources/views/<folder>/<file> dashboard view if not present.
      */
-    public static function createDashboardFile(bool $force = false): string
+    public static function createDashboardFile(bool $force = false, ?string $viewPath = null): string
     {
-        $target = function_exists('app_path') 
-            ? app_path('Http/Controllers/dashboard.html') 
-            : self::getBasePath('app/Http/Controllers/dashboard.html');
+        $relView = self::normalizeDashboardViewPath($viewPath);
+        $relTarget = 'resources/views/' . $relView;
+        $target = function_exists('resource_path')
+            ? resource_path('views/' . $relView)
+            : self::getBasePath($relTarget);
 
         $source = __DIR__ . '/dashboard.html';
+        $res = self::copyIfMissing($source, $target, $force, $relTarget);
 
-        return self::copyIfMissing($source, $target, $force, 'app/Http/Controllers/dashboard.html');
+        // Keep config/tracernest.php 'dashboard_view' synchronized when custom --view is given
+        if ($viewPath !== null && trim($viewPath) !== '') {
+            $configTarget = function_exists('config_path')
+                ? config_path('tracernest.php')
+                : self::getBasePath('config/tracernest.php');
+            if (file_exists($configTarget) && is_writable($configTarget)) {
+                $cfgContent = file_get_contents($configTarget);
+                if (is_string($cfgContent) && str_contains($cfgContent, "'dashboard_view'")) {
+                    $escapedView = str_replace(["\\", "'"], ["\\\\", "\\'"], $relView);
+                    $updatedCfg = preg_replace(
+                        "/('dashboard_view'\s*=>\s*env\(\s*'TRACERNEST_DASHBOARD_VIEW'\s*,\s*')[^']*('\s*\))/",
+                        '${1}' . $escapedView . '${2}',
+                        $cfgContent,
+                        1
+                    );
+                    if ($updatedCfg && $updatedCfg !== $cfgContent) {
+                        @file_put_contents($configTarget, $updatedCfg);
+                    }
+                }
+            }
+        }
+
+        return $res;
     }
 
     /**

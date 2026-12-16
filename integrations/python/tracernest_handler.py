@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 if TYPE_CHECKING:
     from tracernest_server import TracerNestApp
 
-__version__ = "2.1.9"
+__version__ = "2.1.10"
 __all__ = ["TracerNestHandler", "__version__"]
 
 
