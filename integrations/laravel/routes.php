@@ -18,17 +18,12 @@ use App\Http\Controllers\TracerNestController;
  *   require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');
  */
 
-// Automatically scaffold Controller, Middleware, and Config files on runtime and register in Kernel
-if (class_exists(\TracerNest\TracerNestInstaller::class)) {
-    \TracerNest\TracerNestInstaller::run();
-} else {
-    $installerPath = __DIR__ . '/TracerNestInstaller.php';
-    if (file_exists($installerPath)) {
-        require_once $installerPath;
-        if (class_exists(\TracerNest\TracerNestInstaller::class)) {
-            \TracerNest\TracerNestInstaller::run();
-        }
-    }
+// Skip route registration and telemetry completely when TracerNest is disabled or uninstalled
+if (function_exists('config') && config('tracernest.enabled', true) === false) {
+    return;
+}
+if (!class_exists(TracerNestController::class)) {
+    return;
 }
 
 // Initialize privacy-first opt-in usage telemetry if not already booted by ServiceProvider

@@ -12,8 +12,8 @@
  *   npx tracernest-install-laravel --force
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
-import { resolve, join, dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, unlinkSync, readdirSync, rmdirSync } from 'node:fs';
+import { resolve, join, dirname, basename } from 'node:path';
 
 export function normalizeDashboardViewPath(rawView?: string): string {
   if (!rawView || !rawView.trim()) {
@@ -95,7 +95,109 @@ export function registerMiddlewareInKernelPhp(content: string): string {
   return content.slice(0, match.index) + replacement + content.slice(match.index + match[0].length);
 }
 
+export function unregisterMiddlewareInKernelPhp(content: string): string {
+  if (!content.includes('TracerNestMiddleware')) {
+    return content;
+  }
+  return content.replace(/^[ \t]*[^\r\n]*TracerNestMiddleware::class[^\r\n]*(?:\r?\n)?/gm, '');
+}
+
+export function runLaravelUninstall(cliArgs: string[] = process.argv.slice(2)): void {
+  let targetDir = process.cwd();
+  let customViewArg: string | undefined;
+
+  for (let i = 0; i < cliArgs.length; i++) {
+    if (cliArgs[i] === '--path' || cliArgs[i] === '-p') {
+      targetDir = resolve(cliArgs[i + 1] || targetDir);
+    } else if (cliArgs[i].startsWith('--path=')) {
+      targetDir = resolve(cliArgs[i].slice(7));
+    } else if (cliArgs[i] === '--view' || cliArgs[i] === '-V') {
+      customViewArg = cliArgs[i + 1];
+    } else if (cliArgs[i].startsWith('--view=')) {
+      customViewArg = cliArgs[i].slice(7);
+    }
+  }
+
+  let configuredView = normalizeDashboardViewPath(customViewArg);
+  const configPath = join(targetDir, 'config', 'tracernest.php');
+  if (!customViewArg && existsSync(configPath)) {
+    try {
+      const cfgContent = readFileSync(configPath, 'utf8');
+      const m = cfgContent.match(/'dashboard_view'\s*=>\s*env\(\s*'TRACERNEST_DASHBOARD_VIEW'\s*,\s*'([^']+)'/);
+      if (m && m[1]) {
+        configuredView = normalizeDashboardViewPath(m[1]);
+      }
+    } catch { }
+  }
+
+  const removeIfExists = (relPath: string): string => {
+    const full = join(targetDir, relPath);
+    if (!existsSync(full)) return `not present (${relPath})`;
+    try {
+      unlinkSync(full);
+      return `removed (${relPath})`;
+    } catch (e: any) {
+      return `failed (${e.message})`;
+    }
+  };
+
+  console.log('\nRemoving scaffolded TracerNest Laravel integration files:');
+  console.log(`  • Config File        : ${removeIfExists('config/tracernest.php')}`);
+  console.log(`  • Controller File    : ${removeIfExists('app/Http/Controllers/TracerNestController.php')}`);
+  console.log(`  • Dashboard View     : ${removeIfExists(`resources/views/${configuredView}`)}`);
+  if (configuredView !== 'tracernest/dashboard.html') {
+    removeIfExists('resources/views/tracernest/dashboard.html');
+  }
+  const defaultDashDir = join(targetDir, 'resources', 'views', 'tracernest');
+  if (existsSync(defaultDashDir)) {
+    try {
+      if (readdirSync(defaultDashDir).length === 0) {
+        rmdirSync(defaultDashDir);
+      }
+    } catch { }
+  }
+  console.log(`  • Middleware File    : ${removeIfExists('app/Http/Middleware/TracerNestMiddleware.php')}`);
+  console.log(`  • Monolog Handler    : ${removeIfExists('app/Logging/TracerNestMonologHandler.php')}`);
+  console.log(`  • Telemetry Helper   : ${removeIfExists('routes/TracerNestTelemetry.php')}`);
+  console.log(`  • Routes File        : ${removeIfExists('routes/tracernest.php')}`);
+
+  for (const relKernel of ['app/Http/Kernel.php', 'bootstrap/app.php']) {
+    const full = join(targetDir, relKernel);
+    if (existsSync(full)) {
+      try {
+        const content = readFileSync(full, 'utf8');
+        const cleaned = unregisterMiddlewareInKernelPhp(content);
+        if (cleaned !== content) {
+          writeFileSync(full, cleaned, 'utf8');
+          console.log(`  • Kernel Cleanup     : cleaned ${relKernel}`);
+        }
+      } catch { }
+    }
+  }
+
+  const webRoutesFile = join(targetDir, 'routes', 'web.php');
+  if (existsSync(webRoutesFile)) {
+    try {
+      const content = readFileSync(webRoutesFile, 'utf8');
+      const cleaned = content.replace(
+        /\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(file_exists\(base_path\('routes\/tracernest\.php'\)\)[\s\S]*?\r?\}\r?\n?/,
+        '\n'
+      );
+      if (cleaned !== content) {
+        writeFileSync(webRoutesFile, cleaned.trimEnd() + '\n', 'utf8');
+        console.log('  • Web Routes Cleanup : cleaned routes/web.php');
+      }
+    } catch { }
+  }
+
+  console.log('\n✓ TracerNest Laravel files and registrations cleanly removed.\n');
+}
+
 export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): void {
+  if (cliArgs.includes('--uninstall') || cliArgs.includes('--remove')) {
+    runLaravelUninstall(cliArgs);
+    return;
+  }
   const force = cliArgs.includes('--force') || cliArgs.includes('-f');
   let targetDir = process.cwd();
   let customViewArg: string | undefined;
@@ -260,7 +362,7 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
     try {
       const content = readFileSync(webRoutesFile, 'utf8');
       if (!content.includes('routes/tracernest.php') && !content.includes('tracernest-logger/integrations/laravel/routes.php')) {
-        const snippet = `\n// TracerNest Operations Dashboard & Telemetry Routes\nif (file_exists(base_path('routes/tracernest.php'))) {\n    require base_path('routes/tracernest.php');\n} elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {\n    require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');\n}\n`;
+        const snippet = `\n// TracerNest Operations Dashboard & Telemetry Routes\nif (class_exists(\\App\\Http\\Controllers\\TracerNestController::class)) {\n    if (file_exists(base_path('routes/tracernest.php'))) {\n        require base_path('routes/tracernest.php');\n    } elseif (file_exists(base_path('node_modules/tracernest-logger/integrations/laravel/routes.php'))) {\n        require base_path('node_modules/tracernest-logger/integrations/laravel/routes.php');\n    }\n}\n`;
         writeFileSync(webRoutesFile, content + snippet, 'utf8');
         console.log(`  • Web Routes File    : \x1b[32mmounted in routes/web.php\x1b[0m`);
       } else {
@@ -276,5 +378,10 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
 }
 
 if (require.main === module) {
-  runLaravelInstaller();
+  const invokedBin = basename(process.argv[1] || '');
+  if (invokedBin.includes('uninstall') || process.argv.slice(2).includes('--uninstall') || process.argv.slice(2).includes('--remove')) {
+    runLaravelUninstall();
+  } else {
+    runLaravelInstaller();
+  }
 }

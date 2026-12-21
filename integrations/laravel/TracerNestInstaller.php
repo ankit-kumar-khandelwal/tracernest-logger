@@ -425,4 +425,134 @@ class TracerNestInstaller
             // Silently continue
         }
     }
+
+    /**
+     * Removes TracerNestMiddleware entries from Kernel/bootstrap file contents.
+     */
+    public static function unregisterMiddlewareFromKernelContent(string $content): string
+    {
+        if (!str_contains($content, 'TracerNestMiddleware')) {
+            return $content;
+        }
+
+        $updated = preg_replace(
+            '/^[ \t]*[^\r\n]*TracerNestMiddleware::class[^\r\n]*(?:\r?\n)?/m',
+            '',
+            $content
+        );
+
+        return is_string($updated) ? $updated : $content;
+    }
+
+    /**
+     * Cleanly removes all scaffolded TracerNest files, Kernel registrations, and routes/web.php mounts.
+     */
+    public static function uninstall(?string $viewPath = null): array
+    {
+        $configuredView = self::normalizeDashboardViewPath($viewPath);
+        $configTarget = function_exists('config_path')
+            ? config_path('tracernest.php')
+            : self::getBasePath('config/tracernest.php');
+
+        if ($viewPath === null && file_exists($configTarget)) {
+            $cfgContent = @file_get_contents($configTarget);
+            if (is_string($cfgContent) && preg_match("/'dashboard_view'\s*=>\s*env\(\s*'TRACERNEST_DASHBOARD_VIEW'\s*,\s*'([^']+)'/", $cfgContent, $m)) {
+                $configuredView = self::normalizeDashboardViewPath($m[1]);
+            }
+        }
+
+        $deleteIfPresent = static function (string $path, string $label): string {
+            if (!file_exists($path)) {
+                return "not present ({$label})";
+            }
+            return @unlink($path) ? "removed ({$label})" : "failed to remove ({$label})";
+        };
+
+        $dashTarget = function_exists('resource_path')
+            ? resource_path('views/' . $configuredView)
+            : self::getBasePath('resources/views/' . $configuredView);
+        $defaultDashTarget = function_exists('resource_path')
+            ? resource_path('views/tracernest/dashboard.html')
+            : self::getBasePath('resources/views/tracernest/dashboard.html');
+
+        $dashResult = $deleteIfPresent($dashTarget, 'resources/views/' . $configuredView);
+        if ($defaultDashTarget !== $dashTarget && file_exists($defaultDashTarget)) {
+            @unlink($defaultDashTarget);
+        }
+        $defaultDashDir = dirname($defaultDashTarget);
+        if (is_dir($defaultDashDir)) {
+            $remaining = @scandir($defaultDashDir);
+            if (is_array($remaining) && count(array_diff($remaining, ['.', '..'])) === 0) {
+                @rmdir($defaultDashDir);
+            }
+        }
+
+        $results = [
+            'config' => $deleteIfPresent($configTarget, 'config/tracernest.php'),
+            'controller' => $deleteIfPresent(
+                function_exists('app_path') ? app_path('Http/Controllers/TracerNestController.php') : self::getBasePath('app/Http/Controllers/TracerNestController.php'),
+                'app/Http/Controllers/TracerNestController.php'
+            ),
+            'dashboard' => $dashResult,
+            'middleware' => $deleteIfPresent(
+                function_exists('app_path') ? app_path('Http/Middleware/TracerNestMiddleware.php') : self::getBasePath('app/Http/Middleware/TracerNestMiddleware.php'),
+                'app/Http/Middleware/TracerNestMiddleware.php'
+            ),
+            'monolog' => $deleteIfPresent(
+                function_exists('app_path') ? app_path('Logging/TracerNestMonologHandler.php') : self::getBasePath('app/Logging/TracerNestMonologHandler.php'),
+                'app/Logging/TracerNestMonologHandler.php'
+            ),
+            'telemetry' => $deleteIfPresent(
+                function_exists('base_path') ? base_path('routes/TracerNestTelemetry.php') : self::getBasePath('routes/TracerNestTelemetry.php'),
+                'routes/TracerNestTelemetry.php'
+            ),
+            'routes' => $deleteIfPresent(
+                function_exists('base_path') ? base_path('routes/tracernest.php') : self::getBasePath('routes/tracernest.php'),
+                'routes/tracernest.php'
+            ),
+        ];
+
+        $kernelCleaned = [];
+        $kernelPath = function_exists('app_path') ? app_path('Http/Kernel.php') : self::getBasePath('app/Http/Kernel.php');
+        if (file_exists($kernelPath) && is_writable($kernelPath)) {
+            $content = file_get_contents($kernelPath);
+            if (is_string($content) && str_contains($content, 'TracerNestMiddleware')) {
+                $updated = self::unregisterMiddlewareFromKernelContent($content);
+                if ($updated !== $content && @file_put_contents($kernelPath, $updated) !== false) {
+                    $kernelCleaned[] = 'cleaned app/Http/Kernel.php';
+                }
+            }
+        }
+
+        $bootstrapAppPath = self::getBasePath('bootstrap/app.php');
+        if (file_exists($bootstrapAppPath) && is_writable($bootstrapAppPath)) {
+            $content = file_get_contents($bootstrapAppPath);
+            if (is_string($content) && str_contains($content, 'TracerNestMiddleware')) {
+                $updated = self::unregisterMiddlewareFromKernelContent($content);
+                if ($updated !== $content && @file_put_contents($bootstrapAppPath, $updated) !== false) {
+                    $kernelCleaned[] = 'cleaned bootstrap/app.php';
+                }
+            }
+        }
+        $results['kernel'] = !empty($kernelCleaned) ? implode(', ', $kernelCleaned) : 'clean';
+
+        $webRoutesCleaned = 'clean';
+        $webRoutesPath = function_exists('base_path') ? base_path('routes/web.php') : self::getBasePath('routes/web.php');
+        if (file_exists($webRoutesPath) && is_writable($webRoutesPath)) {
+            $content = file_get_contents($webRoutesPath);
+            if (is_string($content) && (str_contains($content, 'routes/tracernest.php') || str_contains($content, 'tracernest-logger/integrations/laravel/routes.php'))) {
+                $updated = preg_replace(
+                    '/\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(file_exists\(base_path\(\'routes\/tracernest\.php\'\)\)\) \{[\s\S]*?\r?\}\r?\n?/',
+                    "\n",
+                    $content
+                );
+                if (is_string($updated) && $updated !== $content && @file_put_contents($webRoutesPath, rtrim($updated) . "\n") !== false) {
+                    $webRoutesCleaned = 'cleaned routes/web.php';
+                }
+            }
+        }
+        $results['web_routes'] = $webRoutesCleaned;
+
+        return $results;
+    }
 }

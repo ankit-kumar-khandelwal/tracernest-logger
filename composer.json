@@ -34,10 +34,5 @@
         "TracerNest\\TracerNestServiceProvider"
       ]
     }
-  },
-  "scripts": {
-    "post-autoload-dump": [
-      "@php -r \"if (file_exists('integrations/laravel/TracerNestInstaller.php')) { require_once 'integrations/laravel/TracerNestInstaller.php'; if (class_exists('TracerNest\\\\TracerNestInstaller')) { TracerNest\\\\TracerNestInstaller::run(); } }\""
-    ]
   }
 }

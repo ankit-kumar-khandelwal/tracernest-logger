@@ -4,16 +4,17 @@ namespace TracerNest;
 
 use Illuminate\Support\ServiceProvider;
 use TracerNest\Console\TracerNestInstallCommand;
+use TracerNest\Console\TracerNestUninstallCommand;
 
 /**
  * TracerNest Laravel Service Provider
  *
  * Automatically discovered by Laravel via package discovery.
- * On runtime boot:
- * 1. Checks and automatically scaffolds Controller, Middleware, and Config files.
+ * On explicit CLI installation (`php artisan tracernest:install` or `vendor:publish`):
+ * 1. Scaffolds Controller, Middleware, Dashboard View, and Config files.
  * 2. Defines TracerNestMiddleware in the Laravel Kernel.
- * 3. Registers dashboard and API routes.
- * 4. Provides 'php artisan tracernest:install' command.
+ * 3. Registers dashboard and API routes when TracerNest is installed & enabled.
+ * 4. Never auto-scaffolds or re-creates files silently during runtime boot.
  */
 class TracerNestServiceProvider extends ServiceProvider
 {
@@ -33,15 +34,18 @@ class TracerNestServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // 1. Auto-create Controller, Middleware, and Config files & define in Kernel
-        TracerNestInstaller::run();
+        $hasConfigFile = function_exists('config_path') && file_exists(config_path('tracernest.php'));
+        $hasController = class_exists(\App\Http\Controllers\TracerNestController::class);
+        $isEnabled = !function_exists('config') || config('tracernest.enabled', true) !== false;
 
-        // 2. Initialize privacy-first opt-in usage telemetry (non-blocking, off unless enabled)
-        TracerNestTelemetry::register($this->app);
+        // 1. Initialize privacy-first opt-in usage telemetry only when TracerNest is installed & enabled
+        if ($isEnabled && ($hasConfigFile || $hasController)) {
+            TracerNestTelemetry::register($this->app);
+        }
 
-        // 3. Automatically load TracerNest routes
+        // 2. Automatically load TracerNest routes only when scaffolded Controller exists & enabled
         $routesPath = __DIR__ . '/routes.php';
-        if (file_exists($routesPath)) {
+        if ($isEnabled && $hasController && file_exists($routesPath)) {
             $this->loadRoutesFrom($routesPath);
         }
 
@@ -86,6 +90,7 @@ class TracerNestServiceProvider extends ServiceProvider
 
             $this->commands([
                 TracerNestInstallCommand::class,
+                TracerNestUninstallCommand::class,
             ]);
         }
     }
