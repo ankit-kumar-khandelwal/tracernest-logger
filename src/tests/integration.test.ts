@@ -3160,6 +3160,22 @@ class Kernel extends HttpKernel
       const lint = spawnSync('php', ['-l', testKernelOut], { encoding: 'utf8' });
       assert.strictEqual(lint.status, 0, `Generated Kernel.php failed php -l syntax check: ${lint.stdout} ${lint.stderr}`);
     }
+
+    // 8. Verify --uninstall cleanly removes all scaffolded files, Kernel entries, and routes/web.php mount
+    runLaravelInstaller(['--path=' + mockLaravelDir, '--uninstall']);
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'config', 'tracernest.php')), false, 'Uninstall must remove config/tracernest.php');
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'app', 'Http', 'Controllers', 'TracerNestController.php')), false, 'Uninstall must remove TracerNestController.php');
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'app', 'Http', 'Middleware', 'TracerNestMiddleware.php')), false, 'Uninstall must remove TracerNestMiddleware.php');
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'app', 'Logging', 'TracerNestMonologHandler.php')), false, 'Uninstall must remove TracerNestMonologHandler.php');
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'routes', 'tracernest.php')), false, 'Uninstall must remove routes/tracernest.php');
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'routes', 'TracerNestTelemetry.php')), false, 'Uninstall must remove routes/TracerNestTelemetry.php');
+    assert.strictEqual(existsSync(join(mockLaravelDir, 'resources', 'views', 'your_folder_name', 'custom_dash.html')), false, 'Uninstall must remove configured custom dashboard view');
+    const cleanedKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
+    assert.ok(!cleanedKernel.includes('TracerNestMiddleware'), 'Uninstall must remove TracerNestMiddleware from Kernel.php');
+    const cleanedBootstrap = readFileSync(join(mockLaravelDir, 'bootstrap', 'app.php'), 'utf8');
+    assert.ok(!cleanedBootstrap.includes('TracerNestMiddleware'), 'Uninstall must remove TracerNestMiddleware from bootstrap/app.php');
+    const cleanedRoutes = readFileSync(join(mockLaravelDir, 'routes', 'web.php'), 'utf8');
+    assert.ok(!cleanedRoutes.includes('tracernest.php'), 'Uninstall must remove TracerNest route mount from routes/web.php');
   } finally {
     if (existsSync(mockLaravelDir)) rmSync(mockLaravelDir, { recursive: true, force: true });
   }

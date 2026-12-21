@@ -725,12 +725,32 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   // 9. Laravel dashboard view placement in resources/views/<folder>/<file>
   const providerPhp = readFileSync(join(__dirname, '../../integrations/laravel/TracerNestServiceProvider.php'), 'utf8');
   const commandPhp = readFileSync(join(__dirname, '../../integrations/laravel/Console/TracerNestInstallCommand.php'), 'utf8');
+  const uninstallCommandPhp = readFileSync(join(__dirname, '../../integrations/laravel/Console/TracerNestUninstallCommand.php'), 'utf8');
+  const rootComposerJson = JSON.parse(readFileSync(join(__dirname, '../../composer.json'), 'utf8'));
   ok(configPhp.includes("'dashboard_view'") && configPhp.includes("'tracernest/dashboard.html'"), 'Laravel config must define dashboard_view under resources/views/');
   ok(installerPhp.includes("resource_path('views/' . $relView)") && installerPhp.includes('normalizeDashboardViewPath'), 'TracerNestInstaller must store dashboard.html inside resources/views/<folder>/<file>');
   ok(installerPhp.includes('insertMiddlewareIntoKernelContent') && installerPhp.includes('\\\\App\\\\Http\\\\Middleware\\\\TracerNestMiddleware::class,'), 'TracerNestInstaller must ensure trailing comma in Kernel middleware array');
   ok(providerPhp.includes("resource_path('views/tracernest/dashboard.html')"), 'TracerNestServiceProvider must publish dashboard.html to resources/views/tracernest/dashboard.html');
   ok(commandPhp.includes('{--view='), 'Artisan install command must accept --view option');
   ok(controllerPhp.includes('resolveConfiguredDashboardView()') && controllerPhp.includes("resource_path('views/' . $configuredView)"), 'TracerNestController must load configured dashboard_view from resources/views/');
+
+  // 10. No automatic file scaffolding on PHP runtime boot, routes load, Composer autoload dump, or npm install
+  ok(!providerPhp.includes('TracerNestInstaller::run('), 'TracerNestServiceProvider::boot() must not auto-scaffold files on runtime boot');
+  ok(!routesPhp.includes('TracerNestInstaller::run('), 'integrations/laravel/routes.php must not auto-scaffold files when routes load');
+  ok(routesPhp.includes('if (!class_exists(TracerNestController::class))'), 'routes.php must no-op cleanly when TracerNestController is absent');
+  ok(providerPhp.includes('TracerNestUninstallCommand::class'), 'ServiceProvider must register TracerNestUninstallCommand');
+  ok(uninstallCommandPhp.includes('TracerNestInstaller::uninstall'), 'Artisan uninstall command must delegate to TracerNestInstaller::uninstall');
+  ok(!rootComposerJson.scripts?.['post-autoload-dump'], 'composer.json must not run auto-scaffolding in post-autoload-dump');
+  ok(!pkgJson.scripts?.postinstall, 'package.json must not auto-scaffold files in postinstall');
+  ok(Boolean(pkgJson.bin?.['tracernest-uninstall-laravel']), 'package.json must expose tracernest-uninstall-laravel CLI bin');
+
+  try {
+    execFileSync('php', ['-l', join(laravelDir, 'Console/TracerNestUninstallCommand.php')], { stdio: 'pipe' });
+  } catch (err: any) {
+    if (err?.code !== 'ENOENT') {
+      throw err;
+    }
+  }
 });
 
 test('CLI Admin Reset: supports --clear reset-all, custom password setup, adding missing user after table clear, and skips stale .sql resurrection', async () => {

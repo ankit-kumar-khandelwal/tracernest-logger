@@ -415,12 +415,12 @@ A frequent requirement in production PHP environments (Docker, Laravel Forge, AW
    sudo -S service php8.2-fpm reload
    ```
 
-### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.11`)
+### Non-Blocking Middleware, SSE Rollover & Laravel Octane (`v2.1.12`)
 TracerNest is engineered for sub-millisecond capture overhead and works seamlessly on `php artisan serve`, PHP-FPM, Nginx, and **Laravel Octane** (FrankenPHP / RoadRunner / Swoole):
 * **Post-Response Persistence (`terminate()`)**: `TracerNestMiddleware` computes request timings in memory (`microtime(true)`) and persists telemetry in Laravel's `terminate()` lifecycle hook **after** the HTTP response has been flushed to the client.
 * **Session-Lock-Free Dashboard APIs**: TracerNest routes strip `StartSession` and `ShareErrorsFromSession` so concurrent dashboard calls (`/api/metrics`, `/api/health`, `/api/runtime/metrics`, `/api/logs`) never serialize on PHP session file locks.
 * **Non-Blocking SSE Rollover**: `streamLogs()` closes any active PHP session (`session_write_close()`), honors single-worker `php artisan serve` (`cli-server`) with instant cursor-based `event: reconnect` handshakes instead of holding a 60-second loop, and uses 2-second micro-cached analytics (`getCachedAnalytics`) with lightweight `message`-only parsing in `runtimeMetrics()` to prevent multi-second or >50s API stalls.
-* **Upgrading Existing Scaffolded Apps**: Run `npx tracernest-install-laravel --force` after updating `tracernest-logger` to refresh published `TracerNestController.php`, `routes/tracernest.php`, and `dashboard.html` files.
+* **Upgrading & Clean Uninstallation**: Run `npx tracernest-install-laravel --force` (or `php artisan tracernest:install --force`) after updating `tracernest-logger` to refresh published `TracerNestController.php`, `routes/tracernest.php`, and `dashboard.html` files. To remove all scaffolded files and Kernel/route registrations before removing the package, run `npx tracernest-install-laravel --uninstall` or `php artisan tracernest:uninstall` (TracerNest never auto-creates files on application boot or package removal).
 
 ### MySQL Database Tuning
 For high-traffic production workloads ($> 1,000$ requests/sec):

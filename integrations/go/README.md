@@ -28,7 +28,7 @@
 ## Installation
 
 ```bash
-go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.11
+go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.12
 ```
 
 ---

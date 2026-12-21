@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.12] - 2026-12-21
+
+### Fixes & Tests
+- **Eliminated Runtime & Autoload PHP File Auto-Scaffolding (`integrations/laravel/TracerNestServiceProvider.php`, `integrations/laravel/routes.php`, `integrations/laravel/TracerNestInstaller.php`, `composer.json`, `src/bin/install-laravel.ts`, `package.json`):**
+  - Removed unconditional `TracerNestInstaller::run()` calls from `TracerNestServiceProvider::boot()`, `integrations/laravel/routes.php` (including published `routes/tracernest.php`), and `composer.json` (`post-autoload-dump`) so removing Composer/npm packages or deleting scaffolded files no longer re-creates TracerNest files or re-modifies `Kernel.php`/`bootstrap/app.php` when the application boots or handles requests.
+  - Guarded `TracerNestServiceProvider::boot()` and `routes.php` to skip route registration and telemetry cache writes whenever TracerNest is disabled (`TRACERNEST_ENABLED=false`) or `App\Http\Controllers\TracerNestController` is not present.
+  - Guarded `routes/web.php` mounts emitted by `src/bin/install-laravel.ts` with `class_exists(\App\Http\Controllers\TracerNestController::class)` and added explicit `TracerNestInstaller::uninstall()`, `php artisan tracernest:uninstall` (`TracerNestUninstallCommand.php`), `npx tracernest-install-laravel --uninstall`, and `npx tracernest-uninstall-laravel` (`package.json` bin) cleanup commands.
+- **Synchronized Release (`2.1.12`):**
+  - Updated `package.json`, `package-lock.json`, `sbom.spdx.json`, `vex.json`, Go (`integrations/go/v2@v2.1.12`), Python (`tracernest_logger-2.1.12`), Laravel (`TracerNestController.php`, `TracerNestTelemetry.php`), and documentation.
+
+---
+
 ## [2.1.11] - 2026-12-21
 
 ### Fixes & Tests

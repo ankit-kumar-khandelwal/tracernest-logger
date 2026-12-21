@@ -542,10 +542,17 @@ class TracerNestInstaller
             $content = file_get_contents($webRoutesPath);
             if (is_string($content) && (str_contains($content, 'routes/tracernest.php') || str_contains($content, 'tracernest-logger/integrations/laravel/routes.php'))) {
                 $updated = preg_replace(
-                    '/\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(file_exists\(base_path\(\'routes\/tracernest\.php\'\)\)\) \{[\s\S]*?\r?\}\r?\n?/',
-                    "\n",
+                    '/\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(class_exists\(\\\\App\\\\Http\\\\Controllers\\\\TracerNestController::class\)\) \{[\s\S]*?\r?\n\s*\}\r?\n\}/',
+                    '',
                     $content
                 );
+                if (!is_string($updated) || $updated === $content) {
+                    $updated = preg_replace(
+                        '/\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(file_exists\(base_path\(\'routes\/tracernest\.php\'\)\)\) \{[\s\S]*?\r?\n\}/',
+                        '',
+                        $content
+                    );
+                }
                 if (is_string($updated) && $updated !== $content && @file_put_contents($webRoutesPath, rtrim($updated) . "\n") !== false) {
                     $webRoutesCleaned = 'cleaned routes/web.php';
                 }

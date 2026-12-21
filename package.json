@@ -1,6 +1,6 @@
 {
   "name": "tracernest-logger",
-  "version": "2.1.11",
+  "version": "2.1.12",
   "description": "Zero-dependency, high-security Node.js application telemetry logger, live trace monitor & ops dashboard with encrypted SQL storage, RBAC, HTTP interception, real client IP extraction, and graceful shutdown",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -18,7 +18,9 @@
     "tracernest-server": "dist/bin/server.js",
     "tracenest-server": "dist/bin/server.js",
     "tracernest-install-laravel": "dist/bin/install-laravel.js",
-    "tracenest-install-laravel": "dist/bin/install-laravel.js"
+    "tracenest-install-laravel": "dist/bin/install-laravel.js",
+    "tracernest-uninstall-laravel": "dist/bin/install-laravel.js",
+    "tracenest-uninstall-laravel": "dist/bin/install-laravel.js"
   },
   "files": [
     "dist",

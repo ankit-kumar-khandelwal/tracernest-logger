@@ -179,10 +179,16 @@ export function runLaravelUninstall(cliArgs: string[] = process.argv.slice(2)): 
   if (existsSync(webRoutesFile)) {
     try {
       const content = readFileSync(webRoutesFile, 'utf8');
-      const cleaned = content.replace(
-        /\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(file_exists\(base_path\('routes\/tracernest\.php'\)\)[\s\S]*?\r?\}\r?\n?/,
-        '\n'
+      let cleaned = content.replace(
+        /\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(class_exists\(\\App\\Http\\Controllers\\TracerNestController::class\)\) \{[\s\S]*?\r?\n\s*\}\r?\n\}/,
+        ''
       );
+      if (cleaned === content) {
+        cleaned = content.replace(
+          /\r?\n?\/\/ TracerNest Operations Dashboard & Telemetry Routes\r?\nif \(file_exists\(base_path\('routes\/tracernest\.php'\)\)\) \{[\s\S]*?\r?\n\}/,
+          ''
+        );
+      }
       if (cleaned !== content) {
         writeFileSync(webRoutesFile, cleaned.trimEnd() + '\n', 'utf8');
         console.log('  • Web Routes Cleanup : cleaned routes/web.php');
