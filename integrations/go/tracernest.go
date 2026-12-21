@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the synchronized TracerNest Go integration release version.
-const Version = "2.1.10"
+const Version = "2.1.11"
 
 type Config struct {
 	Endpoint      string

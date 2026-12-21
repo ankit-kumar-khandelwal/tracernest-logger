@@ -146,7 +146,7 @@ npx tracernest-install-laravel
 
 Start your Laravel app (`php artisan serve`, FrankenPHP, Herd, or Nginx/PHP-FPM) and visit **`http://localhost:8000/tracernest`**:
 - Runs completely inside your existing Laravel port with **zero extra background daemons** and **zero `node_modules` required in production**.
-- Uses non-blocking `terminate()` middleware interception, `StartSession`-free API routes, instant `cli-server` SSE rollover, 2-second micro-cached `/api/metrics`/`/api/health`/`/api/runtime/metrics`, and strict `'unsafe-inline'`-free `script-src 'self' 'nonce-...'` + `/dashboard.css` loading (`v2.1.10`).
+- Uses non-blocking `terminate()` middleware interception, `StartSession`-free API routes, instant `cli-server` SSE rollover, 2-second micro-cached `/api/metrics`/`/api/health`/`/api/runtime/metrics`, and strict `'unsafe-inline'`-free `script-src 'self' 'nonce-...'` + `/dashboard.css` loading (`v2.1.11`).
 - _When upgrading an existing Laravel installation, run `npx tracernest-install-laravel --force` to refresh published controller, middleware, routes, and `resources/views/tracernest/dashboard.html` files (pass `--view=your_folder_name/file_name` to store the view in a custom folder under `resources/views/`)._
 
 > Full setup, `.env` options table, Monolog 3 channel config, Octane tuning, and 35+ endpoint route catalog: [**`docs/laravel.md`**](docs/laravel.md).
@@ -156,7 +156,7 @@ Start your Laravel app (`php artisan serve`, FrankenPHP, Herd, or Nginx/PHP-FPM)
 ### Go (`integrations/go/v2`)
 
 ```bash
-go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.10
+go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.11
 ```
 
 ```go
@@ -193,7 +193,7 @@ func main() {
 ### Python (`integrations/python/`)
 
 ```bash
-pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.10/tracernest_logger-2.1.10-py3-none-any.whl
+pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.11/tracernest_logger-2.1.11-py3-none-any.whl
 ```
 
 ```python
@@ -267,7 +267,7 @@ TracerNest's embedded SPA dashboard works identically across Node.js, Laravel, G
   - **Explicit Server-Side Revocation:** `POST /api/auth/logout` immediately revokes the active session JTI; changing passwords, modifying user roles, or deactivating accounts bumps `tokenVersion` and invalidates prior sessions (`401 Unauthorized`).
   - **Idle & Absolute Timeouts:** Enforces configurable idle inactivity limits (`1800s` / `30m` default) and absolute session expiry (`86400s` / `24h` default).
   - **Dual Login Rate Limiting:** Independent per-IP and per-account throttling defends against distributed brute-force attempts.
-  - **CLI Admin Recovery (`npx tracernest-reset-admin`):** Supports `--clear` to reset all existing users & active sessions, custom `--username` / `--password` setup (even on empty user tables), or interactive recovery (`v2.1.10`).
+  - **CLI Admin Recovery (`npx tracernest-reset-admin`):** Supports `--clear` to reset all existing users & active sessions, custom `--username` / `--password` setup (even on empty user tables), or interactive recovery (`v2.1.11`).
   - **Responsive Full Inspect Log Modal (`v2.1.5`, closes [#71](https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues/71)):** Adapts cleanly to compact viewport heights without overlapping tabs or clipped payload panels.
 
 ---
@@ -289,7 +289,7 @@ TracerNest's embedded SPA dashboard works identically across Node.js, Laravel, G
 | **SQLite WAL (Node.js Default)** | Zero-config `node:sqlite` encrypted storage in `dataDir` (`./.tracernest`) with `0600` `.master.key` persistence. | [`docs/configuration.md`](docs/configuration.md) |
 | **MySQL / MariaDB** | Pass an existing `mysql2` pool or connection credentials (`dialect: "mysql"`); auto-migrates prior SQLite logs. | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
 | **PostgreSQL & TimescaleDB** | Zero-dependency `node:tls` Wire v3 client (`dialect: "postgres"`) with automated TimescaleDB hypertable chunking & retention policies. | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
-| **Docker & Helm / Kubernetes** | Production recipes in `deploy/docker/` and `deploy/helm/tracernest-logger/` (`v2.1.10`). Set a static 32+ char `masterKey`. | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
+| **Docker & Helm / Kubernetes** | Production recipes in `deploy/docker/` and `deploy/helm/tracernest-logger/` (`v2.1.11`). Set a static 32+ char `masterKey`. | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
 | **Laravel Database Mode** | Zero-`node_modules` standalone PHP files (`config/tracernest.php`, `app/Http/...`, `routes/tracernest.php`). | [`docs/laravel.md`](docs/laravel.md) |
 
 ---
@@ -365,7 +365,7 @@ project:
 
 ## Versioning, Community & License
 
-- **Current Release:** **`2.1.10`** (Semantic Versioning — see [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md))
+- **Current Release:** **`2.1.11`** (Semantic Versioning — see [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md))
 - **Security & Governance:** [SECURITY.md](SECURITY.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [sbom.spdx.json](sbom.spdx.json) · [vex.json](vex.json) · [GOVERNANCE.md](GOVERNANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [DCO](DCO) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
 - **Contact:** Maintainer (`ankit@tracernest.online`) · General (`info@tracernest.online`) · Support (`support@tracernest.online`) · Security (`security@tracernest.online`)
 - **License:** [Apache License, Version 2.0](LICENSE)

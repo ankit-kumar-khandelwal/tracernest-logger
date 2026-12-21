@@ -259,6 +259,81 @@ class TracerNestInstaller
     }
 
     /**
+     * Inserts TracerNestMiddleware into Kernel::\$middleware while ensuring
+     * any preceding entry (e.g. SecureHeaders::class without a trailing comma)
+     * receives a comma before appending.
+     */
+    public static function insertMiddlewareIntoKernelContent(string $content): string
+    {
+        if (str_contains($content, 'TracerNestMiddleware')) {
+            return $content;
+        }
+
+        $pattern = '/^([ \t]*)(protected\s+\$middleware\s*=\s*\[)([^\]]*?)([ \t]*\];)/m';
+        if (preg_match($pattern, $content, $match, PREG_OFFSET_CAPTURE) !== 1) {
+            return $content;
+        }
+
+        $baseIndent = $match[1][0];
+        $prefix = $match[2][0];
+        $inner = $match[3][0];
+        $closing = $match[4][0];
+        $itemIndent = $baseIndent . '    ';
+
+        $lastCodeIdx = -1;
+        $len = strlen($inner);
+        $i = 0;
+        while ($i < $len) {
+            $ch = $inner[$i];
+            $next = ($i + 1 < $len) ? $inner[$i + 1] : '';
+            if ($ch === '/' && $next === '/') {
+                $nl = strpos($inner, "\n", $i + 2);
+                if ($nl === false) {
+                    break;
+                }
+                $i = $nl + 1;
+                continue;
+            }
+            if ($ch === '#') {
+                $nl = strpos($inner, "\n", $i + 1);
+                if ($nl === false) {
+                    break;
+                }
+                $i = $nl + 1;
+                continue;
+            }
+            if ($ch === '/' && $next === '*') {
+                $endComment = strpos($inner, '*/', $i + 2);
+                if ($endComment === false) {
+                    break;
+                }
+                $i = $endComment + 2;
+                continue;
+            }
+            if (!ctype_space($ch)) {
+                $lastCodeIdx = $i;
+            }
+            $i++;
+        }
+
+        $body = $inner;
+        if ($lastCodeIdx !== -1 && $body[$lastCodeIdx] !== ',') {
+            $body = substr($body, 0, $lastCodeIdx + 1) . ',' . substr($body, $lastCodeIdx + 1);
+        }
+
+        $body = rtrim($body, " \t");
+        if ($body === '' || !str_ends_with($body, "\n")) {
+            $body .= "\n";
+        }
+
+        $replacement = $baseIndent . $prefix . $body . $itemIndent . "\\App\\Http\\Middleware\\TracerNestMiddleware::class,\n" . $baseIndent . ltrim($closing);
+        $startOffset = (int) $match[0][1];
+        $matchLen = strlen($match[0][0]);
+
+        return substr($content, 0, $startOffset) . $replacement . substr($content, $startOffset + $matchLen);
+    }
+
+    /**
      * Defines TracerNestMiddleware in Laravel Kernel file:
      * - Checks app/Http/Kernel.php (Laravel 9/10/legacy)
      * - Checks bootstrap/app.php (Laravel 11, 12, 13)
@@ -275,14 +350,9 @@ class TracerNestInstaller
         if (file_exists($kernelPath) && is_writable($kernelPath)) {
             $content = file_get_contents($kernelPath);
             if (!str_contains($content, 'TracerNestMiddleware')) {
-                // Insert into global middleware stack $middleware = [ ...
-                $pattern = '/(protected\s+\$middleware\s*=\s*\[)([^\]]*?)(\];)/s';
-                if (preg_match($pattern, $content)) {
-                    $replacement = "$1$2    \\App\\Http\\Middleware\\TracerNestMiddleware::class,\n$3";
-                    $updated = preg_replace($pattern, $replacement, $content, 1);
-                    if ($updated && file_put_contents($kernelPath, $updated) !== false) {
-                        $status[] = 'defined in app/Http/Kernel.php';
-                    }
+                $updated = self::insertMiddlewareIntoKernelContent($content);
+                if ($updated !== $content && file_put_contents($kernelPath, $updated) !== false) {
+                    $status[] = 'defined in app/Http/Kernel.php';
                 }
             } else {
                 $status[] = 'already present in app/Http/Kernel.php';

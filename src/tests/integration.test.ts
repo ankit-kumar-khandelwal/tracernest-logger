@@ -3093,6 +3093,68 @@ Route::get('/', function () {
     const secondKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
     const matches = secondKernel.match(/TracerNestMiddleware/g);
     assert.strictEqual(matches?.length, 1, 'TracerNestMiddleware must not be duplicated on repeated runs');
+
+    // 6. Test Kernel.php insertion adds missing trailing comma when last entry (e.g. SecureHeaders) omits comma
+    const { registerMiddlewareInKernelPhp } = require('../bin/install-laravel');
+    const noCommaKernel = `<?php
+namespace App\\Http;
+use Illuminate\\Foundation\\Http\\Kernel as HttpKernel;
+
+class Kernel extends HttpKernel
+{
+    protected $middleware = [
+        \\App\\Http\\Middleware\\TrustProxies::class,
+        \\App\\Http\\Middleware\\SecureHeaders::class
+    ];
+}
+`;
+    const fixedNoCommaKernel = registerMiddlewareInKernelPhp(noCommaKernel);
+    assert.ok(fixedNoCommaKernel.includes('\\App\\Http\\Middleware\\SecureHeaders::class,'), 'Must add trailing comma after SecureHeaders::class when missing');
+    assert.ok(fixedNoCommaKernel.includes('\\App\\Http\\Middleware\\TracerNestMiddleware::class,'), 'Added TracerNestMiddleware entry must include trailing comma');
+    assert.ok(!/SecureHeaders::class\s*[\r\n]+\s*\\App\\Http\\Middleware\\TracerNestMiddleware::class/.test(fixedNoCommaKernel), 'Must never produce invalid PHP array without comma separator');
+
+    writeFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), noCommaKernel);
+    runLaravelInstaller(['--path=' + mockLaravelDir]);
+    const liveFixedKernel = readFileSync(join(mockLaravelDir, 'app', 'Http', 'Kernel.php'), 'utf8');
+    assert.ok(liveFixedKernel.includes('\\App\\Http\\Middleware\\SecureHeaders::class,'), 'CLI installer must insert comma after SecureHeaders::class');
+    assert.ok(liveFixedKernel.includes('\\App\\Http\\Middleware\\TracerNestMiddleware::class,'), 'CLI installer must terminate TracerNestMiddleware with comma');
+
+    // Inline comment after last item without comma
+    const commentNoCommaKernel = `<?php
+class Kernel extends HttpKernel
+{
+    protected $middleware = [
+        \\App\\Http\\Middleware\\SecureHeaders::class // security headers
+    ];
+}
+`;
+    const fixedCommentKernel = registerMiddlewareInKernelPhp(commentNoCommaKernel);
+    assert.ok(fixedCommentKernel.includes('\\App\\Http\\Middleware\\SecureHeaders::class, // security headers'), 'Trailing comma must be placed before inline PHP comment');
+    assert.ok(fixedCommentKernel.includes('\\App\\Http\\Middleware\\TracerNestMiddleware::class,'), 'TracerNestMiddleware must be appended cleanly with trailing comma after commented entry');
+
+    // 7. Verify PHP TracerNestInstaller also handles missing trailing commas (and execute php -l if PHP CLI exists)
+    const phpInstallerPath = join(__dirname, '../../integrations/laravel/TracerNestInstaller.php');
+    const phpInstallerSrc = readFileSync(phpInstallerPath, 'utf8');
+    assert.ok(phpInstallerSrc.includes('insertMiddlewareIntoKernelContent'), 'PHP TracerNestInstaller must use comma-safe insertMiddlewareIntoKernelContent helper');
+    const { spawnSync } = require('node:child_process');
+    const phpCheck = spawnSync('php', ['-v'], { encoding: 'utf8' });
+    if (phpCheck.status === 0) {
+      const testKernelOut = join(mockLaravelDir, 'test_kernel_comma.php');
+      const phpRun = spawnSync(
+        'php',
+        [
+          '-r',
+          `require ${JSON.stringify(phpInstallerPath)}; $out = \\TracerNest\\TracerNestInstaller::insertMiddlewareIntoKernelContent(${JSON.stringify(noCommaKernel)}); file_put_contents(${JSON.stringify(testKernelOut)}, $out);`
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.strictEqual(phpRun.status, 0, `PHP installer comma check failed: ${phpRun.stderr}`);
+      const phpOutContent = readFileSync(testKernelOut, 'utf8');
+      assert.ok(phpOutContent.includes('\\App\\Http\\Middleware\\SecureHeaders::class,'), 'PHP installer must add trailing comma to SecureHeaders::class');
+      assert.ok(phpOutContent.includes('\\App\\Http\\Middleware\\TracerNestMiddleware::class,'), 'PHP installer must add trailing comma to TracerNestMiddleware::class');
+      const lint = spawnSync('php', ['-l', testKernelOut], { encoding: 'utf8' });
+      assert.strictEqual(lint.status, 0, `Generated Kernel.php failed php -l syntax check: ${lint.stdout} ${lint.stderr}`);
+    }
   } finally {
     if (existsSync(mockLaravelDir)) rmSync(mockLaravelDir, { recursive: true, force: true });
   }

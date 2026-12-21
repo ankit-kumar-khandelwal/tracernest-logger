@@ -36,7 +36,7 @@ Python `logging` records can flow straight into the in-process `TracerNestApp` (
 ### Option 1: Install from GitHub Release Wheel
 
 ```bash
-pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.10/tracernest_logger-2.1.10-py3-none-any.whl
+pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.11/tracernest_logger-2.1.11-py3-none-any.whl
 ```
 
 ### Option 2: Zero-Dependency Drop-In
@@ -209,6 +209,6 @@ cd integrations/python
 python -m unittest discover -s tests -v
 
 # Optional: build & verify wheel + sdist using Python stdlib only
-python build_dist.py build --version 2.1.10
+python build_dist.py build --version 2.1.11
 python build_dist.py verify
 ```

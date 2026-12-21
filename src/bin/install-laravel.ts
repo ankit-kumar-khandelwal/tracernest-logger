@@ -33,6 +33,68 @@ export function normalizeDashboardViewPath(rawView?: string): string {
   return segments.join('/');
 }
 
+export function registerMiddlewareInKernelPhp(content: string): string {
+  if (content.includes('TracerNestMiddleware')) {
+    return content;
+  }
+
+  const pattern = /^([ \t]*)(protected\s+\$middleware\s*=\s*\[)([^\]]*?)([ \t]*\];)/m;
+  const match = pattern.exec(content);
+  if (!match) {
+    return content;
+  }
+
+  const baseIndent = match[1];
+  const prefix = match[2];
+  const inner = match[3];
+  const closing = match[4];
+  const itemIndent = `${baseIndent}    `;
+
+  let lastCodeIdx = -1;
+  let i = 0;
+  while (i < inner.length) {
+    const ch = inner[i];
+    const next = inner[i + 1] || '';
+    if (ch === '/' && next === '/') {
+      const nl = inner.indexOf('\n', i + 2);
+      if (nl === -1) break;
+      i = nl + 1;
+      continue;
+    }
+    if (ch === '#') {
+      const nl = inner.indexOf('\n', i + 1);
+      if (nl === -1) break;
+      i = nl + 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const endComment = inner.indexOf('*/', i + 2);
+      if (endComment === -1) break;
+      i = endComment + 2;
+      continue;
+    }
+    if (!/\s/.test(ch)) {
+      lastCodeIdx = i;
+    }
+    i++;
+  }
+
+  let body = inner;
+  if (lastCodeIdx !== -1 && body[lastCodeIdx] !== ',') {
+    body = body.slice(0, lastCodeIdx + 1) + ',' + body.slice(lastCodeIdx + 1);
+  }
+
+  body = body.replace(/[ \t]+$/, '');
+  if (body.length > 0 && !body.endsWith('\n')) {
+    body += '\n';
+  } else if (body.length === 0) {
+    body = '\n';
+  }
+
+  const replacement = `${baseIndent}${prefix}${body}${itemIndent}\\App\\Http\\Middleware\\TracerNestMiddleware::class,\n${baseIndent}${closing.trimStart()}`;
+  return content.slice(0, match.index) + replacement + content.slice(match.index + match[0].length);
+}
+
 export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): void {
   const force = cliArgs.includes('--force') || cliArgs.includes('-f');
   let targetDir = process.cwd();
@@ -152,9 +214,8 @@ export function runLaravelInstaller(cliArgs: string[] = process.argv.slice(2)): 
     try {
       const content = readFileSync(kernelFile, 'utf8');
       if (!content.includes('TracerNestMiddleware')) {
-        const pattern = /(protected\s+\$middleware\s*=\s*\[)([\s\S]*?)(\];)/;
-        if (pattern.test(content)) {
-          const updated = content.replace(pattern, `$1$2    \\App\\Http\\Middleware\\TracerNestMiddleware::class,\n$3`);
+        const updated = registerMiddlewareInKernelPhp(content);
+        if (updated !== content) {
           writeFileSync(kernelFile, updated, 'utf8');
           kernelRes = '\x1b[32mdefined in app/Http/Kernel.php\x1b[0m';
         }

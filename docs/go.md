@@ -33,13 +33,13 @@ You can also ship `log/slog` structured logs directly into the in-process `Serve
 
 ## Installation
 
-Install the Go v2 submodule tagged to match the TracerNest release (`v2.1.10`):
+Install the Go v2 submodule tagged to match the TracerNest release (`v2.1.11`):
 
 ```bash
-go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.10
+go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.11
 ```
 
-Verify the installed module version in code via `tracernest.Version` (`"2.1.10"`).
+Verify the installed module version in code via `tracernest.Version` (`"2.1.11"`).
 
 ---
 

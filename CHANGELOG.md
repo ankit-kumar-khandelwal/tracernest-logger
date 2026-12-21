@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.11] - 2026-12-21
+
+### Fixes & Tests
+- **Laravel `app/Http/Kernel.php` Middleware Trailing-Comma Fix (`src/bin/install-laravel.ts`, `integrations/laravel/TracerNestInstaller.php`):**
+  - Added `registerMiddlewareInKernelPhp()` and `TracerNestInstaller::insertMiddlewareIntoKernelContent()` so inserting `\App\Http\Middleware\TracerNestMiddleware::class,` ensures any preceding entry lacking a trailing comma (e.g. `SecureHeaders::class`, including before inline comments) receives a comma before appending.
+  - Added regression test cases covering missing commas (both CLI installer and PHP helper) in `src/tests/integration.test.ts` and `src/tests/features.test.ts`.
+- **Synchronized Release (`2.1.11`):**
+  - Updated `package.json`, `package-lock.json`, `sbom.spdx.json`, `vex.json`, Go (`integrations/go/v2@v2.1.11`), Python (`tracernest_logger-2.1.11`), Laravel (`TracerNestController.php`, `TracerNestTelemetry.php`), and documentation.
+
+---
+
 ## [2.1.10] - 2026-12-16
 
 ### Security, CSP Hardening & Laravel Views Scaffolding

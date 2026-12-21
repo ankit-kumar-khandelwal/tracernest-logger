@@ -411,7 +411,7 @@ class TracerNestController
         }
 
         $effectiveBasePath = $this->resolveEffectiveBasePath($request);
-        $cssHref = ($effectiveBasePath !== '' ? $effectiveBasePath : '') . '/dashboard.css?v=2.1.10';
+        $cssHref = ($effectiveBasePath !== '' ? $effectiveBasePath : '') . '/dashboard.css?v=2.1.11';
 
         // Extract inline <style> into an external same-origin stylesheet so strict style-src 'self' CSP never blocks it
         if (preg_match('/<style>[\s\S]*?<\/style>/i', $html) === 1) {

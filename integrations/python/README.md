@@ -27,7 +27,7 @@
 ## Installation
 
 ```bash
-pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.10/tracernest_logger-2.1.10-py3-none-any.whl
+pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.11/tracernest_logger-2.1.11-py3-none-any.whl
 ```
 
 _Or copy `tracernest_handler.py`, `tracernest_server.py`, and `dashboard.html` directly into your project._
@@ -98,7 +98,7 @@ logging.getLogger().addHandler(handler)
 ```bash
 cd integrations/python
 python -m unittest discover -s tests -v
-python build_dist.py build --version 2.1.10
+python build_dist.py build --version 2.1.11
 python build_dist.py verify
 ```
 

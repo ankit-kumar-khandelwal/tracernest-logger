@@ -727,6 +727,7 @@ test('Laravel Integration & Dashboard Performance: non-blocking middleware, cach
   const commandPhp = readFileSync(join(__dirname, '../../integrations/laravel/Console/TracerNestInstallCommand.php'), 'utf8');
   ok(configPhp.includes("'dashboard_view'") && configPhp.includes("'tracernest/dashboard.html'"), 'Laravel config must define dashboard_view under resources/views/');
   ok(installerPhp.includes("resource_path('views/' . $relView)") && installerPhp.includes('normalizeDashboardViewPath'), 'TracerNestInstaller must store dashboard.html inside resources/views/<folder>/<file>');
+  ok(installerPhp.includes('insertMiddlewareIntoKernelContent') && installerPhp.includes('\\\\App\\\\Http\\\\Middleware\\\\TracerNestMiddleware::class,'), 'TracerNestInstaller must ensure trailing comma in Kernel middleware array');
   ok(providerPhp.includes("resource_path('views/tracernest/dashboard.html')"), 'TracerNestServiceProvider must publish dashboard.html to resources/views/tracernest/dashboard.html');
   ok(commandPhp.includes('{--view='), 'Artisan install command must accept --view option');
   ok(controllerPhp.includes('resolveConfiguredDashboardView()') && controllerPhp.includes("resource_path('views/' . $configuredView)"), 'TracerNestController must load configured dashboard_view from resources/views/');
