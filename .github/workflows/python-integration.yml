@@ -1,14 +1,6 @@
 name: Python Integration CI & Release
 
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "integrations/python/**"
-      - ".github/workflows/python-integration.yml"
-      - "package.json"
-
   push:
     branches:
       - main

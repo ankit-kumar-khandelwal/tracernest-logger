@@ -3139,12 +3139,17 @@ class Kernel extends HttpKernel
     const { spawnSync } = require('node:child_process');
     const phpCheck = spawnSync('php', ['-v'], { encoding: 'utf8' });
     if (phpCheck.status === 0) {
+      const testKernelIn = join(mockLaravelDir, 'test_kernel_in.php');
       const testKernelOut = join(mockLaravelDir, 'test_kernel_comma.php');
+      writeFileSync(testKernelIn, noCommaKernel);
+      const b64Installer = Buffer.from(phpInstallerPath, 'utf8').toString('base64');
+      const b64In = Buffer.from(testKernelIn, 'utf8').toString('base64');
+      const b64Out = Buffer.from(testKernelOut, 'utf8').toString('base64');
       const phpRun = spawnSync(
         'php',
         [
           '-r',
-          `require ${JSON.stringify(phpInstallerPath)}; $out = \\TracerNest\\TracerNestInstaller::insertMiddlewareIntoKernelContent(${JSON.stringify(noCommaKernel)}); file_put_contents(${JSON.stringify(testKernelOut)}, $out);`
+          `require base64_decode('${b64Installer}'); $out = \\TracerNest\\TracerNestInstaller::insertMiddlewareIntoKernelContent(file_get_contents(base64_decode('${b64In}'))); file_put_contents(base64_decode('${b64Out}'), $out);`
         ],
         { encoding: 'utf8' }
       );
