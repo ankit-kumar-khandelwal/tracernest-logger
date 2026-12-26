@@ -1634,6 +1634,14 @@ test('Integration: UI Configured Sensitive Route Exclusions (CRUD, Real-time Dyn
     assert.ok(uiHtml.includes('aside.collapsed'), 'Dashboard CSS must define desktop collapsed sidebar rules');
     assert.ok(uiHtml.includes('title="Terminal Logs"'), 'Collapsed sidebar nav items must provide hover title tooltips');
     assert.ok(!uiHtml.includes('onclick="toggleSidebarCollapse'), 'Sidebar toggle must not use inline onclick handlers');
+    // Verify expanded time presets and CSP-safe custom date filter popover (between, before, after, exact)
+    assert.ok(uiHtml.includes('value="today"') && uiHtml.includes('value="yesterday"') && uiHtml.includes('value="7d"') && uiHtml.includes('value="30d"'), 'Dashboard UI must include extended time range presets');
+    assert.ok(uiHtml.includes('id="dateFilterPopover"'), 'Dashboard UI must include custom date filter popover');
+    assert.ok(uiHtml.includes('data-date-mode="between"') && uiHtml.includes('data-date-mode="lt"') && uiHtml.includes('data-date-mode="gt"') && uiHtml.includes('data-date-mode="eq"'), 'Date filter must support between, before (<), after (>), and exact (=) modes');
+    assert.ok(uiHtml.includes('id="dateFilterIncludeTime"'), 'Date filter must include optional time precision toggle');
+    assert.ok(uiHtml.includes('id="timeRangeCustomOption"') && uiHtml.includes('formatCompactDateRange'), 'Selected custom date range must be displayed in the dropdown control');
+    assert.ok(uiHtml.includes('data-tn-click="apply-date-filter"'), 'Date filter must use delegated data-tn-click handlers');
+    assert.ok(!uiHtml.includes('onclick="applyCustomDateFilter'), 'Date filter must not use inline onclick handlers');
     assert.ok(uiHtml.includes('loadExcludedRoutes'), 'Dashboard UI must contain loadExcludedRoutes JS function');
     assert.ok(uiHtml.includes('promptQuickExcludeRoute'), 'Dashboard UI must contain promptQuickExcludeRoute JS function');
 
@@ -3677,6 +3685,73 @@ test('CodeQL Security Hardening: prototype pollution, linear glob ReDoS, NFA cap
     tracer.stop();
     tracer.sqlStore.close();
   } finally {
+    try {
+      if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Ignore transient Windows file lock on closed SQLite WAL files
+    }
+  }
+});
+
+test('Integration: Date range filtering (between, before, after, exact, and malformed bounds)', async () => {
+  const testDir = './test_date_filter_dir';
+  if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
+
+  const app = new TracerNestLogger({
+    path: '/tracernest-logger',
+    dataDir: testDir,
+    telemetry: false,
+    interceptStdout: false,
+    interceptStderr: false,
+    interceptHttp: false,
+    initialAdmin: { username: 'dateadmin', password: 'StrongPassword123!' }
+  });
+
+  try {
+    // Seed 3 logs on distinct calendar days
+    const day1 = new Date(2026, 11, 20, 12, 0, 0, 0).getTime();
+    const day2Start = new Date(2026, 11, 22, 0, 0, 0, 0).getTime();
+    const day2Mid = new Date(2026, 11, 22, 15, 30, 0, 0).getTime();
+    const day2End = new Date(2026, 11, 22, 23, 59, 59, 999).getTime();
+    const day3 = new Date(2026, 11, 24, 9, 0, 0, 0).getTime();
+
+    app.ringBuffer.push({ id: 'd1', timestamp: day1, level: 'info', source: 'api', message: 'log-day1', raw: 'log-day1' });
+    app.ringBuffer.push({ id: 'd2', timestamp: day2Mid, level: 'info', source: 'api', message: 'log-day2', raw: 'log-day2' });
+    app.ringBuffer.push({ id: 'd3', timestamp: day3, level: 'info', source: 'api', message: 'log-day3', raw: 'log-day3' });
+
+    const loginMock = createMockReqRes({
+      method: 'POST',
+      url: '/tracernest-logger/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'dateadmin', password: 'StrongPassword123!' })
+    });
+    await app.handleRequest(loginMock.req, loginMock.res);
+    const rawSetCookie = loginMock.getResponse().headers['set-cookie'];
+    const cookie = (Array.isArray(rawSetCookie) ? rawSetCookie[0] : String(rawSetCookie)).split(';')[0];
+
+    const queryIds = async (qs: string): Promise<string[]> => {
+      const m = createMockReqRes({
+        method: 'GET',
+        url: `/tracernest-logger/api/logs${qs}`,
+        headers: { cookie }
+      });
+      await app.handleRequest(m.req, m.res);
+      assert.strictEqual(m.getResponse().statusCode, 200);
+      return (m.getResponse().json().logs || []).map((l: any) => l.id).sort();
+    };
+
+    // Exact day (day2 inclusive start..end)
+    assert.deepStrictEqual(await queryIds(`?from=${day2Start}&to=${day2End}`), ['d2']);
+    // Between day1 and day2
+    assert.deepStrictEqual(await queryIds(`?from=${day1}&to=${day2End}`), ['d1', 'd2']);
+    // Before (< day2 start)
+    assert.deepStrictEqual(await queryIds(`?to=${day2Start - 1}`), ['d1']);
+    // After (> day2 end)
+    assert.deepStrictEqual(await queryIds(`?from=${day2End + 1}`), ['d3']);
+    // Malformed bounds are safely ignored rather than passing NaN
+    assert.deepStrictEqual(await queryIds('?from=notanumber&to=123abc'), ['d1', 'd2', 'd3']);
+  } finally {
+    app.stop();
     try {
       if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {

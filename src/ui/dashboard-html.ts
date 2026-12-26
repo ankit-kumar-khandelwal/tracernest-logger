@@ -725,6 +725,146 @@ export function getDashboardHtml(basePath: string, appTitle = 'TracerNest-Logger
       color: var(--text-primary);
     }
 
+    /* Custom date/time filter popover (theme-token styled, zero layout shift) */
+    .date-filter-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .date-filter-edit-btn {
+      display: none;
+      padding: 0.33rem;
+      border-radius: 6px;
+      color: var(--accent-primary);
+      border-color: var(--accent-primary-border);
+      background: var(--accent-primary-soft);
+    }
+    .date-filter-edit-btn.visible {
+      display: inline-flex;
+    }
+    .date-filter-popover {
+      display: none;
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      z-index: 60;
+      width: 310px;
+      max-width: calc(100vw - 2rem);
+      padding: 0.85rem;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      box-shadow: var(--shadow-modal);
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .date-filter-popover.open {
+      display: flex;
+    }
+    .date-filter-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .date-mode-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px;
+    }
+    .date-mode-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      color: var(--text-secondary);
+      font-size: 0.7rem;
+      font-weight: 500;
+      font-family: var(--font-sans);
+      padding: 0.28rem 0.2rem;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .date-mode-btn:hover {
+      color: var(--text-primary);
+      background: var(--subtle-overlay);
+    }
+    .date-mode-btn.active {
+      background: var(--accent-primary-soft);
+      border-color: var(--accent-primary-border);
+      color: var(--accent-primary);
+    }
+    .date-field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .date-field-row {
+      display: flex;
+      flex-direction: column;
+      gap: 0.22rem;
+    }
+    .date-field-label {
+      font-size: 0.68rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-family: var(--font-mono);
+    }
+    .date-field-input {
+      width: 100%;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.36rem 0.55rem;
+      color: var(--text-primary);
+      font-size: 0.76rem;
+      font-family: var(--font-mono);
+      outline: none;
+    }
+    .date-field-input:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 1px var(--border-focus);
+    }
+    .date-include-time-row {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.73rem;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .date-filter-error {
+      display: none;
+      font-size: 0.71rem;
+      color: var(--accent-error);
+    }
+    .date-filter-error.visible {
+      display: block;
+    }
+    .date-filter-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.4rem;
+      padding-top: 0.2rem;
+      border-top: 1px solid var(--border-subtle);
+    }
+    @media (max-width: 640px) {
+      .date-filter-popover {
+        left: 0;
+        right: auto;
+      }
+    }
+
     /* Active Filter Summary Bar */
     .active-filters-bar {
       background: var(--bg-secondary);
@@ -2684,14 +2824,62 @@ ${brandTitleHtml}
           </button>
         </div>
 
-        <!-- Time Range Preset Selector (Errsole Style) -->
-        <select id="timeRangeFilter" class="filter-select" title="Filter logs by time range">
-          <option value="all">All Time</option>
-          <option value="15m">Last 15 mins</option>
-          <option value="1h">Last 1 hour</option>
-          <option value="6h">Last 6 hours</option>
-          <option value="24h">Last 24 hours</option>
-        </select>
+        <!-- Time Range & Custom Date Filter (Between / Before / After / Exact) -->
+        <div class="date-filter-wrap" id="dateFilterWrap">
+          <select id="timeRangeFilter" class="filter-select" title="Filter logs by time range or custom date">
+            <option value="all">All Time</option>
+            <option value="15m">Last 15 mins</option>
+            <option value="1h">Last 1 hour</option>
+            <option value="6h">Last 6 hours</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="today">Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+            <option id="timeRangeCustomOption" value="custom">Custom Date...</option>
+          </select>
+          <button id="dateFilterEditBtn" type="button" class="btn btn-icon-only date-filter-edit-btn" data-tn-click="open-date-popover" title="Edit custom date filter" aria-label="Edit custom date filter">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </button>
+
+          <!-- Anchored custom date popover (zero inline handlers for strict CSP) -->
+          <div id="dateFilterPopover" class="date-filter-popover" role="dialog" aria-label="Custom date filter">
+            <div class="date-filter-header">
+              <span>Filter by Date</span>
+              <button type="button" class="btn btn-icon-only" data-tn-click="close-date-popover" title="Close" aria-label="Close">&times;</button>
+            </div>
+
+            <div class="date-mode-tabs" role="tablist" aria-label="Date comparison mode">
+              <button type="button" class="date-mode-btn active" data-date-mode="between" data-tn-click="set-date-mode">Between</button>
+              <button type="button" class="date-mode-btn" data-date-mode="lt" data-tn-click="set-date-mode">Before &lt;</button>
+              <button type="button" class="date-mode-btn" data-date-mode="gt" data-tn-click="set-date-mode">After &gt;</button>
+              <button type="button" class="date-mode-btn" data-date-mode="eq" data-tn-click="set-date-mode">Exact =</button>
+            </div>
+
+            <div class="date-field-group">
+              <div class="date-field-row" id="dateStartRow">
+                <label class="date-field-label" id="dateStartLabel" for="dateFilterStart">From Date</label>
+                <input id="dateFilterStart" type="date" class="date-field-input" />
+              </div>
+              <div class="date-field-row" id="dateEndRow">
+                <label class="date-field-label" for="dateFilterEnd">To Date</label>
+                <input id="dateFilterEnd" type="date" class="date-field-input" />
+              </div>
+            </div>
+
+            <label class="date-include-time-row" for="dateFilterIncludeTime">
+              <input id="dateFilterIncludeTime" type="checkbox" />
+              <span>Include time (hour &amp; minute)</span>
+            </label>
+
+            <div id="dateFilterError" class="date-filter-error" role="alert"></div>
+
+            <div class="date-filter-actions">
+              <button type="button" class="btn btn-sm" data-tn-click="reset-date-filter">Reset</button>
+              <button type="button" class="btn btn-sm btn-primary" data-tn-click="apply-date-filter">Apply</button>
+            </div>
+          </div>
+        </div>
 
         <!-- Source Origin Filter -->
         <select id="sourceFilter" class="filter-select" title="Filter by log origin">
@@ -4005,6 +4193,10 @@ ${brandTitleHtml}
     let currentLevel = 'all';
     let currentSource = 'all';
     let currentTimeRange = 'all';
+    let lastPresetTimeRange = 'all';
+    // Active custom date filter state (mode: 'between' | 'lt' | 'gt' | 'eq')
+    let customDateFilter = { mode: 'between', start: '', end: '', includeTime: false, applied: false };
+    let draftDateMode = 'between';
     let currentDensity = 'compact';
     let isRegex = false;
     let logsCache = [];
@@ -4569,8 +4761,268 @@ ${brandTitleHtml}
       renderApiList();
     }
 
+    // Parse YYYY-MM-DD or YYYY-MM-DDTHH:mm in the browser's local timezone
+    function parseLocalDateInput(value, includeTime, isEnd) {
+      if (!value) return null;
+      const parts = String(value).split('T');
+      const dateNums = (parts[0] || '').split('-').map(Number);
+      if (dateNums.length !== 3 || dateNums.some(n => !Number.isFinite(n))) return null;
+      const [y, m, d] = dateNums;
+      if (includeTime && parts[1]) {
+        const timeNums = parts[1].split(':').map(Number);
+        const hh = Number.isFinite(timeNums[0]) ? timeNums[0] : 0;
+        const mm = Number.isFinite(timeNums[1]) ? timeNums[1] : 0;
+        return new Date(y, m - 1, d, hh, mm, isEnd ? 59 : 0, isEnd ? 999 : 0).getTime();
+      }
+      return isEnd
+        ? new Date(y, m - 1, d, 23, 59, 59, 999).getTime()
+        : new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    }
+
+    function formatShortDateValue(value, includeTime) {
+      if (!value) return '';
+      const ms = parseLocalDateInput(value, includeTime, false);
+      if (ms === null) return value;
+      const dt = new Date(ms);
+      const dateStr = dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      if (!includeTime) return dateStr;
+      const timeStr = dt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+      return dateStr + ' ' + timeStr;
+    }
+
+    // Compute inclusive epoch-ms { from, to } bounds for presets and custom date filters
+    function getActiveTimeBounds() {
+      const bounds = {};
+      if (!currentTimeRange || currentTimeRange === 'all') return bounds;
+
+      const now = Date.now();
+      if (currentTimeRange === '15m') bounds.from = now - 15 * 60 * 1000;
+      else if (currentTimeRange === '1h') bounds.from = now - 60 * 60 * 1000;
+      else if (currentTimeRange === '6h') bounds.from = now - 6 * 60 * 60 * 1000;
+      else if (currentTimeRange === '24h') bounds.from = now - 24 * 60 * 60 * 1000;
+      else if (currentTimeRange === '7d') bounds.from = now - 7 * 24 * 60 * 60 * 1000;
+      else if (currentTimeRange === '30d') bounds.from = now - 30 * 24 * 60 * 60 * 1000;
+      else if (currentTimeRange === 'today') {
+        const d = new Date(now);
+        bounds.from = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+      } else if (currentTimeRange === 'yesterday') {
+        const d = new Date(now);
+        bounds.from = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 0, 0, 0, 0).getTime();
+        bounds.to = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 23, 59, 59, 999).getTime();
+      } else if (currentTimeRange === 'custom' && customDateFilter.applied) {
+        const inc = Boolean(customDateFilter.includeTime);
+        const startLow = parseLocalDateInput(customDateFilter.start, inc, false);
+        const startHigh = parseLocalDateInput(customDateFilter.start, inc, true);
+        const endHigh = parseLocalDateInput(customDateFilter.end, inc, true);
+        // Storage bounds are inclusive [from, to], so offset by 1ms for strict < and >
+        if (customDateFilter.mode === 'between') {
+          if (startLow !== null) bounds.from = startLow;
+          if (endHigh !== null) bounds.to = endHigh;
+        } else if (customDateFilter.mode === 'lt') {
+          if (startLow !== null) bounds.to = startLow - 1;
+        } else if (customDateFilter.mode === 'gt') {
+          if (startHigh !== null) bounds.from = startHigh + 1;
+        } else if (customDateFilter.mode === 'eq') {
+          if (startLow !== null) bounds.from = startLow;
+          if (startHigh !== null) bounds.to = startHigh;
+        }
+      }
+      return bounds;
+    }
+
+    function formatTimeFilterLabel() {
+      if (currentTimeRange === '15m') return 'Last 15 mins';
+      if (currentTimeRange === '1h') return 'Last 1 hour';
+      if (currentTimeRange === '6h') return 'Last 6 hours';
+      if (currentTimeRange === '24h') return 'Last 24 hours';
+      if (currentTimeRange === 'today') return 'Today';
+      if (currentTimeRange === 'yesterday') return 'Yesterday';
+      if (currentTimeRange === '7d') return 'Last 7 days';
+      if (currentTimeRange === '30d') return 'Last 30 days';
+      if (currentTimeRange === 'custom' && customDateFilter.applied) {
+        const inc = Boolean(customDateFilter.includeTime);
+        const s = formatShortDateValue(customDateFilter.start, inc);
+        const e = formatShortDateValue(customDateFilter.end, inc);
+        if (customDateFilter.mode === 'between') return s + ' – ' + e;
+        if (customDateFilter.mode === 'lt') return 'Before ' + s;
+        if (customDateFilter.mode === 'gt') return 'After ' + s;
+        if (customDateFilter.mode === 'eq') return 'On ' + s;
+      }
+      return currentTimeRange;
+    }
+
+    function formatCompactDateRange() {
+      const inc = Boolean(customDateFilter.includeTime);
+      const s = formatShortDateValue(customDateFilter.start, inc);
+      const e = formatShortDateValue(customDateFilter.end, inc);
+      if (customDateFilter.mode === 'between') {
+        if (!inc) {
+          const sMs = parseLocalDateInput(customDateFilter.start, false, false);
+          const eMs = parseLocalDateInput(customDateFilter.end, false, false);
+          if (sMs !== null && eMs !== null) {
+            const sd = new Date(sMs);
+            const ed = new Date(eMs);
+            if (sd.getFullYear() === ed.getFullYear()) {
+              const sNoYear = sd.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+              return sNoYear + ' – ' + e;
+            }
+          }
+        }
+        return s + ' – ' + e;
+      }
+      if (customDateFilter.mode === 'lt') return 'Before ' + s;
+      if (customDateFilter.mode === 'gt') return 'After ' + s;
+      if (customDateFilter.mode === 'eq') return 'On ' + s;
+      return 'Custom Date...';
+    }
+
+    function syncDateFilterEditButton() {
+      const isCustomActive = currentTimeRange === 'custom' && customDateFilter.applied;
+      const btn = document.getElementById('dateFilterEditBtn');
+      const customOpt = document.getElementById('timeRangeCustomOption');
+      const sel = document.getElementById('timeRangeFilter');
+      if (btn) btn.classList.toggle('visible', isCustomActive);
+      // Reflect the selected date/range directly inside the dropdown control
+      if (customOpt) {
+        customOpt.textContent = isCustomActive ? formatCompactDateRange() : 'Custom Date...';
+      }
+      if (sel) {
+        sel.title = isCustomActive
+          ? 'Date filter: ' + formatTimeFilterLabel()
+          : 'Filter logs by time range or custom date';
+      }
+    }
+
+    function setDateFilterError(msg) {
+      const errEl = document.getElementById('dateFilterError');
+      if (!errEl) return;
+      errEl.textContent = msg || '';
+      errEl.classList.toggle('visible', Boolean(msg));
+    }
+
+    function setDateModeUI(mode) {
+      draftDateMode = mode;
+      document.querySelectorAll('.date-mode-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.dateMode === mode);
+      });
+      const endRow = document.getElementById('dateEndRow');
+      const startLabel = document.getElementById('dateStartLabel');
+      if (endRow) endRow.style.display = mode === 'between' ? 'flex' : 'none';
+      if (startLabel) {
+        if (mode === 'between') startLabel.textContent = 'From Date';
+        else if (mode === 'lt') startLabel.textContent = 'Before Date';
+        else if (mode === 'gt') startLabel.textContent = 'After Date';
+        else startLabel.textContent = 'Exact Date';
+      }
+      setDateFilterError('');
+    }
+
+    function toggleDateInputPrecision(preserveValue) {
+      const checkbox = document.getElementById('dateFilterIncludeTime');
+      const startEl = document.getElementById('dateFilterStart');
+      const endEl = document.getElementById('dateFilterEnd');
+      const inc = Boolean(checkbox && checkbox.checked);
+      const nextType = inc ? 'datetime-local' : 'date';
+      [startEl, endEl].forEach((el, idx) => {
+        if (!el) return;
+        const oldVal = el.value;
+        el.type = nextType;
+        if (preserveValue && oldVal) {
+          if (inc && !oldVal.includes('T')) el.value = oldVal + (idx === 1 ? 'T23:59' : 'T00:00');
+          else if (!inc && oldVal.includes('T')) el.value = oldVal.split('T')[0];
+        }
+      });
+      setDateFilterError('');
+    }
+
+    function openDateFilterPopover() {
+      const pop = document.getElementById('dateFilterPopover');
+      if (!pop) return;
+      const checkbox = document.getElementById('dateFilterIncludeTime');
+      const startEl = document.getElementById('dateFilterStart');
+      const endEl = document.getElementById('dateFilterEnd');
+      if (checkbox) checkbox.checked = Boolean(customDateFilter.includeTime);
+      toggleDateInputPrecision(false);
+      if (startEl) startEl.value = customDateFilter.start || '';
+      if (endEl) endEl.value = customDateFilter.end || '';
+      setDateModeUI(customDateFilter.mode || 'between');
+      pop.classList.add('open');
+      if (startEl) startEl.focus();
+    }
+
+    function closeDateFilterPopover(revertSelect) {
+      const pop = document.getElementById('dateFilterPopover');
+      if (pop) pop.classList.remove('open');
+      setDateFilterError('');
+      // Revert dropdown if user opened Custom Date and closed without applying
+      if (revertSelect && !customDateFilter.applied) {
+        const sel = document.getElementById('timeRangeFilter');
+        currentTimeRange = lastPresetTimeRange || 'all';
+        if (sel) sel.value = currentTimeRange;
+        syncDateFilterEditButton();
+      }
+    }
+
+    function applyCustomDateFilter() {
+      const checkbox = document.getElementById('dateFilterIncludeTime');
+      const startVal = document.getElementById('dateFilterStart')?.value || '';
+      const endVal = document.getElementById('dateFilterEnd')?.value || '';
+      const inc = Boolean(checkbox && checkbox.checked);
+
+      if (!startVal) {
+        setDateFilterError('Please select a date' + (inc ? ' and time.' : '.'));
+        return;
+      }
+      if (draftDateMode === 'between') {
+        if (!endVal) {
+          setDateFilterError('Please select an end date' + (inc ? ' and time.' : '.'));
+          return;
+        }
+        const sMs = parseLocalDateInput(startVal, inc, false);
+        const eMs = parseLocalDateInput(endVal, inc, true);
+        if (sMs === null || eMs === null || sMs > eMs) {
+          setDateFilterError('Start date must be on or before end date.');
+          return;
+        }
+      }
+
+      customDateFilter = {
+        mode: draftDateMode,
+        start: startVal,
+        end: draftDateMode === 'between' ? endVal : '',
+        includeTime: inc,
+        applied: true
+      };
+      currentTimeRange = 'custom';
+      const sel = document.getElementById('timeRangeFilter');
+      if (sel) sel.value = 'custom';
+      syncDateFilterEditButton();
+      closeDateFilterPopover(false);
+      loadInitialLogs();
+    }
+
+    function resetCustomDateFilter() {
+      customDateFilter = { mode: 'between', start: '', end: '', includeTime: false, applied: false };
+      lastPresetTimeRange = 'all';
+      currentTimeRange = 'all';
+      const sel = document.getElementById('timeRangeFilter');
+      if (sel) sel.value = 'all';
+      syncDateFilterEditButton();
+      closeDateFilterPopover(false);
+      loadInitialLogs();
+    }
+
     function handleTimeRangeFilter() {
-      currentTimeRange = document.getElementById('timeRangeFilter')?.value || 'all';
+      const next = document.getElementById('timeRangeFilter')?.value || 'all';
+      if (next === 'custom') {
+        openDateFilterPopover();
+        return;
+      }
+      lastPresetTimeRange = next;
+      currentTimeRange = next;
+      customDateFilter.applied = false;
+      syncDateFilterEditButton();
+      closeDateFilterPopover(false);
       loadInitialLogs();
     }
 
@@ -4628,9 +5080,8 @@ ${brandTitleHtml}
       }
       if (currentTimeRange !== 'all') {
         hasFilters = true;
-        chipsContainer.appendChild(createFilterChip('Time: ' + currentTimeRange, () => {
-          document.getElementById('timeRangeFilter').value = 'all';
-          handleTimeRangeFilter();
+        chipsContainer.appendChild(createFilterChip('Time: ' + formatTimeFilterLabel(), () => {
+          resetCustomDateFilter();
         }));
       }
       if (currentSource !== 'all') {
@@ -4660,6 +5111,10 @@ ${brandTitleHtml}
       if (document.getElementById('timeRangeFilter')) document.getElementById('timeRangeFilter').value = 'all';
       if (document.getElementById('sourceFilter')) document.getElementById('sourceFilter').value = 'all';
       currentTimeRange = 'all';
+      lastPresetTimeRange = 'all';
+      customDateFilter = { mode: 'between', start: '', end: '', includeTime: false, applied: false };
+      syncDateFilterEditButton();
+      closeDateFilterPopover(false);
       currentSource = 'all';
       setLevelFilter('all');
     }
@@ -4692,15 +5147,9 @@ ${brandTitleHtml}
       if (currentSource !== 'all') {
         p.append('source', currentSource);
       }
-      if (currentTimeRange !== 'all') {
-        const now = Date.now();
-        let fromTime = 0;
-        if (currentTimeRange === '15m') fromTime = now - 15 * 60 * 1000;
-        else if (currentTimeRange === '1h') fromTime = now - 60 * 60 * 1000;
-        else if (currentTimeRange === '6h') fromTime = now - 6 * 60 * 60 * 1000;
-        else if (currentTimeRange === '24h') fromTime = now - 24 * 60 * 60 * 1000;
-        if (fromTime > 0) p.append('from', String(fromTime));
-      }
+      const timeBounds = getActiveTimeBounds();
+      if (timeBounds.from !== undefined) p.append('from', String(timeBounds.from));
+      if (timeBounds.to !== undefined) p.append('to', String(timeBounds.to));
       const search = document.getElementById('searchInput')?.value.trim();
       if (search) {
         p.append('search', search);
@@ -4724,6 +5173,10 @@ ${brandTitleHtml}
       if (currentLevel === 'http' && entry.source !== 'http' && !entry.metadata?.http) return;
       if (currentLevel !== 'all' && currentLevel !== 'http' && entry.level !== currentLevel) return;
       if (currentSource !== 'all' && entry.source !== currentSource) return;
+      // Drop live SSE logs outside the active time/date filter range
+      const timeBounds = getActiveTimeBounds();
+      if (timeBounds.from !== undefined && entry.timestamp < timeBounds.from) return;
+      if (timeBounds.to !== undefined && entry.timestamp > timeBounds.to) return;
 
       const s = document.getElementById('searchInput')?.value.trim();
       if (s) {
@@ -5661,6 +6114,7 @@ ${brandTitleHtml}
 
       // Modal dismissal with Escape key
       if (e.key === 'Escape') {
+        closeDateFilterPopover(true);
         closeLogModal();
         closeExportModal();
         resolveConfirm(false);
@@ -6492,7 +6946,7 @@ ${brandTitleHtml}
         const parts = [];
         parts.push('Level: ' + (currentLevel || 'all').toUpperCase());
         parts.push('Source: ' + (currentSource || 'all').toUpperCase());
-        if (currentTimeRange && currentTimeRange !== 'all') parts.push('Time: ' + currentTimeRange);
+        if (currentTimeRange && currentTimeRange !== 'all') parts.push('Time: ' + formatTimeFilterLabel());
         const searchInput = document.getElementById('searchInput');
         const searchVal = searchInput ? searchInput.value.trim() : '';
         if (searchVal) parts.push('Query: "' + searchVal.slice(0, 16) + (searchVal.length > 16 ? '...' : '') + '"');
@@ -7642,6 +8096,7 @@ ${brandTitleHtml}
       bindById('searchInput', 'input', handleSearchInput);
       bindById('apiSearchInput', 'input', handleApiSearchInput);
       bindById('timeRangeFilter', 'change', handleTimeRangeFilter);
+      bindById('dateFilterIncludeTime', 'change', () => toggleDateInputPrecision(true));
       bindById('sourceFilter', 'change', handleSourceFilter);
       bindById('apiStatusFilter', 'change', renderApiList);
       bindById('apiLatencyFilter', 'change', renderApiList);
@@ -7661,10 +8116,21 @@ ${brandTitleHtml}
       bindById('logDetailModal', 'click', handleLogModalBackdropClick);
 
       document.addEventListener('click', (e) => {
+        // Close custom date popover when clicking outside its wrapper
+        const dateWrap = document.getElementById('dateFilterWrap');
+        const datePop = document.getElementById('dateFilterPopover');
+        if (datePop && datePop.classList.contains('open') && dateWrap && !dateWrap.contains(e.target)) {
+          closeDateFilterPopover(true);
+        }
         const btn = e.target && e.target.closest ? e.target.closest('[data-tn-click]') : null;
         if (!btn) return;
         const action = btn.dataset.tnClick;
         switch (action) {
+          case 'open-date-popover': openDateFilterPopover(); break;
+          case 'close-date-popover': closeDateFilterPopover(true); break;
+          case 'set-date-mode': setDateModeUI(btn.dataset.dateMode || 'between'); break;
+          case 'apply-date-filter': applyCustomDateFilter(); break;
+          case 'reset-date-filter': resetCustomDateFilter(); break;
           case 'close-sidebar': toggleMobileSidebar(false); break;
           case 'toggle-sidebar': toggleMobileSidebar(); break;
           case 'toggle-sidebar-collapse': toggleSidebarCollapse(); break;

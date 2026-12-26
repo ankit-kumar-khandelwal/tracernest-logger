@@ -668,8 +668,13 @@ export class HttpHandler {
       const level = (parsedUrl.searchParams.get('level') as any) || undefined;
       const source = (parsedUrl.searchParams.get('source') as any) || undefined;
       const traceId = parsedUrl.searchParams.get('traceId') || undefined;
-      const from = parsedUrl.searchParams.get('from') ? parseInt(parsedUrl.searchParams.get('from')!, 10) : undefined;
-      const to = parsedUrl.searchParams.get('to') ? parseInt(parsedUrl.searchParams.get('to')!, 10) : undefined;
+      const parseTs = (raw: string | null): number | undefined => {
+        if (raw === null || raw.trim() === '') return undefined;
+        const num = Number(raw);
+        return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : undefined;
+      };
+      const from = parseTs(parsedUrl.searchParams.get('from'));
+      const to = parseTs(parsedUrl.searchParams.get('to'));
       const limit = parsedUrl.searchParams.get('limit') ? parseInt(parsedUrl.searchParams.get('limit')!, 10) : 100;
       const offset = parsedUrl.searchParams.get('offset') ? parseInt(parsedUrl.searchParams.get('offset')!, 10) : 0;
       const orderParam = (parsedUrl.searchParams.get('order') || parsedUrl.searchParams.get('sort'))?.toLowerCase();
@@ -775,8 +780,13 @@ export class HttpHandler {
       const level = (parsedUrl.searchParams.get('level') as any) || undefined;
       const source = (parsedUrl.searchParams.get('source') as any) || undefined;
       const traceId = parsedUrl.searchParams.get('traceId') || undefined;
-      const from = parsedUrl.searchParams.get('from') ? parseInt(parsedUrl.searchParams.get('from')!, 10) : undefined;
-      const to = parsedUrl.searchParams.get('to') ? parseInt(parsedUrl.searchParams.get('to')!, 10) : undefined;
+      const parseTs = (raw: string | null): number | undefined => {
+        if (raw === null || raw.trim() === '') return undefined;
+        const num = Number(raw);
+        return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : undefined;
+      };
+      const from = parseTs(parsedUrl.searchParams.get('from'));
+      const to = parseTs(parsedUrl.searchParams.get('to'));
 
       const result = this.ringBuffer.query({ search, isRegex, level, source, from, to, limit: 10000 });
       if (parsedUrl.searchParams.get('decrypt') === 'true') {
