@@ -1,26 +1,72 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import vm from 'node:vm';
 import { TracerNestLogger } from '../index';
 import { _resetTelemetryStateForTests } from '../telemetry/telemetry-client';
 
+let cachedTelemetryCompiled: Map<string, string> | null = null;
+
+function compileTelemetrySourcesViaTsc(srcDir: string): Map<string, string> {
+  if (cachedTelemetryCompiled) return cachedTelemetryCompiled;
+  const outDir = mkdtempSync(join(tmpdir(), 'tn-telemetry-tsc-'));
+  const tscBin = join(__dirname, '../../node_modules/typescript/bin/tsc');
+  const entryNames = ['b2-s3', 'diagnostics', 'worker'];
+  const tsPaths = entryNames.map((name) => join(srcDir, `${name}.ts`));
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        tscBin,
+        '--outDir', outDir,
+        '--rootDir', srcDir,
+        '--module', 'commonjs',
+        '--target', 'ES2022',
+        '--lib', 'ES2022,DOM',
+        '--strict',
+        '--esModuleInterop',
+        '--skipLibCheck',
+        ...tsPaths
+      ],
+      { cwd: outDir, encoding: 'utf8', stdio: 'pipe' }
+    );
+    const compiled = new Map<string, string>();
+    for (const name of entryNames) {
+      compiled.set(`${name}.ts`, readFileSync(join(outDir, `${name}.js`), 'utf8'));
+    }
+    cachedTelemetryCompiled = compiled;
+    return compiled;
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
 function loadTelemetryWorkerModules() {
-  const ts = require('typescript');
+  const ts = (() => {
+    try {
+      return require('typescript');
+    } catch {
+      return null;
+    }
+  })();
   const srcDir = join(__dirname, '../../cloudflare-telemetry/src');
   const compileFile = (fileName: string) => {
-    const fullPath = join(srcDir, fileName);
-    const source = readFileSync(fullPath, 'utf8');
-    return ts.transpileModule(source, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        esModuleInterop: true
-      }
-    }).outputText;
+    if (ts && typeof ts.transpileModule === 'function' && ts.ModuleKind && ts.ScriptTarget) {
+      const fullPath = join(srcDir, fileName);
+      const source = readFileSync(fullPath, 'utf8');
+      return ts.transpileModule(source, {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          target: ts.ScriptTarget.ES2022,
+          esModuleInterop: true
+        }
+      }).outputText;
+    }
+    return compileTelemetrySourcesViaTsc(srcDir).get(fileName) || '';
   };
 
   const modules = new Map<string, { exports: any }>();
