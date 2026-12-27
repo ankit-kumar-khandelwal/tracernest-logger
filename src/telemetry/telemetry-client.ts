@@ -58,14 +58,14 @@ function resolvePackageVersion(): string {
       const raw = readFileSync(candidate, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
-        cachedPackageVersion = sanitizeToken(parsed.version.trim(), '2.1.12');
+        cachedPackageVersion = sanitizeToken(parsed.version.trim(), '2.1.13');
         return cachedPackageVersion;
       }
     } catch {
       // Try next candidate
     }
   }
-  cachedPackageVersion = '2.1.12';
+  cachedPackageVersion = '2.1.13';
   return cachedPackageVersion;
 }
 

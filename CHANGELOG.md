@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.13] - 2026-12-27
+
+### Added & Changed
+- **Dashboard UI & Filtering Enhancements (`src/ui/dashboard-html.ts`):**
+  - Added a collapsible icon-only left sidebar toggle (`#94`) to maximize log inspection and timeline screen real estate.
+  - Expanded time range presets and added a custom date filter popover (`#95`) for targeted log querying.
+- **Dependencies & CI Maintenance:**
+  - Updated `typescript` (`5.9.3` -> `7.1.2`, `#92`) and `@types/node` (`26.6.11` -> `26.6.12`, `#93`).
+  - Updated GitHub Actions workflows (`actions/setup-go` `7.1.0`, `actions/setup-node` `7.2.0`, `github/codeql-action/upload-sarif`, `#89`–`#91`).
+- **Synchronized Release (`2.1.13`):**
+  - Updated `package.json`, `package-lock.json`, `CHANGELOG.md`, and `README.md`.
+
+---
+
 ## [2.1.12] - 2026-12-21
 
 ### Fixes & Tests
