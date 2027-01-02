@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **ASP.NET Core Integration (`integrations/dotnet`):**
+  - Added the `TracerNest.Logger` 1.0.0 package source for .NET 8: request and exception capture, an `ILogger` provider, SQLite storage, and the shared dashboard with live updates and a Slowest APIs view.
+  - Captured bodies use the same AES-256-GCM format as the Node.js package. The dashboard is closed by default outside Development.
+  - Excluded `integrations/dotnet` from the npm package.
+
+---
+
 ## [2.1.13] - 2026-12-27
 
 ### Added & Changed

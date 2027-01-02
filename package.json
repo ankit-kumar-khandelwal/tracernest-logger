@@ -39,7 +39,8 @@
     "CHANGELOG.md",
     "!dist/tests/**",
     "!dist/tests",
-    "!dist/demo.*"
+    "!dist/demo.*",
+    "!integrations/dotnet"
   ],
   "engines": {
     "node": ">=22.5.0"
