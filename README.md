@@ -217,22 +217,101 @@ app.wsgi_app = tracer.wsgi_middleware(app.wsgi_app)
 
 ### .NET / ASP.NET Core (`integrations/dotnet`)
 
+Targets **.NET 8.0+**. Captures HTTP requests, exceptions, and `ILogger` output directly inside your ASP.NET Core pipeline, stores logs in SQLite with AES-256-GCM encrypted request/response bodies, and serves the live dashboard on your existing port.
+
+#### 1. Install the NuGet Package
+
 ```bash
 dotnet add package TracerNest.Logger
 ```
 
+#### 2. Register & Mount in `Program.cs`
+
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddTracerNest();
+
+builder.Services.AddTracerNest(options =>
+{
+    options.BasePath = "/tracernest";
+    options.DataDirectory = ".tracernest"; // relative to ContentRoot; add .tracernest/ to .gitignore
+    options.EncryptionKey = builder.Configuration["TracerNest:EncryptionKey"]; // 16+ chars (optional; auto-generated in .master.key)
+    options.ExcludePaths.Add("/health");
+    options.ExcludePaths.Add("/api/payments/*");
+});
 
 var app = builder.Build();
-app.UseTracerNest();   // capture requests, exceptions & ILogger output
+
+// If behind Nginx / ALB / Cloudflare, place UseForwardedHeaders() BEFORE UseTracerNest()
+app.UseTracerNest();   // Must be registered before endpoints you want to record
 app.MapGet("/", () => "Hello");
-app.MapTracerNest();   // dashboard at /tracernest
+app.MapTracerNest();   // Mounts dashboard & REST/SSE APIs at /tracernest
 app.Run();
 ```
 
-> Complete .NET 8 setup, production authorization policies, SQLite storage, AES-256-GCM payload encryption, and `ILogger` integration guide: [**`integrations/dotnet/README.md`**](integrations/dotnet/README.md).
+Run the app in `Development` and open **`http://localhost:<port>/tracernest`** to create the initial administrator account.
+
+#### 3. Production Access (Closed by Default Outside `Development`)
+
+Outside `Development`, `/tracernest` returns **`404 Not Found`** until you explicitly configure one of the following access controls:
+
+```csharp
+// Option A: ASP.NET Core authorization policy
+app.MapTracerNest().RequireAuthorization("OpsTeam");
+
+// Option B: Custom authorization callback
+builder.Services.AddTracerNest(options =>
+{
+    options.Authorize = context => ValueTask.FromResult(context.User.IsInRole("ops"));
+});
+
+// Option C: Rely on TracerNest's built-in RBAC sign-in using configured initial admin credentials
+builder.Services.AddTracerNest(options =>
+{
+    options.InitialAdminUsername = "admin";
+    options.InitialAdminPassword = builder.Configuration["TracerNest:AdminPassword"];
+    // To recover a lost password, set ResetInitialAdminPassword = true, restart once, then remove it.
+});
+```
+
+#### 4. Key `TracerNestOptions` & `ILogger` Configuration
+
+| Option | Default | Purpose |
+|---|---|---|
+| `BasePath` | `/tracernest` | Dashboard & API base path (non-root literal path) |
+| `DataDirectory` | `.tracernest` | SQLite database & `.master.key` directory (relative to ContentRoot) |
+| `EncryptionKey` | Auto-generated | 16+ char AES-256-GCM key for request/response bodies |
+| `CaptureBodies` / `MaxBodyBytes` | `true` / `64 KB` | Capture redacted text bodies up to size limit |
+| `CaptureLogs` | `true` | Capture `ILogger` output (note: `Console.WriteLine` is not captured) |
+| `SlowRequestThreshold` | `500 ms` | Requests at/above threshold are tagged `slow` |
+| `MaxPersistedLogs` | `5000` | Maximum SQLite rows before oldest entries are pruned |
+| `TtlRules` / `DefaultTtl` | Debug `1h`, 2xx/3xx HTTP `24h` | Automated log retention & expiration |
+| `ExcludePaths` | Empty | Paths skipped from capture (e.g. `/`, `/health`, `/pay/*`, `/internal/**`) |
+| `SensitiveFields` / `SensitiveHeaders` / `RedactionPatterns` | Built-in lists | Additional fields, headers, and regexes to redact before storage |
+| `IngestApiKey` | Master key | Key for `POST {BasePath}/api/logs/ingest` (`x-tracernest-key` or `Bearer`) |
+
+Control `ILogger` capture verbosity in `appsettings.json` under the `TracerNest` provider key:
+
+```json
+{
+  "Logging": {
+    "TracerNest": {
+      "LogLevel": {
+        "Default": "Information"
+      }
+    }
+  }
+}
+```
+
+#### 5. Building & Testing from Source
+
+```bash
+cd integrations/dotnet
+dotnet test TracerNest.sln
+dotnet pack src/TracerNest.Logger/TracerNest.Logger.csproj -c Release -o nupkgs
+```
+
+> Full .NET 8 options reference, security notes, and Node.js parity details: [**`integrations/dotnet/README.md`**](integrations/dotnet/README.md).
 
 ---
 
