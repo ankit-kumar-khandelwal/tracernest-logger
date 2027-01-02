@@ -141,6 +141,8 @@ def _match_route(path: str, pattern: str) -> bool:
         return False
     if pattern.endswith("*"):
         return path.startswith(pattern[:-1])
+    if pattern == "/":
+        return path == "/"
     return path == pattern or path.startswith(pattern.rstrip("/") + "/")
 
 

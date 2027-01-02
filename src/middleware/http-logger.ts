@@ -575,8 +575,10 @@ export class HttpLogger {
     // Exact or prefix directory matching
     for (const p of candidatePaths) {
       if (p === trimmed) return true;
-      const prefix = trimmed.endsWith('/') ? trimmed : trimmed + '/';
-      if (p.startsWith(prefix)) return true;
+      if (trimmed !== '/') {
+        const prefix = trimmed.endsWith('/') ? trimmed : trimmed + '/';
+        if (p.startsWith(prefix)) return true;
+      }
     }
     return false;
   }

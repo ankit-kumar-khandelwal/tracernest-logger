@@ -146,7 +146,7 @@ npx tracernest-install-laravel
 
 Start your Laravel app (`php artisan serve`, FrankenPHP, Herd, or Nginx/PHP-FPM) and visit **`http://localhost:8000/tracernest`**:
 - Runs completely inside your existing Laravel port with **zero extra background daemons** and **zero `node_modules` required in production**.
-- Uses non-blocking `terminate()` middleware interception, `StartSession`-free API routes, instant `cli-server` SSE rollover, 2-second micro-cached `/api/metrics`/`/api/health`/`/api/runtime/metrics`, and strict `'unsafe-inline'`-free `script-src 'self' 'nonce-...'` + `/dashboard.css` loading (`v2.1.13`).
+- Uses non-blocking `terminate()` middleware interception, `StartSession`-free API routes, instant `cli-server` SSE rollover, 2-second micro-cached `/api/metrics`/`/api/health`/`/api/runtime/metrics`, and strict `'unsafe-inline'`-free `script-src 'self' 'nonce-...'` + `/dashboard.css` loading (`v2.1.14`).
 - _When upgrading an existing Laravel installation, run `npx tracernest-install-laravel --force` to refresh published controller, middleware, routes, and `resources/views/tracernest/dashboard.html` files (pass `--view=your_folder_name/file_name` to store the view in a custom folder under `resources/views/`)._
 
 > Full setup, `.env` options table, Monolog 3 channel config, Octane tuning, and 35+ endpoint route catalog: [**`docs/laravel.md`**](docs/laravel.md).
@@ -156,7 +156,7 @@ Start your Laravel app (`php artisan serve`, FrankenPHP, Herd, or Nginx/PHP-FPM)
 ### Go (`integrations/go/v2`)
 
 ```bash
-go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.13
+go get github.com/ankit-kumar-khandelwal/tracernest-logger/integrations/go/v2@v2.1.14
 ```
 
 ```go
@@ -193,7 +193,7 @@ func main() {
 ### Python (`integrations/python/`)
 
 ```bash
-pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.13/tracernest_logger-2.1.13-py3-none-any.whl
+pip install https://github.com/ankit-kumar-khandelwal/tracernest-logger/releases/download/integrations%2Fpython%2Fv2.1.14/tracernest_logger-2.1.14-py3-none-any.whl
 ```
 
 ```python
@@ -215,6 +215,27 @@ app.wsgi_app = tracer.wsgi_middleware(app.wsgi_app)
 
 ---
 
+### .NET / ASP.NET Core (`integrations/dotnet`)
+
+```bash
+dotnet add package TracerNest.Logger
+```
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddTracerNest();
+
+var app = builder.Build();
+app.UseTracerNest();   // capture requests, exceptions & ILogger output
+app.MapGet("/", () => "Hello");
+app.MapTracerNest();   // dashboard at /tracernest
+app.Run();
+```
+
+> Complete .NET 8 setup, production authorization policies, SQLite storage, AES-256-GCM payload encryption, and `ILogger` integration guide: [**`integrations/dotnet/README.md`**](integrations/dotnet/README.md).
+
+---
+
 ## Why TracerNest & Zero-Port Architecture
 
 Traditional observability tools either ship sensitive payloads to third-party SaaS vendors or force you to expose a secondary monitoring port (adding load-balancer target groups, firewall rules, and container port conflicts).
@@ -227,7 +248,7 @@ Incoming Request
        ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │              Host Application Server (Single Existing Port)            │
-│                 (Node.js / Laravel PHP / Go / Python)                  │
+│                 (Node.js / Laravel PHP / Go / Python / .NET)           │
 │                                                                        │
 │                      Path / Prefix Check                               │
 │                         ┌───────────┴───────────┐                      │
@@ -269,7 +290,7 @@ TracerNest's embedded SPA dashboard works identically across Node.js, Laravel, G
   - **Dual Login Rate Limiting:** Independent per-IP and per-account throttling defends against distributed brute-force attempts.
   - **CLI Admin Recovery (`npx tracernest-reset-admin`):** Supports `--clear` to reset all existing users & active sessions, custom `--username` / `--password` setup (even on empty user tables), or interactive recovery (`v2.1.12`).
   - **Responsive Full Inspect Log Modal (`v2.1.5`, closes [#71](https://github.com/ankit-kumar-khandelwal/tracernest-logger/issues/71)):** Adapts cleanly to compact viewport heights without overlapping tabs or clipped payload panels.
-  - **Collapsible Sidebar & Custom Date Filters (`v2.1.13`):** Supports an icon-only left sidebar toggle (`#94`) alongside expanded time presets and a custom date filter popover (`#95`).
+  - **Collapsible Sidebar & Custom Date Filters (`v2.1.14`):** Supports an icon-only left sidebar toggle (`#94`) alongside expanded time presets and a custom date filter popover (`#95`).
 
 ---
 
@@ -367,7 +388,7 @@ project:
 
 ## Versioning, Community & License
 
-- **Current Release:** **`2.1.13`** (Semantic Versioning — see [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md))
+- **Current Release:** **`2.1.14`** (Semantic Versioning — see [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md))
 - **Security & Governance:** [SECURITY.md](SECURITY.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [sbom.spdx.json](sbom.spdx.json) · [vex.json](vex.json) · [GOVERNANCE.md](GOVERNANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [DCO](DCO) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md)
 - **Contact:** Maintainer (`ankit@tracernest.online`) · General (`info@tracernest.online`) · Support (`support@tracernest.online`) · Security (`security@tracernest.online`)
 - **License:** [Apache License, Version 2.0](LICENSE)

@@ -7,16 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [2.1.14] - 2027-01-02
 
 ### Added
 - **ASP.NET Core Integration (`integrations/dotnet`):**
   - Added the `TracerNest.Logger` 1.0.0 package source for .NET 8: request and exception capture, an `ILogger` provider, SQLite storage, and the shared dashboard with live updates and a Slowest APIs view.
   - Captured bodies use the same AES-256-GCM format as the Node.js package. The dashboard is closed by default outside Development.
   - Excluded `integrations/dotnet` from the npm package.
+- **Advisor Credits (`CREDITS.md`):**
+  - Credited **Mangla Ram** for Dot Net Integrations and Testing.
+
+### Fixes & Tests
+- **Root `/` Sensitive Route Exclusion Fix (`src/middleware/http-logger.ts`, `integrations/dotnet`, `integrations/go`, `integrations/python`, `integrations/laravel`):**
+  - Fixed route exclusion prefix matching when `/` is configured as a skipped/sensitive route so `/` matches only the root `/` endpoint instead of suppressing all application routes.
+  - Added regression test in `src/tests/integration.test.ts` verifying `/` exclusion skips only `/` while preserving `/api/users` and `/health`.
+- **Synchronized Release (`2.1.14`):**
+  - Updated `package.json`, `package-lock.json`, `sbom.spdx.json`, `CHANGELOG.md`, `README.md`, `CREDITS.md`, and integration docs.
 
 ---
-
 ## [2.1.13] - 2026-12-27
 
 ### Added & Changed

@@ -114,6 +114,8 @@ internal sealed class Exclusions
         rule = rule.Trim();
         if (!rule.Contains('*'))
         {
+            if (rule == "/")
+                return path => path.Equals("/", StringComparison.OrdinalIgnoreCase);
             var prefix = rule.TrimEnd('/') + "/";
             return path => path.Equals(rule, StringComparison.OrdinalIgnoreCase) || path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
         }

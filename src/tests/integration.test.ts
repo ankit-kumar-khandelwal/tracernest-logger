@@ -1651,6 +1651,47 @@ test('Integration: UI Configured Sensitive Route Exclusions (CRUD, Real-time Dyn
   }
 });
 
+test('Integration: Root "/" exclusion skips only "/" and does not suppress other routes', async () => {
+  const testDataDir = './test_root_exclude_dir';
+  if (existsSync(testDataDir)) rmSync(testDataDir, { recursive: true, force: true });
+
+  const app = new TracerNestLogger({
+    dataDir: testDataDir,
+    telemetry: false,
+    path: '/tracernest-logger',
+    excludeRoutes: ['/'],
+    interceptStdout: false,
+    interceptStderr: false
+  });
+
+  try {
+    const mw = app.middleware();
+
+    const r1 = createMockReqRes({ method: 'GET', url: '/' });
+    mw(r1.req, r1.res, () => { r1.res.statusCode = 200; r1.res.end('root'); });
+
+    const r2 = createMockReqRes({ method: 'GET', url: '/?probe=1' });
+    mw(r2.req, r2.res, () => { r2.res.statusCode = 200; r2.res.end('root query'); });
+
+    const r3 = createMockReqRes({ method: 'GET', url: '/api/users' });
+    mw(r3.req, r3.res, () => { r3.res.statusCode = 200; r3.res.end('users'); });
+
+    const r4 = createMockReqRes({ method: 'POST', url: '/health' });
+    mw(r4.req, r4.res, () => { r4.res.statusCode = 200; r4.res.end('ok'); });
+
+    await new Promise(r => setTimeout(r, 25));
+
+    const logs = app.ringBuffer.query({ limit: 50 }).logs;
+    assert.strictEqual(logs.length, 2, 'Only /api/users and /health should be logged when "/" is excluded');
+    assert.ok(logs.some(l => l.message.includes('/api/users')));
+    assert.ok(logs.some(l => l.message.includes('/health')));
+    assert.ok(!logs.some(l => l.message.includes('] / ')), 'Root "/" request must be skipped');
+  } finally {
+    app.stop();
+    if (existsSync(testDataDir)) rmSync(testDataDir, { recursive: true, force: true });
+  }
+});
+
 test('Integration: Security Review Remediations (SEC-06, SEC-07, SEC-08)', async () => {
   const testDataDir = './test_sec_remediations_dir';
   if (existsSync(testDataDir)) rmSync(testDataDir, { recursive: true, force: true });

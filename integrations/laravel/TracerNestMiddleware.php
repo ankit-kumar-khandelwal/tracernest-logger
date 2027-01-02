@@ -133,7 +133,7 @@ class TracerNestMiddleware
             $exTrimmed = rtrim($ex, '*');
             if (
                 $url === $ex ||
-                str_starts_with($url, rtrim($ex, '/') . '/') ||
+                ($ex !== '/' && str_starts_with($url, rtrim($ex, '/') . '/')) ||
                 (str_ends_with($ex, '*') && str_starts_with($url, $exTrimmed))
             ) {
                 return true;
@@ -232,7 +232,7 @@ class TracerNestMiddleware
             $ruleTrimmed = rtrim($rulePath, '*');
             if (
                 $url === $rulePath ||
-                str_starts_with($url, rtrim($rulePath, '/') . '/') ||
+                ($rulePath !== '/' && str_starts_with($url, rtrim($rulePath, '/') . '/')) ||
                 (str_ends_with($rulePath, '*') && str_starts_with($url, $ruleTrimmed))
             ) {
                 return;

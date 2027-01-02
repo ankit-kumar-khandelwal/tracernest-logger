@@ -121,3 +121,33 @@ jobs:
           TARGET_VERSION=$(node -p "require('../../package.json').version")
           python build_dist.py build --version "${TARGET_VERSION#v}" --sync
           python build_dist.py verify
+
+  dotnet-integration:
+    name: .NET Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore & Build .NET Solution
+        working-directory: integrations/dotnet
+        run: |
+          dotnet restore TracerNest.sln
+          dotnet build TracerNest.sln -c Release --no-restore
+
+      - name: Run .NET Tests
+        working-directory: integrations/dotnet
+        run: dotnet test TracerNest.sln -c Release --no-build --verbosity normal
+
+      - name: Verify NuGet Pack
+        working-directory: integrations/dotnet
+        run: dotnet pack src/TracerNest.Logger/TracerNest.Logger.csproj -c Release --no-build -o nupkgs
