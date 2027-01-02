@@ -1,0 +1,70 @@
+<!-- Added by the TracerNest .NET package. The dashboard file itself is shared with the other integrations. -->
+<style>
+  /* Alerts are not in this version; the simulate button calls a route only the Node.js demo app has. */
+  #navAlerts, [data-tn-click="simulate-api"] { display: none !important; }
+  #viewSlowest .tn-slow { color: var(--accent-warning); font-weight: 600; }
+  #viewSlowest .tn-note { color: var(--text-muted); margin-bottom: 12px; }
+  #viewSlowest td { overflow-wrap: anywhere; }
+</style>
+<script>
+(function () {
+  const nav = document.createElement('li');
+  nav.className = 'nav-item';
+  for (const [name, value] of Object.entries({
+    'data-view': 'slowest', 'data-tn-click': 'switch-view', 'data-tn-view': 'slowest', title: 'Slowest APIs', 'aria-label': 'Slowest APIs'
+  })) nav.setAttribute(name, value);
+  nav.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/></svg><span>Slowest APIs</span>';
+  document.getElementById('navApis').after(nav);
+
+  const view = document.createElement('div');
+  view.id = 'viewSlowest';
+  view.className = 'view-panel';
+  view.innerHTML =
+    '<div class="table-container"><div class="card">' +
+    '<div class="tn-note" id="slowestNote"></div>' +
+    '<table class="enterprise-table"><thead><tr><th>Method</th><th>Route</th><th>Calls</th><th>Average</th><th>p95</th><th>Max</th><th>Slow</th><th>5xx</th><th>Last seen</th></tr></thead>' +
+    '<tbody id="slowestBody"></tbody></table></div></div>';
+  document.getElementById('viewApis').after(view);
+
+  // The shared page names Node.js internals; these panels show the .NET equivalents.
+  const labels = [['V8 Memory & Event-Loop', '.NET Memory & Thread-Pool'], ['V8 Heap', 'Managed Heap'], ['Event-Loop Lag', 'Thread-Pool Delay']];
+  const texts = document.createTreeWalker(document.getElementById('viewMetrics'), NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) for (const [from, to] of labels) texts.currentNode.data = texts.currentNode.data.replace(from, to);
+
+  async function load() {
+    const note = document.getElementById('slowestNote');
+    const body = document.getElementById('slowestBody');
+    try {
+      const res = await apiFetch(BASE_PATH + '/api/http/slowest');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      note.textContent = data.routes.length
+        ? 'Stored requests, ordered by p95 duration. Slow means ' + data.thresholdMs + 'ms or more.'
+        : 'No requests recorded yet.';
+      body.replaceChildren(...data.routes.map(r => {
+        const row = document.createElement('tr');
+        const cells = [r.method, r.route, r.count, r.avgMs + 'ms', r.p95Ms + 'ms', r.maxMs + 'ms', r.slowCount, r.errorCount, new Date(r.lastSeen).toLocaleString()];
+        cells.forEach((text, i) => {
+          const cell = document.createElement('td');
+          cell.textContent = text;
+          if ((i === 4 && r.p95Ms >= data.thresholdMs) || (i === 6 && r.slowCount > 0)) cell.className = 'tn-slow';
+          row.appendChild(cell);
+        });
+        return row;
+      }));
+    } catch (err) {
+      note.textContent = 'Could not load slowest APIs: ' + err.message;
+    }
+  }
+
+  const original = switchView;
+  switchView = function (name) {
+    original(name);
+    if (name === 'slowest') {
+      document.getElementById('currentViewTitle').textContent = 'Slowest APIs';
+      load();
+    }
+  };
+  setInterval(() => { if (view.classList.contains('active')) load(); }, 5000);
+})();
+</script>

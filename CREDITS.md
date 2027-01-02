@@ -22,6 +22,11 @@ Profile is optional; when present, use a full HTTPS URL.
 **Quote:** Contributed to the integration and testing of TracerNest within Laravel applications, focusing on production compatibility, logging reliability, performance optimization, and real-world application stability.
 **Profile:** [LinkedIn](https://www.linkedin.com/in/mohsin-khan-b826231b8/)
 
+## Mangla Ram
+**Role:** .NET Developer
+**Focus:** Dot Net Integrations and Testing
+**Quote:** Contributed to the ASP.NET Core (.NET) integration and testing of TracerNest, focusing on request and exception capture, ILogger integration, production compatibility, and real-world application stability.
+
 <!-- ## Rohan Mehta
 **Role:** Lead Full-Stack Architect • Open-Source Contributor
 **Focus:** Dashboard UX & Errsole Ergonomics

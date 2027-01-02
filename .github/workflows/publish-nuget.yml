@@ -1,0 +1,134 @@
+name: Publish NuGet Package
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "integrations/dotnet/**"
+      - ".github/workflows/publish-nuget.yml"
+
+  workflow_run:
+    workflows:
+      - "Publish Package with Provenance"
+    types:
+      - completed
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional NuGet PackageVersion override (defaults to .csproj Version)"
+        required: false
+        type: string
+
+permissions: read-all
+
+concurrency:
+  group: publish-nuget-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Build, Test & Pack .NET Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.id == github.repository_id)
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore & Build .NET Solution
+        working-directory: integrations/dotnet
+        run: |
+          dotnet restore TracerNest.sln
+          dotnet build TracerNest.sln -c Release --no-restore
+
+      - name: Run .NET Tests
+        working-directory: integrations/dotnet
+        run: dotnet test TracerNest.sln -c Release --no-build --verbosity normal
+
+      - name: Pack NuGet Package
+        working-directory: integrations/dotnet
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            EXTRA_ARGS+=("-p:PackageVersion=${INPUT_VERSION#v}")
+          fi
+          dotnet pack src/TracerNest.Logger/TracerNest.Logger.csproj -c Release --no-build -o nupkgs "${EXTRA_ARGS[@]}"
+
+      - name: Upload NuGet Package Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-nupkgs
+          path: integrations/dotnet/nupkgs/
+          retention-days: 7
+
+  publish:
+    name: Publish to NuGet.org
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.id == github.repository_id) ||
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Download NuGet Package Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dotnet-nupkgs
+          path: nupkgs
+
+      - name: NuGet Login (OIDC Trusted Publishing)
+        if: ${{ vars.NUGET_USER != '' }}
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Publish NuGet Package
+        shell: bash
+        env:
+          OIDC_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          SECRET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          API_KEY="${OIDC_API_KEY:-$SECRET_API_KEY}"
+          if [ -z "$API_KEY" ]; then
+            echo "::error::Neither vars.NUGET_USER (OIDC) nor secrets.NUGET_API_KEY is configured."
+            exit 1
+          fi
+          dotnet nuget push "./nupkgs/*.nupkg" \
+            --api-key "$API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate

@@ -1481,6 +1481,9 @@ func matchRoutePattern(path, pattern string) bool {
 	if strings.HasSuffix(pattern, "*") {
 		return strings.HasPrefix(path, strings.TrimSuffix(pattern, "*"))
 	}
+	if pattern == "/" {
+		return path == "/"
+	}
 	return path == pattern || strings.HasPrefix(path, strings.TrimRight(pattern, "/")+"/")
 }
 
