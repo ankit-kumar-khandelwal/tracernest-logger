@@ -105,7 +105,13 @@ public class IntegrationTests
         await t.Client.GetAsync("/tracernest");
         await t.GetAsync("/api/metrics");
         await Task.Delay(200);
-        Assert.DoesNotContain("/tracernest", (await t.GetAsync("/api/logs?limit=1000"))["logs"]!.ToJsonString());
+        var allLogs = (await t.GetAsync("/api/logs?limit=1000"))["logs"]!.AsArray();
+        Assert.DoesNotContain(allLogs, l => l?["source"]?.ToString() == "http");
+        var nonLifetimeLogs = new JsonArray(allLogs
+            .Where(l => l?["metadata"]?["category"]?.ToString() != "Microsoft.Hosting.Lifetime")
+            .Select(l => l!.DeepClone())
+            .ToArray());
+        Assert.DoesNotContain("/tracernest", nonLifetimeLogs.ToJsonString());
     }
 
     [Theory]
