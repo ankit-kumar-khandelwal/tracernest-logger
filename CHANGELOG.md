@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.15] - 2027-01-02
+
+### Security
+- **CodeQL Regular Expression Injection Fix (`src/ui/dashboard-html.ts`):**
+  - Eliminated dynamic `new RegExp(...)` construction on user search input in `highlightSearch` and `appendLog` by replacing it with a zero-`RegExp` linear-time matcher and highlighter (`findSafeClientMatches`, `testClientSearch`, `parseClientRegexBranches`, `matchClientBranchAt`).
+- **OpenSSF Scorecard `Pinned-Dependencies` & NuGet Publishing Hardening (`.github/workflows/publish-nuget.yml`, `.github/workflows/pr-integeration.yml`):**
+  - Pinned `actions/setup-dotnet` (`67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4`), `NuGet/login` (`ebc737b6fc418a6ca0073cf116ec8dc156d8b81e # v1`), and `actions/download-artifact` (`9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2`).
+  - Consolidated `dotnet restore` + `dotnet build --no-restore` into `dotnet build TracerNest.sln -c Release` and configured `publish-nuget.yml` for NuGet Trusted Publishing (OIDC) with `.NET 8.0.x`.
+
+### Fixes & Documentation
+- **.NET Integration CI & Test Fix (`.github/workflows/pr-integeration.yml`, `integrations/dotnet/tests/TracerNest.Logger.Tests/IntegrationTests.cs`):**
+  - Added the `dotnet-integration` job to PR integration checks to build, test, and pack `TracerNest.Logger`.
+  - Fixed `Viewing_the_dashboard_records_nothing` so `Microsoft.Hosting.Lifetime` content-root path logs containing the repository directory name (`tracernest-logger`) no longer cause false-positive substring failures.
+- **README `.NET / ASP.NET Core` Documentation (`README.md`):**
+  - Added detailed installation, `Program.cs` middleware ordering, production authorization options, `TracerNestOptions` reference table, `appsettings.json` `ILogger` configuration, and source build instructions.
+- **Synchronized Release (`2.1.15`):**
+  - Updated `package.json`, `package-lock.json`, `sbom.spdx.json`, `CHANGELOG.md`, `README.md`, and integration docs.
+
+---
+
 ## [2.1.14] - 2027-01-02
 
 ### Added
