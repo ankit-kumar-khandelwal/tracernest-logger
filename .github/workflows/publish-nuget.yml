@@ -130,7 +130,7 @@ jobs:
           set -euo pipefail
           API_KEY="${OIDC_API_KEY:-$SECRET_API_KEY}"
           if [ -z "$API_KEY" ]; then
-            echo "::error::Missing NuGet Trusted Publishing configuration: set GitHub Actions variable (or secret) NUGET_USER to your NuGet.org username and configure Trusted Publishing for 'publish-nuget.yml' on nuget.org."
+            echo "::error::Missing NuGet Trusted Publishing configuration: set GitHub Actions variable NUGET_USER to your NuGet.org username and configure Trusted Publishing for 'publish-nuget.yml' on nuget.org (or set secrets.NUGET_API_KEY)."
             exit 1
           fi
           dotnet nuget push "./nupkgs/*.nupkg" \
