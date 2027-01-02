@@ -356,6 +356,7 @@ project:
 | **Stack Integrations** | [**Go Integration Guide**](docs/go.md) | Zero-Port `net/http` middleware, `//go:embed` UI, `slog.Handler` |
 | | [**Python Integration Guide**](docs/python.md) | Zero-Port WSGI (Flask/Django), ASGI 3.0 (FastAPI), `http.server`, `logging.Handler` |
 | | [**Laravel 13/12/11 Guide**](docs/laravel.md) | Composer / Artisan setup, Monolog 3, Octane, 35+ route catalog |
+| | [**ASP.NET Core Guide**](integrations/dotnet/README.md) | `ILogger` provider, request middleware, SQLite storage, production access |
 | **Operations & Security** | [**Production Deployment**](docs/DEPLOYMENT.md) | Docker, Kubernetes/Helm, MySQL, PostgreSQL/TimescaleDB, Nginx |
 | | [**Security & Privacy**](docs/security.md) | RBAC, session revocation, OSPS controls, and hardening checklist |
 | | [**Architecture Overview**](ARCHITECTURE.md) & [**Deep Dive**](docs/architecture.md) | End-to-end pipeline, storage engine, and CI/CD topology |

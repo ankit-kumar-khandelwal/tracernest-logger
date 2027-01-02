@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <RootNamespace>TracerNest</RootNamespace>
+    <AssemblyName>TracerNest.Logger</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>TracerNest.Logger</PackageId>
+    <Version>1.0.0</Version>
+    <Title>TracerNest Logger for ASP.NET Core</Title>
+    <Authors>TracerNest-Logger Contributors</Authors>
+    <Copyright>Copyright 2026 TracerNest-Logger Contributors</Copyright>
+    <Description>Self-hosted request and ILogger dashboard for ASP.NET Core. Runs on your app's existing port with live updates, SQLite storage, AES-256-GCM encrypted payloads, redaction, role-based access and a slowest-API view.</Description>
+    <PackageTags>aspnetcore;logging;ilogger;observability;dashboard;tracing;sse;sqlite;tracernest</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageProjectUrl>https://tracernest.info/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ankit-kumar-khandelwal/tracernest-logger.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.11" />
+    <!-- Microsoft.Data.Sqlite alone brings 2.1.10, which has advisory GHSA-2m69-gcr7-jv3q. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+    <InternalsVisibleTo Include="TracerNest.Logger.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Same dashboard file the Go, Python and Laravel integrations ship, embedded unchanged. -->
+    <EmbeddedResource Include="..\..\..\go\dashboard.html" LogicalName="TracerNest.dashboard.html" />
+    <EmbeddedResource Include="Assets\dotnet-extras.html" LogicalName="TracerNest.dotnet-extras.html" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="Assets\icon.png" Pack="true" PackagePath="\" />
+    <None Include="..\..\..\..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
