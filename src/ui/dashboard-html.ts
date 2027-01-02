@@ -4715,34 +4715,191 @@ ${brandTitleHtml}
       }
     }
 
-    function escapeRegex(str) {
-      var specials = '-[]/{}()*+?.' + String.fromCharCode(92) + '^$|';
-      return str.split('').map(function(c) {
-        return specials.indexOf(c) !== -1 ? String.fromCharCode(92) + c : c;
-      }).join('');
+    function parseClientRegexBranches(pat) {
+      if (!pat || pat.length > 128) return null;
+      const BS = String.fromCharCode(92);
+      const branches = [[]];
+      let i = 0;
+      while (i < pat.length) {
+        const ch = pat[i];
+        if (ch === '|') {
+          branches.push([]);
+          i++;
+          continue;
+        }
+        let atom = null;
+        if (ch === '^') {
+          atom = { type: 'start' };
+          i++;
+        } else if (ch === '$') {
+          atom = { type: 'end' };
+          i++;
+        } else if (ch === '.') {
+          atom = { type: 'dot' };
+          i++;
+        } else if (ch === BS && i + 1 < pat.length) {
+          const esc = pat[i + 1];
+          if (esc === 'd') atom = { type: 'digit' };
+          else if (esc === 'w') atom = { type: 'word' };
+          else if (esc === 's') atom = { type: 'space' };
+          else atom = { type: 'char', ch: esc.toLowerCase() };
+          i += 2;
+        } else if (ch === '[') {
+          let j = i + 1;
+          let neg = false;
+          if (j < pat.length && pat[j] === '^') { neg = true; j++; }
+          const chars = [];
+          const ranges = [];
+          while (j < pat.length && pat[j] !== ']') {
+            let c1 = pat[j];
+            if (c1 === BS && j + 1 < pat.length) { c1 = pat[j + 1]; j += 2; }
+            else { j++; }
+            if (j + 1 < pat.length && pat[j] === '-' && pat[j + 1] !== ']') {
+              j++;
+              let c2 = pat[j];
+              if (c2 === BS && j + 1 < pat.length) { c2 = pat[j + 1]; j += 2; }
+              else { j++; }
+              ranges.push([c1.toLowerCase().charCodeAt(0), c2.toLowerCase().charCodeAt(0)]);
+            } else {
+              chars.push(c1.toLowerCase());
+            }
+          }
+          if (j >= pat.length) return null;
+          atom = { type: 'class', neg, set: chars.join(''), ranges };
+          i = j + 1;
+        } else if (ch === '(' || ch === ')' || ch === '{' || ch === '}' || ch === '*' || ch === '+' || ch === '?') {
+          i++;
+          continue;
+        } else {
+          atom = { type: 'char', ch: ch.toLowerCase() };
+          i++;
+        }
+
+        let min = 1, max = 1;
+        if (atom.type !== 'start' && atom.type !== 'end' && i < pat.length) {
+          const q = pat[i];
+          if (q === '*') { min = 0; max = 1e6; i++; }
+          else if (q === '+') { min = 1; max = 1e6; i++; }
+          else if (q === '?') { min = 0; max = 1; i++; }
+          if (i < pat.length && pat[i] === '?') i++;
+        }
+        branches[branches.length - 1].push({ atom, min, max });
+      }
+      return branches;
     }
 
-    function isSafeClientRegex(pat) {
-      if (!pat || pat.length > 128) return false;
-      if (/\([^)]*[*+?][^)]*\)[*+?]/.test(pat)) return false;
-      if (/[*+?][*+?]/.test(pat)) return false;
-      return true;
+    function matchClientAtom(atom, chLower) {
+      const code = chLower.charCodeAt(0);
+      if (atom.type === 'dot') return code !== 10 && code !== 13;
+      if (atom.type === 'char') return chLower === atom.ch;
+      if (atom.type === 'digit') return chLower >= '0' && chLower <= '9';
+      if (atom.type === 'word') return (chLower >= 'a' && chLower <= 'z') || (chLower >= '0' && chLower <= '9') || chLower === '_';
+      if (atom.type === 'space') return code === 32 || code === 9 || code === 10 || code === 13;
+      if (atom.type === 'class') {
+        let hit = atom.set.indexOf(chLower) !== -1;
+        if (!hit && atom.ranges.length > 0) {
+          for (let r = 0; r < atom.ranges.length; r++) {
+            if (code >= atom.ranges[r][0] && code <= atom.ranges[r][1]) { hit = true; break; }
+          }
+        }
+        return atom.neg ? !hit : hit;
+      }
+      return false;
+    }
+
+    function matchClientBranchAt(branch, lowerText, startPos) {
+      let states = new Set([startPos]);
+      for (let t = 0; t < branch.length; t++) {
+        const tok = branch[t];
+        const next = new Set();
+        if (tok.atom.type === 'start') {
+          if (states.has(0)) next.add(0);
+        } else if (tok.atom.type === 'end') {
+          if (states.has(lowerText.length)) next.add(lowerText.length);
+        } else {
+          for (const pos of states) {
+            if (tok.min === 0) next.add(pos);
+            let cur = pos;
+            let count = 0;
+            while (cur < lowerText.length && count < tok.max && matchClientAtom(tok.atom, lowerText[cur])) {
+              cur++;
+              count++;
+              if (count >= tok.min) next.add(cur);
+              if (next.size > 256) break;
+            }
+          }
+        }
+        if (next.size === 0) return -1;
+        states = next;
+      }
+      let bestEnd = -1;
+      for (const p of states) {
+        if (p > bestEnd) bestEnd = p;
+      }
+      return bestEnd;
+    }
+
+    function findSafeClientMatches(text, query, useRegex, firstOnly) {
+      if (!text || !query) return [];
+      const src = text.length > 8192 ? text.slice(0, 8192) : text;
+      const lower = src.toLowerCase();
+      const matches = [];
+
+      if (!useRegex) {
+        const qLower = query.toLowerCase();
+        let idx = 0;
+        while (idx <= lower.length - qLower.length) {
+          const found = lower.indexOf(qLower, idx);
+          if (found === -1) break;
+          matches.push([found, found + qLower.length]);
+          if (firstOnly) return matches;
+          idx = found + Math.max(1, qLower.length);
+        }
+        return matches;
+      }
+
+      const branches = parseClientRegexBranches(query);
+      if (!branches) return [];
+      let pos = 0;
+      while (pos <= lower.length) {
+        let bestEnd = -1;
+        for (let b = 0; b < branches.length; b++) {
+          if (branches[b].length === 0) continue;
+          const end = matchClientBranchAt(branches[b], lower, pos);
+          if (end > bestEnd) bestEnd = end;
+        }
+        if (bestEnd > pos) {
+          matches.push([pos, bestEnd]);
+          if (firstOnly) return matches;
+          pos = bestEnd;
+        } else {
+          pos++;
+        }
+      }
+      return matches;
+    }
+
+    function testClientSearch(text, query, useRegex) {
+      return findSafeClientMatches(text, query, useRegex, true).length > 0;
     }
 
     function highlightSearch(text, queryStr) {
       const q = (queryStr !== undefined ? queryStr : (document.getElementById('searchInput')?.value || '')).trim();
-      if (!q || !text) return escapeHtml(text || '');
-      const escapedText = escapeHtml(text || '');
-      if (isRegex && !isSafeClientRegex(q)) return escapedText;
-      try {
-        const pattern = isRegex ? q : escapeRegex(q);
-        const regex = new RegExp('(' + pattern + ')', 'gi');
-        return escapedText.replace(regex, function(match) {
-          return '<mark class="search-match">' + match + '</mark>';
-        });
-      } catch {
-        return escapedText;
+      const rawText = text || '';
+      if (!q || !rawText) return escapeHtml(rawText);
+      const ranges = findSafeClientMatches(rawText, q, isRegex, false);
+      if (ranges.length === 0) return escapeHtml(rawText);
+      let out = '';
+      let cursor = 0;
+      for (let i = 0; i < ranges.length; i++) {
+        const start = ranges[i][0];
+        const end = ranges[i][1];
+        if (start > cursor) out += escapeHtml(rawText.slice(cursor, start));
+        out += '<mark class="search-match">' + escapeHtml(rawText.slice(start, end)) + '</mark>';
+        cursor = end;
       }
+      if (cursor < rawText.length) out += escapeHtml(rawText.slice(cursor));
+      return out;
     }
 
     function clearSearchInput() {
@@ -5181,21 +5338,10 @@ ${brandTitleHtml}
       const s = document.getElementById('searchInput')?.value.trim();
       if (s) {
         const ipStr = entry.metadata?.http?.clientIp || entry.metadata?.clientIp || entry.metadata?.ip || '';
-        if (isRegex && isSafeClientRegex(s)) {
-          try {
-            const re = new RegExp(s, 'i');
-            const matchMsg = re.test(entry.message);
-            const matchUrl = entry.metadata?.http?.url ? re.test(entry.metadata.http.url) : false;
-            const matchIp = ipStr ? re.test(ipStr) : false;
-            if (!matchMsg && !matchUrl && !matchIp) return;
-          } catch { return; }
-        } else {
-          const sLower = s.toLowerCase();
-          const matchMsg = entry.message.toLowerCase().includes(sLower);
-          const matchUrl = entry.metadata?.http?.url ? entry.metadata.http.url.toLowerCase().includes(sLower) : false;
-          const matchIp = ipStr.toLowerCase().includes(sLower);
-          if (!matchMsg && !matchUrl && !matchIp) return;
-        }
+        const matchMsg = testClientSearch(entry.message, s, isRegex);
+        const matchUrl = entry.metadata?.http?.url ? testClientSearch(entry.metadata.http.url, s, isRegex) : false;
+        const matchIp = ipStr ? testClientSearch(ipStr, s, isRegex) : false;
+        if (!matchMsg && !matchUrl && !matchIp) return;
       }
 
       const list = document.getElementById('logList');
